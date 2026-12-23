@@ -1,0 +1,27 @@
+# Python
+build/
+dist/
+*.spec
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.venv-build/
+
+# 你的素材與產出（不進版控）
+photos/*
+!photos/.gitkeep
+frames/
+_debug/
+circles.json
+plan.json
+concat.txt
+*.mp4
+*.mov
+*.mp3
+*.wav
+*.m4a
+
+# 測試腳本要進版控，產生出來的素材不要
+_test/*
+!_test/*.py

@@ -1,0 +1,44 @@
+# Changelog / 更新紀錄
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [1.1.0] - 2026-12-24
+
+First public release. / 首次公開發行。
+
+### English
+
+- Finds the round subject in every photo and aligns them by uniform scaling, never by stretching.
+- Detects beats, or uses a fixed tempo, and cuts the photos to the music.
+- Live preview while the music plays, with beat effects, transitions, titles and capture dates.
+- Music library: every imported song keeps its complete original and any number of reusable clips.
+- GPU encoding with automatic fallback to the processor, and a fast output mode.
+- Projects keep copies of their media. Unsaved work is backed up and can be restored after a crash.
+
+**Before you install**
+
+- [FFmpeg](https://ffmpeg.org/download.html) is required: `winget install Gyan.FFmpeg`
+- Unzip the whole folder and run `MirrorBeat.exe`. Keep it next to `_internal`.
+- The program is not code-signed yet, so Windows SmartScreen or antivirus software may show a warning.
+  See the README for the reason and for how to verify the download.
+- The source code is MIT. The packaged build as a whole is distributed under GPL-3.0, see
+  `licenses/THIRD_PARTY_NOTICES.md`.
+
+### 繁體中文
+
+- 自動找出每張照片的圓形主體並等比對齊，絕不變形。
+- 自動分析拍點或使用固定節奏，依音樂切換照片。
+- 播放音樂時即時預覽，包含節拍效果、轉場、標題與拍攝日期。
+- 音樂素材庫：匯入的每首歌都保存完整原始檔，以及可重複使用的多個片段。
+- 可使用顯示卡編碼，不支援時自動改用處理器；另有快速輸出模式。
+- 專案會保存素材副本；沒存檔的內容會自動備份，當機後可以還原。
+
+**安裝前請先看**
+
+- 需要 [FFmpeg](https://ffmpeg.org/download.html)：`winget install Gyan.FFmpeg`
+- 解壓縮整個資料夾後執行 `MirrorBeat.exe`，它必須和 `_internal` 放在一起。
+- 程式還沒有數位簽章，Windows SmartScreen 或防毒軟體可能會跳出警告。原因與驗證下載檔案的方法見 README。
+- 原始碼採用 MIT 授權；打包好的執行檔整包依 GPL-3.0 散布，見 `licenses/THIRD_PARTY_NOTICES.md`。
