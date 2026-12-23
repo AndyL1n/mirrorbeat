@@ -794,6 +794,7 @@ def run_ffmpeg(ffmpeg, video, audio, out_path, fps=30, crf=18, on_line=None,
         feeder.start()
     tail = []
     stopped = False
+    best = 0.0                           # ffmpeg 回報的時間偶爾會倒退一點，進度只進不退
     for raw in proc.stdout:
         if should_stop and should_stop():
             stopped = True
@@ -807,7 +808,7 @@ def run_ffmpeg(ffmpeg, video, audio, out_path, fps=30, crf=18, on_line=None,
         frac = None
         if line.startswith("out_time_ms=") and total_seconds:
             try:
-                frac = min(1.0, max(0.0, int(line.split("=")[1]) / 1e6 / total_seconds))
+                frac = best = min(1.0, max(best, int(line.split("=")[1]) / 1e6 / total_seconds))
             except ValueError:
                 frac = None
         if on_line:
