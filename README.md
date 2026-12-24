@@ -357,6 +357,8 @@ Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShel
 靜音輸入只輸出第一行。命令不會播放音訊。
 在 `render-stills` 提供 `--audio WAV` 並把每張秒數改為 `beats`，即可用偵測的拍點安排照片。
 拍點不足時會回報錯誤，並保留原本的輸出路徑狀態。
+速度被估成半速或倍速時，兩個命令都可以在 FFmpeg 路徑前加上 `--bpm 數值` 指定正確速度。
+[拍點對照測試](_test/test_rust_beats.py) 用合成音訊確認拍點與影片切點都和 Python 版相同。
 目前使用邊緣延展背景，適合驗證照片解碼、對齊與影片輸出的串接。
 
 `encode-raw` 將連續且尺寸相同的 BGR24 畫格編碼為無聲 H.264 MP4，色彩標記為 BT.709。

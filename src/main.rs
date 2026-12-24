@@ -23,13 +23,16 @@ MirrorBeat Rust 排程工具
   mirrorbeat encode-raw <FFmpeg 絕對路徑> <BGR24 畫格檔> <輸出 MP4> <寬> <高> <fps>
   mirrorbeat align-raw <BGR24 畫格檔> <來源寬x高> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
   mirrorbeat align-photo <JPEG 或 PNG> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
-  mirrorbeat render-stills [--audio WAV] <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數|beats> <照片 X Y 半徑>...
-  mirrorbeat analyse-wave <FFmpeg 絕對路徑> <WAV>
+  mirrorbeat render-stills [--audio WAV] [--bpm BPM] <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數|beats> <照片 X Y 半徑>...
+  mirrorbeat analyse-wave [--bpm BPM] <FFmpeg 絕對路徑> <WAV>
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
   --holds 拍數逗號清單     各張停留拍數（0 表示使用預設拍數）
   --fill-audio            將最後一張延長到音樂結尾
+
+拍點分析
+  --bpm BPM                以指定速度追蹤拍點，用來修正自動估成半速或倍速的歌
 
 plan 每行輸出一段，起訖秒數以 Tab 分隔。align-raw 與 align-photo 直接寫出一格 BGR24。
 提示與錯誤寫入標準錯誤。
@@ -109,10 +112,17 @@ fn read_raw(input: &str, source: Size) -> Result<Photo, String> {
 }
 
 fn render_stills(args: &[String]) -> Result<(), String> {
-    let (audio, args) = match args {
-        [option, path, rest @ ..] if option == "--audio" => (Some(Path::new(path)), rest),
-        _ => (None, args),
-    };
+    let mut args = args;
+    let mut audio = None;
+    let mut bpm = None;
+    while let [option, value, rest @ ..] = args {
+        match option.as_str() {
+            "--audio" => audio = Some(Path::new(value)),
+            "--bpm" => bpm = Some(parse(Some(value), option)?),
+            _ => break,
+        }
+        args = rest;
+    }
     let [ffmpeg, output, canvas, fps, seconds, photos @ ..] = args else {
         return Err("render-stills 需要 FFmpeg、輸出、畫布尺寸、影格率、每張秒數與照片".into());
     };
@@ -136,9 +146,12 @@ fn render_stills(args: &[String]) -> Result<(), String> {
             ))
         })
         .collect::<Result<Vec<_>, String>>()?;
+    if bpm.is_some() && seconds != "beats" {
+        return Err("--bpm 只適用於拍點模式".into());
+    }
     let plan = if seconds == "beats" {
         let audio = audio.ok_or("拍點模式需要 --audio WAV")?;
-        let analysis = analyse_wave(Path::new(ffmpeg), audio)?;
+        let analysis = analyse_wave(Path::new(ffmpeg), audio, bpm)?;
         let schedule = Schedule {
             duration: analysis.duration,
             photos: clips.len(),
@@ -197,12 +210,18 @@ struct BeatAnalysis {
     beats: Vec<f64>,
 }
 
-fn analyse_wave(ffmpeg: &Path, input: &Path) -> Result<BeatAnalysis, String> {
+fn analyse_wave(ffmpeg: &Path, input: &Path, bpm: Option<f64>) -> Result<BeatAnalysis, String> {
+    if bpm.is_some_and(|bpm| !(1.0..=1000.0).contains(&bpm)) {
+        return Err("BPM 須介於 1 到 1000".into());
+    }
     let samples = decode_wave(ffmpeg, input)?;
     let duration = samples.len() as f64 / f64::from(onset::SAMPLE_RATE);
     let envelope = onset::envelope(&samples)?;
     let rate = f64::from(onset::SAMPLE_RATE) / onset::HOP as f64;
-    let bpm = tempo::estimate(&envelope, rate)?;
+    let bpm = match bpm {
+        Some(bpm) => bpm,
+        None => tempo::estimate(&envelope, rate)?,
+    };
     let frames = tempo::track(&envelope, 60.0 * rate / bpm, 100.0)?;
     let beats = frames.into_iter().map(|beat| beat as f64 / rate).collect();
     Ok(BeatAnalysis { bpm, duration, beats })
@@ -286,10 +305,14 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
         return render_stills(rest);
     }
     if command == "analyse-wave" {
+        let (bpm, rest) = match rest {
+            [option, value, rest @ ..] if option == "--bpm" => (Some(parse(Some(value), option)?), rest),
+            _ => (None, rest),
+        };
         let [ffmpeg, input] = rest else {
             return Err("analyse-wave 需要 FFmpeg 絕對路徑與 WAV 檔案".into());
         };
-        let analysis = analyse_wave(Path::new(ffmpeg), Path::new(input))?;
+        let analysis = analyse_wave(Path::new(ffmpeg), Path::new(input), bpm)?;
         writeln!(output, "{}\t{}", analysis.bpm, analysis.duration).map_err(|error| error.to_string())?;
         for beat in analysis.beats {
             writeln!(output, "{beat}").map_err(|error| error.to_string())?;

@@ -29,7 +29,10 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 - [對齊幾何與畫格合成](../src/alignment.rs)已接上面積平均縮小、Lanczos4 放大、整數像素定位，以及 BGR24 黑底和邊緣延展。[照片解碼](../src/photo.rs)已接入 JPEG 與 PNG。其他格式、模糊底圖及跨實作像素比對仍待完成。
 - `render-stills` 串接照片匯入、固定節奏、對齊與編碼。它以目前的照片畫格餵入編碼器，省去原始畫格中間檔。
 - `render-stills --audio` 可加入本機 WAV 並維持影格排定的片長。拍點分析和音訊素材庫仍待接入。
-- `analyse-wave` 已串接 WAV 解碼、[mel 頻譜 onset](../src/onset.rs)、[速度估計與逐拍追蹤](../src/tempo.rs)，並由 `render-stills` 的拍點模式使用。仍待與 Python 的實際音訊分析結果對照，以及接入桌面介面。
+- `analyse-wave` 已串接 WAV 解碼、[mel 頻譜 onset](../src/onset.rs)、[速度估計與逐拍追蹤](../src/tempo.rs)，並由 `render-stills` 的拍點模式使用。
+  [拍點對照測試](../_test/test_rust_beats.py) 以 12 段合成音訊確認 BPM、拍點與片長和 Python 相同，並逐格比對 3 支影片的切點。
+  測試涵蓋淡出、頭尾靜音、短音訊、半速誤判與指定 BPM。兩版的差異只有兩處：全靜音時 Rust 回傳零個拍點（Python 回傳一個，
+  兩者都無法排程），以及短於約 0.35 秒的音訊在 Python 會直接出錯。
 - 已建立靜態影片的分段基準。這組短片最耗時的是編碼，其次是畫格合成。下一個媒體里程碑先建立 Rust 畫格輸出並量測記憶體傳輸、PNG 中間檔和編碼各自的成本，再決定輸出策略。
 
 ## Windows 優先驗證

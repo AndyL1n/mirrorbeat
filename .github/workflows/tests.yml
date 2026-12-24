@@ -95,3 +95,6 @@ jobs:
       - name: Verify Rust video output (Windows)
         if: runner.os == 'Windows'
         run: python _test/test_rust_encode.py
+      - name: Compare beats and cuts with Python (Windows)
+        if: runner.os == 'Windows'
+        run: python _test/test_rust_beats.py

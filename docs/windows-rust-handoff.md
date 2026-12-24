@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | 排程 | [planner](../src/planner.rs) 與 [timeline](../src/timeline.rs) 提供固定節奏、拍點切段及逐格照片索引。 | 現有 360 組對照測試只對照排程，測試輸入已有拍點。 |
 | 照片 | [photo](../src/photo.rs) 依內容辨識 JPEG、PNG，處理 EXIF 方向及內嵌 ICC。 [alignment](../src/alignment.rs) 與 [resample](../src/resample.rs) 做等比縮放、整數像素定位、黑底和邊緣延展。 | 主體圓由使用者提供。自動圓形偵測、模糊底圖、其他格式和完整像素對照尚未移植。 |
-| 音訊 | [onset](../src/onset.rs)、[tempo](../src/tempo.rs) 與 `analyse-wave` 串接 WAV 解碼、mel onset、BPM 與拍點追蹤。 | 測試涵蓋靜音、單一瞬態的數值波形、週期 onset 強度序列；有有效拍點的實際音訊對照待補。 |
+| 音訊 | [onset](../src/onset.rs)、[tempo](../src/tempo.rs) 與 `analyse-wave` 串接 WAV 解碼、mel onset、BPM 與拍點追蹤。 | 測試涵蓋靜音、單一瞬態的數值波形、週期 onset 強度序列；[拍點對照](../_test/test_rust_beats.py)另以 12 段合成音訊與 3 支影片逐格比對 Python。 |
 | 匯出 | [encode](../src/encode.rs) 與 [CLI](../src/main.rs) 可把 JPEG/PNG 序列依固定秒數或偵測到的拍點送進 FFmpeg，以 CPU x264 輸出 BT.709 MP4。可選本機 WAV，依實際影格數裁切或補靜音。 | 目前以支援硬連結的檔案系統（例如 NTFS）交付輸出。背景進度、取消、硬體編碼及備援尚未接上。 |
 
 Windows Server runner 上的基線 CI 建置並執行 release CLI。它驗證排程對照、照片對齊、色彩標記、中文路徑、無聲與 AAC 音軌輸出、防覆寫及失敗後清除暫存。拍點模式的整合測試目前涵蓋拒絕靜音輸入。Windows 11 實體桌面工作流程、正式 `MirrorBeat.exe`、硬體編碼和 macOS 桌面發行包均待驗收。
@@ -49,6 +49,7 @@ cargo build --release --locked
 .\target\release\mirrorbeat.exe --help
 python _test/test_rust_parity.py
 python _test/test_rust_encode.py
+python _test/test_rust_beats.py
 ```
 
 推送單一功能 commit 後，可在有 repo 寫入權限的帳號執行：

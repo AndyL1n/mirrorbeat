@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Allow a local WAV soundtrack in Rust slideshow exports.
 - Analyse local WAV tempo and beat timestamps from the Rust CLI.
 - Use detected WAV beat timestamps to schedule slideshow cuts.
+- Correct half or double tempo detection with `--bpm` in the Rust beat commands.
 - Fix exports that never finished with FFmpeg 9.1 when a mono song had bass right after silence.
 
 ### 繁體中文
@@ -27,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rust 照片影片輸出支援選用本機 WAV 音軌。
 - Rust 命令列可分析本機 WAV 的速度與拍點時間。
 - 照片影片可依本機 WAV 偵測到的拍點切換畫面。
+- Rust 的拍點命令可用 `--bpm` 修正半速或倍速的誤判。
 - 修正使用 FFmpeg 9.1 時，單聲道音樂在靜音後接低音會讓輸出永遠不結束的問題。
 
 ## [1.1.0] - 2026-12-24
