@@ -1,7 +1,8 @@
 use mirrorbeat::alignment::{placement, render, Circle, Fill, Size};
 use mirrorbeat::audio::{analyse, decode, Analysis};
 use mirrorbeat::encode::{encode_raw, Quality, VideoFormat};
-use mirrorbeat::export::{self, Clip, Job};
+use mirrorbeat::encoders::{self, Encoder};
+use mirrorbeat::export::{self, Clip, Event, Job};
 use mirrorbeat::fx::Effects;
 use mirrorbeat::overlay::Texts;
 use mirrorbeat::detect;
@@ -18,7 +19,7 @@ use std::{
     path::Path,
     process::ExitCode,
     str::FromStr,
-    sync::atomic::AtomicBool,
+    sync::{atomic::AtomicBool, Mutex},
 };
 
 const HELP: &str = "\
@@ -37,6 +38,8 @@ MirrorBeat Rust 排程工具
   mirrorbeat analyse-wave [--bpm BPM] <FFmpeg 絕對路徑> <WAV>
   mirrorbeat project-info <專案檔>
   mirrorbeat project-copy <專案檔> <新專案檔>
+  mirrorbeat render-project [--fast] [--encoder 名稱|auto] <FFmpeg 絕對路徑> <專案檔> <輸出 MP4>
+  mirrorbeat project-frames <專案檔>
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
@@ -46,8 +49,14 @@ MirrorBeat Rust 排程工具
 拍點分析
   --bpm BPM                以指定速度追蹤拍點，用來修正自動估成半速或倍速的歌
 
+輸出專案
+  --fast                   換用較快的編碼設定
+  --encoder 名稱           x264（預設）、nvenc、amf、qsv、videotoolbox 或 vulkan；auto 會試出這台電腦能用的顯示卡。
+                           顯示卡編碼失敗時自動改用 x264。
+
 plan 每行輸出一段，起訖秒數以 Tab 分隔。align-raw 與 align-photo 直接寫出一格 BGR24。
 project-info 以 JSON 輸出檢查過的專案內容。project-copy 連同照片與音樂另存一份完整的專案。
+render-project 不會覆寫既有的影片，完成後輸出實際使用的編碼器與影格數。project-frames 不編碼，依序寫出每一格 BGR24。
 提示與錯誤寫入標準錯誤。
 ";
 
@@ -242,6 +251,65 @@ fn copy_project(input: &Path, target: &Path, mut output: impl Write) -> Result<(
     writeln!(output, "{}\t{}", saved.copies.len(), saved.copied).map_err(|error| error.to_string())
 }
 
+/// 命令列沒有地方補選素材，少了任何一個就停下來，不輸出缺照片的影片。
+fn project_job(input: &str, fast: bool) -> Result<Job, String> {
+    let opened = project::load(Path::new(input))?;
+    if !opened.missing.is_empty() {
+        return Err(format!("找不到這些素材：\n{}", opened.missing.join("\n")));
+    }
+    let job = opened.project.job(fast)?;
+    if let Some(notice) = &job.notice {
+        eprintln!("{notice}");
+    }
+    Ok(job)
+}
+
+fn render_project(args: &[String], mut output: impl Write) -> Result<(), String> {
+    let mut args = args;
+    let (mut fast, mut encoder) = (false, Some(Encoder::X264));
+    while let [option, rest @ ..] = args {
+        args = match (option.as_str(), rest) {
+            ("--fast", rest) => {
+                fast = true;
+                rest
+            }
+            ("--encoder", [name, rest @ ..]) => {
+                encoder = match name.as_str() {
+                    "auto" => None,
+                    name => Some(Encoder::from_name(name).ok_or_else(|| format!("沒有這種編碼器：{name}"))?),
+                };
+                rest
+            }
+            _ => break,
+        };
+    }
+    let [ffmpeg, input, target] = args else {
+        return Err("render-project 需要 FFmpeg 絕對路徑、專案檔與輸出 MP4".into());
+    };
+    let (ffmpeg, target) = (Path::new(ffmpeg), Path::new(target));
+    if target.symlink_metadata().is_ok() {
+        return Err("輸出檔已存在".into());
+    }
+    let mut job = project_job(input, fast)?;
+    let cancel = AtomicBool::new(false);
+    job.quality.encoder =
+        encoder.or_else(|| encoders::detect(ffmpeg, &cancel).encoder).unwrap_or(Encoder::X264);
+    let used = Mutex::new((job.quality.encoder, 0));
+    export::run(ffmpeg, target, false, &job, &cancel, &|event| match event {
+        Event::Progress(done, total, encoder) => {
+            *used.lock().unwrap() = (encoder, done);
+            if done * 10 / total != (done - 1) * 10 / total {
+                eprintln!("{}%", done * 100 / total);
+            }
+        }
+        Event::Fallback(encoder, error) => {
+            eprintln!("{} 編碼失敗，改用處理器重新編碼。\n{error}", encoder.label());
+        }
+    })?;
+    let (encoder, frames) = *used.lock().unwrap();
+    writeln!(output, "{}\t{frames}", encoder.name()).map_err(|error| error.to_string())
+}
+
 fn plan(args: &[String]) -> Result<Plan, String> {
     let mut args = args.iter().map(String::as_str);
     let mode = args.next().ok_or("請指定 beats 或 uniform 模式")?;
@@ -388,6 +456,17 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
             return Err("project-copy 需要專案檔與新的專案檔".into());
         };
         return copy_project(Path::new(input), Path::new(target), output);
+    }
+    if command == "render-project" {
+        return render_project(rest, output);
+    }
+    if command == "project-frames" {
+        let [input] = rest else {
+            return Err("project-frames 需要一個專案檔".into());
+        };
+        return export::frames(&project_job(input, false)?, &AtomicBool::new(false), |frame| {
+            output.write_all(frame).map_err(|error| error.to_string())
+        });
     }
     if command == "encode-raw" {
         let [ffmpeg, input, output, width, height, fps] = rest else {

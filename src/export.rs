@@ -63,9 +63,6 @@ pub fn run(
     cancel: &AtomicBool,
     report: &(dyn Fn(Event) + Sync),
 ) -> Result<(), String> {
-    if job.clips.len() != job.spans.len() {
-        return Err("照片張數與排程不符".into());
-    }
     let result = encode(program, output, overwrite, job, job.quality, cancel, report);
     match result {
         // 試編過關但這支編不動：畫面超過硬體上限、顯示記憶體不足、驅動重啟……
@@ -90,8 +87,7 @@ fn encode(
     cancel: &AtomicBool,
     report: &(dyn Fn(Event) + Sync),
 ) -> Result<(), String> {
-    let motion = Motion::new(&job.spans, &job.beats, job.effects)?;
-    let total = motion.frame_count(job.fps)?;
+    let (motion, total) = schedule(job)?;
     if job.effects.is_active() && quality.encoder.has_constant_quantizer() {
         quality.crf = (quality.crf + 5).min(51); // 每格都在動時跟 x264 一樣放寬，檔案才不會暴增。
     }
@@ -105,39 +101,69 @@ fn encode(
         frames: total,
         fade: job.fade,
     });
-    let stop = AtomicBool::new(false);
     encode_frames(program, output, overwrite, &format, quality, audio, cancel, |pipe| {
-        let stopped = || stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed);
-        let workers = thread::available_parallelism().map_or(4, |count| count.get()).clamp(2, 8);
-        let stills = Stills::new(job.clips.len(), workers.min(4));
-        let (sender, receiver) = mpsc::sync_channel::<Result<Frame, String>>(workers);
-        thread::scope(|scope| {
-            for _ in 0..workers.min(4) {
-                scope.spawn(|| stills.work(|index| still(job, index), &stopped));
-            }
-            let (stills, motion, stopped) = (&stills, &motion, &stopped);
-            scope.spawn(move || {
-                let result = compose(job, motion, stills, total, workers, &sender, stopped);
-                if let Err(error) = result {
-                    let _ = sender.send(Err(error));
-                }
-                stills.close();
-            });
-            let mut done = 0;
-            let result = receiver.iter().try_for_each(|frame| {
-                pipe.write_all(&frame?).map_err(|error| format!("無法傳送畫格：{error}"))?;
-                done += 1;
-                report(Event::Progress(done, total, quality.encoder));
-                Ok(())
-            });
-            stop.store(true, Ordering::Relaxed);
-            stills.close();
-            drop(receiver);
-            match result {
-                Ok(()) if done != total => Err(crate::CANCELLED.into()),
-                result => result,
-            }
+        let mut done = 0;
+        produce(job, &motion, total, cancel, &mut |frame| {
+            pipe.write_all(frame).map_err(|error| format!("無法傳送畫格：{error}"))?;
+            done += 1;
+            report(Event::Progress(done, total, quality.encoder));
+            Ok(())
         })
+    })
+}
+
+/// 不編碼，直接取得送進編碼器的每一格 BGR24，用來檢查畫面。
+pub fn frames(job: &Job, cancel: &AtomicBool, mut sink: impl FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
+    let (motion, total) = schedule(job)?;
+    produce(job, &motion, total, cancel, &mut sink)
+}
+
+fn schedule(job: &Job) -> Result<(Motion<'_>, u64), String> {
+    if job.clips.len() != job.spans.len() {
+        return Err("照片張數與排程不符".into());
+    }
+    let motion = Motion::new(&job.spans, &job.beats, job.effects)?;
+    let total = motion.frame_count(job.fps)?;
+    Ok((motion, total))
+}
+
+/// 依序產生 total 格交給 sink。畫格同時由好幾條執行緒計算，交出去的順序固定。
+fn produce(
+    job: &Job,
+    motion: &Motion,
+    total: u64,
+    cancel: &AtomicBool,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let stop = AtomicBool::new(false);
+    let stopped = || stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed);
+    let workers = thread::available_parallelism().map_or(4, |count| count.get()).clamp(2, 8);
+    let stills = Stills::new(job.clips.len(), workers.min(4));
+    let (sender, receiver) = mpsc::sync_channel::<Result<Frame, String>>(workers);
+    thread::scope(|scope| {
+        for _ in 0..workers.min(4) {
+            scope.spawn(|| stills.work(|index| still(job, index), &stopped));
+        }
+        let (stills, stopped) = (&stills, &stopped);
+        scope.spawn(move || {
+            let result = compose(job, motion, stills, total, workers, &sender, stopped);
+            if let Err(error) = result {
+                let _ = sender.send(Err(error));
+            }
+            stills.close();
+        });
+        let mut done = 0;
+        let result = receiver.iter().try_for_each(|frame| {
+            done += 1;
+            sink(&frame?)
+        });
+        stop.store(true, Ordering::Relaxed);
+        stills.close();
+        drop(receiver);
+        match result {
+            Ok(()) if done != total => Err(crate::CANCELLED.into()),
+            result => result,
+        }
     })
 }
 

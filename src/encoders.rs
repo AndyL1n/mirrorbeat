@@ -34,6 +34,24 @@ impl Encoder {
         }
     }
 
+    /// 命令列用的名稱。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::X264 => "x264",
+            Self::Nvenc => "nvenc",
+            Self::Amf => "amf",
+            Self::QuickSync => "qsv",
+            Self::VideoToolbox => "videotoolbox",
+            Self::Vulkan => "vulkan",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::X264, Self::Nvenc, Self::Amf, Self::QuickSync, Self::VideoToolbox, Self::Vulkan]
+            .into_iter()
+            .find(|encoder| encoder.name() == name)
+    }
+
     pub fn is_hardware(self) -> bool {
         self != Self::X264
     }
