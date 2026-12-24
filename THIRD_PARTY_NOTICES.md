@@ -1,5 +1,18 @@
 # Third-party notices / 第三方元件
 
+## Rust CLI / Rust 命令列
+
+| Component / 元件 | License / 授權 | Source code / 原始碼 |
+|---|---|---|
+| image | MIT OR Apache-2.0 | <https://github.com/image-rs/image> |
+| lcms2 Rust bindings and Little CMS / Rust 繫結與 Little CMS | MIT | <https://github.com/kornelski/rust-lcms2>, <https://github.com/mm2/Little-CMS> |
+
+The exact versions, including transitive dependencies, are locked in [Cargo.lock](Cargo.lock).
+Before packaging the Rust build, collect the resolved dependency license and notice files in the distribution.
+確切版本及間接依賴記錄在 [Cargo.lock](Cargo.lock)，打包 Rust 版前需將實際連結元件的授權與聲明納入發行包。
+
+## Python distribution / Python 發行版
+
 The source code in this repository is licensed under the [MIT License](LICENSE).
 
 **The packaged Windows build also contains the components below.** One of them, x265 (used by the HEIC

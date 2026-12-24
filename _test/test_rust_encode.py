@@ -2,13 +2,20 @@
 
 import json
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
+from PIL import ImageCms
 
 ROOT = Path(__file__).resolve().parent.parent
 EXE = ".exe" if sys.platform == "win32" else ""
+
+
+def png_chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
 def main(binary):
@@ -26,6 +33,41 @@ def main(binary):
             binary, "align-raw", raw, "32x24", "64x48", "16", "12", "9.6", "edge",
         ])
         assert aligned == pixel * 64 * 48
+        photo = root / "照片 測試.png"
+        photo.write_bytes(
+            b"\x89PNG\r\n\x1a\n"
+            + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 32, 24, 8, 2, 0, 0, 0))
+            + png_chunk(b"IDAT", zlib.compress((b"\0" + pixel[::-1] * 32) * 24))
+            + png_chunk(b"IEND", b"")
+        )
+        align_photo = [binary, "align-photo", photo, "64x48", "16", "12", "9.6", "edge"]
+        assert subprocess.check_output(align_photo) == aligned
+        jpeg = root / "照片 測試.jpg"
+        subprocess.run([
+            ffmpeg, "-v", "error", "-i", photo, "-frames:v", "1", jpeg,
+        ], check=True)
+        jpeg_frame = subprocess.check_output([*align_photo[:2], jpeg, *align_photo[3:]])
+        assert len(jpeg_frame) == len(aligned)
+        assert max(abs(decoded - expected) for decoded, expected in zip(jpeg_frame, aligned)) <= 5
+
+        # EXIF orientation 6 將橫向兩像素順時針旋轉成直向。
+        exif = b"II*\0" + struct.pack("<IHHHIHI", 8, 1, 274, 3, 1, 6, 0) + b"\0\0"
+        srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        photo.write_bytes(
+            b"\x89PNG\r\n\x1a\n"
+            + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 1, 8, 2, 0, 0, 0))
+            + png_chunk(b"iCCP", b"sRGB\0\0" + zlib.compress(srgb))
+            + png_chunk(b"eXIf", exif)
+            + png_chunk(b"IDAT", zlib.compress(bytes([0, 255, 0, 0, 0, 0, 255])))
+            + png_chunk(b"IEND", b"")
+        )
+        oriented = subprocess.check_output([
+            binary, "align-photo", photo, "1x2", "0.5", "1", "0.4", "black",
+        ])
+        assert oriented == bytes([0, 0, 255, 255, 0, 0])
+        photo.write_bytes(b"%!PS-Adobe-3.0 EPSF-3.0\n")
+        rejected = subprocess.run(align_photo, capture_output=True)
+        assert rejected.returncode != 0 and not rejected.stdout
         raw.write_bytes(aligned * 15)
         command = [binary, "encode-raw", Path(ffmpeg).absolute(), raw, output, "64", "48", "30"]
         subprocess.run(command, check=True)

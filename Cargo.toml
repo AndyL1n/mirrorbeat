@@ -2,6 +2,10 @@
 name = "mirrorbeat"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.88"
 license = "MIT"
 publish = false
+
+[dependencies]
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+lcms2 = { version = "=6.3.0", features = ["static"] }

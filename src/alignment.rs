@@ -95,7 +95,7 @@ pub fn compose(
             Fill::Black => {}
             Fill::Edge => {
                 let start = sy.clamp(0, source_height - 1) as usize * stride;
-                for (x, pixel) in row.chunks_exact_mut(3).enumerate() {
+                for (x, pixel) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                     let sx = (x as i64)
                         .saturating_sub(placement.x)
                         .clamp(0, source_width - 1);

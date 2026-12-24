@@ -91,7 +91,12 @@ pub(crate) fn resize(
         .chunks_exact(from_width * 3)
         .zip(intermediate.chunks_exact_mut(width * 3))
     {
-        for (pixel, weights) in partial_row.chunks_exact_mut(3).zip(&horizontal) {
+        for (pixel, weights) in partial_row
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(&horizontal)
+        {
             for (index, weight) in weights.values.iter().enumerate() {
                 let offset = (weights.first + index) * 3;
                 for channel in 0..3 {
