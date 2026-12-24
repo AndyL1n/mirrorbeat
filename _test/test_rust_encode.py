@@ -75,6 +75,11 @@ def main(binary):
             assert video_stream["nb_frames"] == "4"
             assert audio_stream["codec_name"] == "aac"
             assert abs(float(audio_stream["duration"]) - 0.4) < 0.002
+        analysis = subprocess.check_output([
+            binary, "analyse-wave", Path(ffmpeg).absolute(), audio,
+        ], text=True).splitlines()
+        bpm, duration = map(float, analysis[0].split("\t"))
+        assert bpm == 120 and abs(duration - 0.8) < 0.001 and len(analysis) == 1
         audio.write_bytes(b"#EXTM3U\n")
         mixed[5] = root / "bad-audio.mp4"
         assert subprocess.run(mixed, capture_output=True).returncode != 0

@@ -9,6 +9,31 @@ use std::{
 
 static NEXT_EXPORT: AtomicU64 = AtomicU64::new(0);
 
+pub fn decode_wave(ffmpeg: &Path, path: &Path) -> Result<Vec<f32>, String> {
+    if !ffmpeg.is_absolute() || !ffmpeg.is_file() {
+        return Err("請指定 FFmpeg 執行檔的絕對路徑".into());
+    }
+    let mut input = OsString::from("file:");
+    input.push(wave_input(path)?);
+    let result = ffmpeg_command(ffmpeg)
+        .args(["-v", "error", "-nostdin", "-protocol_whitelist", "file", "-f", "wav", "-i"])
+        .arg(input)
+        .args(["-map", "0:a:0", "-ac", "1", "-ar"])
+        .arg(crate::onset::SAMPLE_RATE.to_string())
+        .args(["-f", "f32le", "-c:a", "pcm_f32le", "pipe:1"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("無法啟動 FFmpeg：{error}"))?;
+    if !result.status.success() {
+        return Err(format!("FFmpeg 音訊解碼失敗：{}", String::from_utf8_lossy(&result.stderr).trim()));
+    }
+    let (bytes, remainder) = result.stdout.as_chunks::<4>();
+    if bytes.is_empty() || !remainder.is_empty() {
+        return Err("音訊檔沒有完整的波形資料".into());
+    }
+    Ok(bytes.iter().copied().map(f32::from_le_bytes).collect())
+}
+
 pub struct VideoFormat {
     pub width: u32,
     pub height: u32,
@@ -142,12 +167,7 @@ fn start_encoder(
 ) -> Result<Child, String> {
     let mut file_url = OsString::from("file:");
     file_url.push(output);
-    let mut command = Command::new(ffmpeg);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // 從桌面版呼叫時不跳出主控台。
-    }
+    let mut command = ffmpeg_command(ffmpeg);
     // 讓 FFmpeg 只從 stdin 解析原始畫格。
     command
         .args([
@@ -206,6 +226,17 @@ fn start_encoder(
         .stderr(Stdio::inherit())
         .spawn()
         .map_err(|error| format!("無法啟動 FFmpeg：{error}"))
+}
+
+fn ffmpeg_command(ffmpeg: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(ffmpeg);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // 從桌面版呼叫時不跳出主控台。
+    }
+    command
 }
 
 fn wait_for_encoder(child: &mut Child) -> Result<(), String> {

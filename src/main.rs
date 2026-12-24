@@ -1,5 +1,6 @@
 use mirrorbeat::alignment::{placement, render, Circle, Fill, Size};
-use mirrorbeat::encode::{encode_frames, encode_raw, VideoFormat};
+use mirrorbeat::encode::{decode_wave, encode_frames, encode_raw, VideoFormat};
+use mirrorbeat::{onset, tempo};
 use mirrorbeat::photo::{open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
 use mirrorbeat::timeline::Timeline;
@@ -23,6 +24,7 @@ MirrorBeat Rust 排程工具
   mirrorbeat align-raw <BGR24 畫格檔> <來源寬x高> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
   mirrorbeat align-photo <JPEG 或 PNG> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
   mirrorbeat render-stills [--audio WAV] <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數> <照片 X Y 半徑>...
+  mirrorbeat analyse-wave <FFmpeg 絕對路徑> <WAV>
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
@@ -249,6 +251,22 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
     }
     if command == "render-stills" {
         return render_stills(rest);
+    }
+    if command == "analyse-wave" {
+        let [ffmpeg, input] = rest else {
+            return Err("analyse-wave 需要 FFmpeg 絕對路徑與 WAV 檔案".into());
+        };
+        let samples = decode_wave(Path::new(ffmpeg), Path::new(input))?;
+        let duration = samples.len() as f64 / f64::from(onset::SAMPLE_RATE);
+        let envelope = onset::envelope(&samples)?;
+        let rate = f64::from(onset::SAMPLE_RATE) / onset::HOP as f64;
+        let bpm = tempo::estimate(&envelope, rate)?;
+        let beats = tempo::track(&envelope, 60.0 * rate / bpm, 100.0)?;
+        writeln!(output, "{bpm}\t{duration}").map_err(|error| error.to_string())?;
+        for beat in beats {
+            writeln!(output, "{}", beat as f64 / rate).map_err(|error| error.to_string())?;
+        }
+        return Ok(());
     }
     if command == "encode-raw" {
         let [ffmpeg, input, output, width, height, fps] = rest else {

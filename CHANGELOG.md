@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Decode local JPEG and PNG photos in the Rust CLI with EXIF orientation and embedded ICC conversion.
 - Stream aligned JPEG and PNG slides to a silent MP4 at a fixed pace from the Rust CLI.
 - Allow a local WAV soundtrack in Rust slideshow exports.
+- Analyse local WAV tempo and beat timestamps from the Rust CLI.
 
 ### 繁體中文
 
@@ -22,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rust 命令列可解碼本機 JPEG 和 PNG，套用 EXIF 方向並轉換內嵌 ICC 色彩。
 - Rust 命令列可依固定節奏串流輸出已對齊的 JPEG 與 PNG 照片序列，產生無聲 MP4。
 - Rust 照片影片輸出支援選用本機 WAV 音軌。
+- Rust 命令列可分析本機 WAV 的速度與拍點時間。
 
 ## [1.1.0] - 2026-12-24
 
