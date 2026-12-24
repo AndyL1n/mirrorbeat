@@ -350,6 +350,9 @@ Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShel
 指定圓心時，以套用方向後的影像為準。
 參數及格式可用 `mirrorbeat --help` 查看。
 
+`render-stills` 接受多張 JPEG 或 PNG 與各自的主體圓形，依固定停留秒數串流寫成無聲 MP4。
+目前使用邊緣延展背景，適合驗證照片解碼、對齊與影片輸出的串接。
+
 `encode-raw` 將連續且尺寸相同的 BGR24 畫格編碼為無聲 H.264 MP4，色彩標記為 BT.709。
 請傳入支援 libx264 的 FFmpeg 絕對路徑、完整畫格檔與新的輸出路徑。寬高須為正偶數。
 

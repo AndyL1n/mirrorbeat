@@ -1,8 +1,9 @@
 use std::{
     ffi::OsString,
     fs::{self, File},
+    io::Write,
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -45,6 +46,36 @@ pub fn encode_raw(
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() % frame_bytes != 0 {
         return Err("原始畫格檔必須包含完整的 BGR24 畫格".into());
     }
+    publish(output, |staged| {
+        let mut child = start_encoder(ffmpeg, file.into(), staged, format)?;
+        wait_for_encoder(&mut child)
+    })
+}
+
+pub fn encode_frames(
+    ffmpeg: &Path,
+    output: &Path,
+    format: &VideoFormat,
+    feed: impl FnOnce(&mut dyn Write) -> Result<(), String>,
+) -> Result<(), String> {
+    format.frame_bytes()?;
+    if !ffmpeg.is_absolute() || !ffmpeg.is_file() {
+        return Err("請指定 FFmpeg 執行檔的絕對路徑".into());
+    }
+    publish(output, |staged| {
+        let mut child = start_encoder(ffmpeg, Stdio::piped(), staged, format)?;
+        let mut pipe = child.stdin.take().expect("FFmpeg stdin 已設為 pipe");
+        let result = feed(&mut pipe);
+        drop(pipe);
+        if result.is_err() {
+            let _ = child.kill();
+        }
+        let status = wait_for_encoder(&mut child);
+        result.and(status)
+    })
+}
+
+fn publish(output: &Path, encode: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     let output = std::env::current_dir()
         .map_err(|error| error.to_string())?
         .join(output);
@@ -65,7 +96,7 @@ pub fn encode_raw(
         }
     };
     let staged = directory.join("video.mp4");
-    let result = run_ffmpeg(ffmpeg, file, &staged, format).and_then(|()| {
+    let result = encode(&staged).and_then(|()| {
         fs::hard_link(&staged, output).map_err(|error| format!("無法交付輸出影片：{error}"))
     });
     let _ = fs::remove_file(staged);
@@ -73,12 +104,12 @@ pub fn encode_raw(
     result
 }
 
-fn run_ffmpeg(
+fn start_encoder(
     ffmpeg: &Path,
-    file: File,
+    input: Stdio,
     output: &Path,
     format: &VideoFormat,
-) -> Result<(), String> {
+) -> Result<Child, String> {
     let mut file_url = OsString::from("file:");
     file_url.push(output);
     let mut command = Command::new(ffmpeg);
@@ -87,8 +118,8 @@ fn run_ffmpeg(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // 從桌面版呼叫時不跳出主控台。
     }
-    // 以已開啟的檔案作為 stdin，讓 FFmpeg 只解析原始畫格。
-    let result = command
+    // 讓 FFmpeg 只從 stdin 解析原始畫格。
+    command
         .args([
             "-hide_banner",
             "-loglevel",
@@ -129,11 +160,17 @@ fn run_ffmpeg(
             "mp4",
         ])
         .arg(file_url)
-        .stdin(file)
+        .stdin(input)
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
-        .status()
-        .map_err(|error| format!("無法啟動 FFmpeg：{error}"))?;
+        .spawn()
+        .map_err(|error| format!("無法啟動 FFmpeg：{error}"))
+}
+
+fn wait_for_encoder(child: &mut Child) -> Result<(), String> {
+    let result = child
+        .wait()
+        .map_err(|error| format!("無法取得 FFmpeg 結果：{error}"))?;
     if !result.success() {
         return Err(format!("FFmpeg 編碼失敗（{result}）"));
     }

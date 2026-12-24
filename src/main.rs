@@ -1,7 +1,8 @@
 use mirrorbeat::alignment::{placement, render, Circle, Fill, Size};
-use mirrorbeat::encode::{encode_raw, VideoFormat};
+use mirrorbeat::encode::{encode_frames, encode_raw, VideoFormat};
 use mirrorbeat::photo::{open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
+use mirrorbeat::timeline::Timeline;
 use std::{
     env,
     fs::File,
@@ -21,6 +22,7 @@ MirrorBeat Rust 排程工具
   mirrorbeat encode-raw <FFmpeg 絕對路徑> <BGR24 畫格檔> <輸出 MP4> <寬> <高> <fps>
   mirrorbeat align-raw <BGR24 畫格檔> <來源寬x高> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
   mirrorbeat align-photo <JPEG 或 PNG> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
+  mirrorbeat render-stills <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數> <照片 X Y 半徑>...
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
@@ -104,6 +106,67 @@ fn read_raw(input: &str, source: Size) -> Result<Photo, String> {
     })
 }
 
+fn render_stills(args: &[String]) -> Result<(), String> {
+    let [ffmpeg, output, canvas, fps, seconds, photos @ ..] = args else {
+        return Err("render-stills 需要 FFmpeg、輸出、畫布尺寸、影格率、每張秒數與照片".into());
+    };
+    if photos.is_empty() || !photos.len().is_multiple_of(4) {
+        return Err("每張照片需要路徑、圓心 X、圓心 Y 與半徑".into());
+    }
+    let canvas = size(canvas)?;
+    let fps = parse(Some(fps), "影格率")?;
+    let seconds: f64 = parse(Some(seconds), "每張秒數")?;
+    if !seconds.is_finite() || seconds < 0.05 {
+        return Err("每張秒數須為有限數值，且至少為 0.05 秒".into());
+    }
+    let clips = photos
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|[path, x, y, radius]| {
+            Ok((
+                Path::new(path),
+                Circle {
+                    x: parse(Some(x), "圓心 X")?,
+                    y: parse(Some(y), "圓心 Y")?,
+                    radius: parse(Some(radius), "半徑")?,
+                },
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let schedule = Schedule {
+        duration: clips.len() as f64 * seconds,
+        photos: clips.len(),
+        beats_per_photo: 1,
+        holds: &[],
+        fill_audio: false,
+    };
+    let plan = uniform(&schedule, None, Some(seconds), 0.0)?;
+    let timeline = Timeline::new(&plan.spans)?;
+    let frames = timeline.frames(fps)?;
+    let format = VideoFormat {
+        width: canvas.width,
+        height: canvas.height,
+        fps,
+    };
+    encode_frames(Path::new(ffmpeg), Path::new(output), &format, |pipe| {
+        let mut current = None;
+        let mut data = Vec::new();
+        for frame in frames {
+            if current != Some(frame.photo) {
+                let (path, subject) = clips[frame.photo];
+                let photo = open_photo(path)?;
+                let geometry = placement(photo.size, canvas, subject, None)?;
+                data = render(&photo.bgr, photo.size, canvas, &geometry, Fill::Edge)?;
+                current = Some(frame.photo);
+            }
+            pipe.write_all(&data)
+                .map_err(|error| format!("無法傳送畫格：{error}"))?;
+        }
+        Ok(())
+    })
+}
+
 fn plan(args: &[String]) -> Result<Plan, String> {
     let mut args = args.iter().map(String::as_str);
     let mode = args.next().ok_or("請指定 beats 或 uniform 模式")?;
@@ -177,6 +240,9 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
             return Err("align-photo 需要照片路徑".into());
         };
         return align(open_photo(Path::new(input))?, settings, output);
+    }
+    if command == "render-stills" {
+        return render_stills(rest);
     }
     if command == "encode-raw" {
         let [ffmpeg, input, output, width, height, fps] = rest else {

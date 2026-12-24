@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Add a Rust CLI command that encodes raw BGR24 frames to silent H.264 MP4.
 - Add a Rust CLI command to scale and align a raw BGR24 frame to a target canvas.
 - Decode local JPEG and PNG photos in the Rust CLI with EXIF orientation and embedded ICC conversion.
+- Stream aligned JPEG and PNG slides to a silent MP4 at a fixed pace from the Rust CLI.
 
 ### 繁體中文
 
@@ -18,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 新增 Rust 命令，可將 BGR24 原始畫格編碼為無聲 H.264 MP4。
 - 新增 Rust 命令，可縮放 BGR24 原始畫格並對齊到指定尺寸的畫布。
 - Rust 命令列可解碼本機 JPEG 和 PNG，套用 EXIF 方向並轉換內嵌 ICC 色彩。
+- Rust 命令列可依固定節奏串流輸出已對齊的 JPEG 與 PNG 照片序列，產生無聲 MP4。
 
 ## [1.1.0] - 2026-12-24
 

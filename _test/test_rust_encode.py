@@ -49,6 +49,21 @@ def main(binary):
         jpeg_frame = subprocess.check_output([*align_photo[:2], jpeg, *align_photo[3:]])
         assert len(jpeg_frame) == len(aligned)
         assert max(abs(decoded - expected) for decoded, expected in zip(jpeg_frame, aligned)) <= 5
+        slide_output = root / "照片序列.mp4"
+        slideshow = [
+            binary, "render-stills", Path(ffmpeg).absolute(), slide_output,
+            "64x48", "10", "0.2", photo, "16", "12", "9.6", jpeg, "16", "12", "9.6",
+        ]
+        subprocess.run(slideshow, check=True)
+        slide_info = json.loads(subprocess.check_output([
+            ffprobe, "-v", "error", "-show_streams", "-of", "json", slide_output,
+        ]))
+        assert slide_info["streams"][0]["nb_frames"] == "4"
+        failed_output = root / "不存在的來源.mp4"
+        slideshow[3] = failed_output
+        slideshow[-4] = root / "missing.jpg"
+        assert subprocess.run(slideshow, capture_output=True).returncode != 0
+        assert not failed_output.exists() and not list(root.glob(".mirrorbeat-export-*"))
 
         # EXIF orientation 6 將橫向兩像素順時針旋轉成直向。
         exif = b"II*\0" + struct.pack("<IHHHIHI", 8, 1, 274, 3, 1, 6, 0) + b"\0\0"
