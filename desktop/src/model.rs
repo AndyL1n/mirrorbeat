@@ -4,9 +4,10 @@ use mirrorbeat::{
     alignment::{Circle, Size},
     audio::Analysis,
     detect::Found,
-    overlay,
+    export::Job,
+    job::{Shot, Song},
     photo::TimeSource,
-    planner::{self, Plan, Schedule},
+    planner::Plan,
     project::{self, Audio, Project, Setup},
 };
 use std::{
@@ -167,11 +168,7 @@ impl Document {
     }
 
     pub fn target_pixels(&self) -> Circle {
-        Circle {
-            x: self.setup.target.x * f64::from(self.setup.canvas.width),
-            y: self.setup.target.y * f64::from(self.setup.canvas.height),
-            radius: self.setup.target.radius * self.short(),
-        }
+        self.setup.target_pixels()
     }
 
     pub fn set_target_pixels(&mut self, target: Circle) {
@@ -182,43 +179,37 @@ impl Document {
         };
     }
 
-    /// 疊在畫面上的拍攝日期。只用相機寫進 EXIF 的時間，檔案時間多半不準。
     pub fn date_text(&self, item: &Item) -> String {
-        match item.photo.taken {
-            Some((time, TimeSource::Taken)) if self.setup.texts.date.on => {
-                overlay::format_time(&self.setup.texts.date_format, time)
-            }
-            _ => String::new(),
-        }
+        self.setup.date_text(item.photo.taken)
+    }
+
+    fn song(&self) -> Option<Song<'_>> {
+        self.music.as_ref().map(|music| Song {
+            path: &music.clip,
+            duration: music.duration,
+            beats: &music.beats,
+        })
     }
 
     pub fn plan(&self) -> Result<Plan, String> {
-        let music = self.music.as_ref().ok_or("請先匯入音樂")?;
         let holds: Vec<u32> = self.active().map(|item| item.hold).collect();
-        let schedule = Schedule {
-            duration: music.duration,
-            photos: holds.len(),
-            beats_per_photo: self.setup.beats_per_photo,
-            holds: &holds,
-            fill_audio: self.setup.fill_audio,
-        };
-        if self.setup.uniform {
-            planner::uniform(&schedule, None, Some(self.setup.step), 0.0)
-        } else {
-            planner::align_to_beats(&schedule, &music.beats, self.setup.offset as isize, self.setup.fit)
-        }
-        .map_err(str::to_owned)
+        self.setup.schedule(self.song().ok_or("請先匯入音樂")?, &holds)
     }
 
-    /// 節拍效果要踩的拍點。固定節奏時從切點推，才會和換照片的時刻一致。
     pub fn effect_beats(&self, total: f64) -> Vec<f64> {
-        match &self.music {
-            Some(music) if !self.setup.uniform => music.beats.to_vec(),
-            _ => {
-                let step = self.setup.step / f64::from(self.setup.beats_per_photo.max(1));
-                (0..=(total / step) as u32).map(|index| f64::from(index) * step).collect()
-            }
-        }
+        self.setup.effect_beats(self.song().map_or(&[], |song| song.beats), total)
+    }
+
+    /// 輸出工作。規則和命令列共用，見 [`mirrorbeat::job`]。
+    pub fn job(&self, fast: bool) -> Result<Job, String> {
+        let shots = self.active().map(|item| Shot {
+            path: &item.photo.path,
+            name: &item.photo.name,
+            subject: item.found.map(|found| found.circle),
+            taken: item.photo.taken,
+            hold: item.hold,
+        });
+        self.setup.job(&shots.collect::<Vec<_>>(), self.song(), fast)
     }
 
     /// 每張照片放完的時刻。拍點對齊要先有音樂才知道一拍多長，沒有就是空的。

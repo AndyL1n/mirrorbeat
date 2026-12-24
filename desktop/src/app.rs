@@ -28,9 +28,7 @@ use mirrorbeat::{
     alignment::{Circle, Fill, Size},
     audio::{self, fade_gain},
     detect::{Found, Method},
-    encode::Quality,
     encoders::{Encoder, Report},
-    export::{Clip, Job},
     fx::{Motion, Transition, Trigger},
     overlay::{self, Kind, Layers},
     photo::{self, is_photo, TimeSource},
@@ -601,54 +599,11 @@ impl App {
         }
     }
 
-    fn job(&self) -> Result<Job, String> {
-        let document = &self.document;
-        if document.active().next().is_none() {
-            return Err("請先加入照片".into());
-        }
-        let missing: Vec<_> =
-            document.active().filter(|item| item.found.is_none()).map(|item| item.photo.name.as_str()).collect();
-        if !missing.is_empty() {
-            return Err(format!("這些照片還沒有主體圓：\n{}", missing[..missing.len().min(10)].join("\n")));
-        }
-        let plan = document.plan()?;
-        let total = plan.spans.last().map_or(0.0, |span| span.end);
-        let clips = document
-            .active()
-            .zip(&plan.spans)
-            .filter_map(|(item, _)| {
-                Some(Clip {
-                    path: item.photo.path.to_path_buf(),
-                    subject: item.found?.circle,
-                    date: document.date_text(item),
-                })
-            })
-            .collect();
-        Ok(Job {
-            clips,
-            spans: plan.spans,
-            canvas: document.setup.canvas,
-            target: Some(document.target_pixels()),
-            fill: document.setup.fill,
-            fps: document.setup.fps,
-            quality: Quality {
-                encoder: Encoder::X264,
-                crf: document.setup.crf,
-                fast: self.settings.fast,
-            },
-            audio: document.music.as_ref().map(|music| music.clip.to_path_buf()),
-            fade: if document.setup.fade_on { document.setup.fade } else { (0.0, 0.0) },
-            effects: document.setup.effects,
-            beats: document.effect_beats(total),
-            texts: document.setup.texts.clone(),
-        })
-    }
-
     fn export(&mut self, frame: &eframe::Frame) {
         let Some(program) = self.need_ffmpeg() else {
             return;
         };
-        if let Err(error) = self.job() {
+        if let Err(error) = self.document.job(false) {
             return self.warn("還不能輸出", error);
         }
         self.player.stop();
@@ -673,7 +628,10 @@ impl App {
     }
 
     pub fn export_to(&mut self, program: PathBuf, output: PathBuf) -> Result<(), String> {
-        let job = self.job()?;
+        let job = self.document.job(self.settings.fast)?;
+        if let Some(notice) = &job.notice {
+            self.say(notice.clone());
+        }
         let hardware = self.settings.gpu.then(|| self.encoders.clone());
         let cancel = self.start("輸出影片");
         let total = clock(job.spans.last().map_or(0.0, |span| span.end));

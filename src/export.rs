@@ -42,6 +42,8 @@ pub struct Job {
     pub effects: Effects,
     pub beats: Vec<f64>,
     pub texts: Texts,
+    /// 排程的提醒，例如拍點不夠、有照片排不進去。
+    pub notice: Option<String>,
 }
 
 pub enum Event {

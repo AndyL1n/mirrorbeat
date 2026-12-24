@@ -205,6 +205,7 @@ fn render_stills(args: &[String]) -> Result<(), String> {
         effects: Effects::default(),
         beats: Vec::new(),
         texts: Texts::default(),
+        notice: plan.notice,
     };
     export::run(Path::new(ffmpeg), Path::new(output), false, &job, &AtomicBool::new(false), &|_| {})
 }

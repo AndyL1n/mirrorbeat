@@ -472,6 +472,7 @@ fn sample_job(bench: &Bench) -> Result<Job, String> {
         effects: Effects { on: true, flash: 20.0, transition: Transition::Fade, ..Default::default() },
         beats: vec![0.0, 0.5, 1.0, 1.5],
         texts,
+        notice: None,
     })
 }
 
