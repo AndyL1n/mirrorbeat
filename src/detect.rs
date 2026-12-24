@@ -21,7 +21,7 @@ pub enum Method {
     Manual,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Found {
     pub circle: Circle,
     pub method: Method,

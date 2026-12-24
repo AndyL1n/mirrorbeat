@@ -1,9 +1,12 @@
 use mirrorbeat::alignment::{placement, render, Circle, Fill, Size};
-use mirrorbeat::encode::{decode_wave, encode_frames, encode_raw, VideoFormat};
-use mirrorbeat::{detect, onset, tempo};
+use mirrorbeat::audio::{analyse, decode, Analysis};
+use mirrorbeat::encode::{encode_raw, Quality, VideoFormat};
+use mirrorbeat::export::{self, Clip, Job};
+use mirrorbeat::fx::Effects;
+use mirrorbeat::overlay::Texts;
+use mirrorbeat::detect;
 use mirrorbeat::photo::{capture_time, open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
-use mirrorbeat::timeline::Timeline;
 use rayon::prelude::*;
 use std::{
     env,
@@ -13,6 +16,7 @@ use std::{
     path::Path,
     process::ExitCode,
     str::FromStr,
+    sync::atomic::AtomicBool,
 };
 
 const HELP: &str = "\
@@ -141,14 +145,15 @@ fn render_stills(args: &[String]) -> Result<(), String> {
         .0
         .iter()
         .map(|[path, x, y, radius]| {
-            Ok((
-                Path::new(path),
-                Circle {
+            Ok(Clip {
+                path: path.into(),
+                subject: Circle {
                     x: parse(Some(x), "圓心 X")?,
                     y: parse(Some(y), "圓心 Y")?,
                     radius: parse(Some(radius), "半徑")?,
                 },
-            ))
+                date: String::new(),
+            })
         })
         .collect::<Result<Vec<_>, String>>()?;
     if bpm.is_some() && seconds != "beats" {
@@ -182,31 +187,21 @@ fn render_stills(args: &[String]) -> Result<(), String> {
     if let Some(notice) = &plan.notice {
         eprintln!("{notice}");
     }
-    let timeline = Timeline::new(&plan.spans)?;
-    let frame_count = timeline.frame_count(fps)?;
-    let audio = audio.map(|path| (path, frame_count));
-    let frames = timeline.frames(fps)?;
-    let format = VideoFormat {
-        width: canvas.width,
-        height: canvas.height,
+    let job = Job {
+        clips,
+        spans: plan.spans,
+        canvas,
+        target: None,
+        fill: Fill::Edge,
         fps,
+        quality: Quality::default(),
+        audio: audio.map(Into::into),
+        fade: (0.0, 0.0),
+        effects: Effects::default(),
+        beats: Vec::new(),
+        texts: Texts::default(),
     };
-    encode_frames(Path::new(ffmpeg), Path::new(output), &format, audio, |pipe| {
-        let mut current = None;
-        let mut data = Vec::new();
-        for frame in frames {
-            if current != Some(frame.photo) {
-                let (path, subject) = clips[frame.photo];
-                let photo = open_photo(path)?;
-                let geometry = placement(photo.size, canvas, subject, None)?;
-                data = render(&photo.bgr, photo.size, canvas, &geometry, Fill::Edge)?;
-                current = Some(frame.photo);
-            }
-            pipe.write_all(&data)
-                .map_err(|error| format!("無法傳送畫格：{error}"))?;
-        }
-        Ok(())
-    })
+    export::run(Path::new(ffmpeg), Path::new(output), false, &job, &AtomicBool::new(false), &|_| {})
 }
 
 fn describe(found: detect::Found) -> String {
@@ -223,27 +218,8 @@ fn describe(found: detect::Found) -> String {
     format!("{}\t{}\t{}\t{confidence}\t{method}", circle.x, circle.y, circle.radius)
 }
 
-struct BeatAnalysis {
-    bpm: f64,
-    duration: f64,
-    beats: Vec<f64>,
-}
-
-fn analyse_wave(ffmpeg: &Path, input: &Path, bpm: Option<f64>) -> Result<BeatAnalysis, String> {
-    if bpm.is_some_and(|bpm| !(1.0..=1000.0).contains(&bpm)) {
-        return Err("BPM 須介於 1 到 1000".into());
-    }
-    let samples = decode_wave(ffmpeg, input)?;
-    let duration = samples.len() as f64 / f64::from(onset::SAMPLE_RATE);
-    let envelope = onset::envelope(&samples)?;
-    let rate = f64::from(onset::SAMPLE_RATE) / onset::HOP as f64;
-    let bpm = match bpm {
-        Some(bpm) => bpm,
-        None => tempo::estimate(&envelope, rate)?,
-    };
-    let frames = tempo::track(&envelope, 60.0 * rate / bpm, 100.0)?;
-    let beats = frames.into_iter().map(|beat| beat as f64 / rate).collect();
-    Ok(BeatAnalysis { bpm, duration, beats })
+fn analyse_wave(ffmpeg: &Path, input: &Path, bpm: Option<f64>) -> Result<Analysis, String> {
+    analyse(&decode(ffmpeg, input, &AtomicBool::new(false))?, bpm)
 }
 
 fn plan(args: &[String]) -> Result<Plan, String> {

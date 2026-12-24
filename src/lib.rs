@@ -1,10 +1,19 @@
 pub mod alignment;
+pub mod audio;
 pub mod detect;
 pub mod encode;
+pub mod encoders;
+pub mod export;
+pub mod ffmpeg;
+pub mod fx;
 pub mod onset;
+pub mod overlay;
 pub mod photo;
 pub mod planner;
 mod resample;
 pub mod tempo;
 pub mod timeline;
 mod vision;
+
+/// 使用者中途取消時的錯誤內容。
+pub const CANCELLED: &str = "已取消";

@@ -9,7 +9,13 @@
 | re_rav1d (AVIF) | BSD-2-Clause | <https://github.com/memorysafety/rav1d> |
 | avif-parse | MPL-2.0 | <https://github.com/kornelski/avif-parse> |
 | chrono | MIT OR Apache-2.0 | <https://github.com/chronotope/chrono> |
+| cosmic-text (text layout) | MIT OR Apache-2.0 | <https://github.com/pop-os/cosmic-text> |
+| tiny-skia (text drawing) | BSD-3-Clause | <https://github.com/linebender/tiny-skia> |
 | lcms2 Rust bindings and Little CMS / Rust 繫結與 Little CMS | MIT | <https://github.com/kornelski/rust-lcms2>, <https://github.com/mm2/Little-CMS> |
+
+The Rust desktop program also uses egui/eframe (MIT OR Apache-2.0), wgpu (MIT OR Apache-2.0), rfd (MIT),
+rodio and cpal (MIT OR Apache-2.0 / Apache-2.0) and serde_json (MIT OR Apache-2.0).
+Rust 桌面程式另外使用 egui/eframe、wgpu、rfd、rodio、cpal 與 serde_json，授權如上。
 
 The exact versions, including transitive dependencies, are locked in [Cargo.lock](Cargo.lock).
 Before packaging the Rust build, collect the resolved dependency license and notice files in the distribution.
