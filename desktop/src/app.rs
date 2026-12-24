@@ -1,5 +1,8 @@
 //! 主視窗：左邊照片，右上釘住的雙預覽，右下可捲動的設定。
 
+mod project;
+
+use self::project::{is_project, Next, Storage};
 use crate::{
     frames::{self, Frames, View, Want},
     model::{Document, History, Item, Music, Photo},
@@ -14,7 +17,7 @@ use eframe::egui::{
 };
 use mirrorbeat::{
     alignment::{Circle, Fill, Size},
-    audio::fade_gain,
+    audio::{self, fade_gain},
     detect::{Found, Method},
     encode::Quality,
     encoders::{Encoder, Report},
@@ -28,7 +31,7 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc::{channel, Receiver},
         Arc,
     },
@@ -36,10 +39,6 @@ use std::{
 };
 
 pub const NAME: &str = "MirrorBeat 對拍剪輯器";
-const AUDIO: [&str; 19] = [
-    "mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "wma", "mp4", "mov", "webm", "mkv", "mka", "aif", "aiff",
-    "m4b", "caf", "ac3", "avi",
-];
 const PRESETS: [(u32, u32, &str); 6] = [
     (1080, 1920, "直式"),
     (1440, 2560, "2K 直式"),
@@ -119,9 +118,9 @@ pub struct App {
     probing: bool,
     document: Document,
     history: History,
+    storage: Storage,
     current: usize,
     selected: BTreeSet<usize>,
-    prior: Option<f64>,
     autosort: bool,
     review_only: bool,
     picking: bool,
@@ -134,6 +133,8 @@ pub struct App {
     fonts: Option<Vec<String>>,
     split: f32,
     player: Player,
+    /// 已經送去解碼、準備播放的片段。
+    sound: Option<Arc<PathBuf>>,
     live: Option<Live>,
     trim: Option<Trim>,
     /// 正在擷取的片段：名稱、來源與範圍。
@@ -184,6 +185,13 @@ fn screen_size(size: Size, scale: f32, density: f32) -> Size {
     }
 }
 
+/// 這個視窗專用的暫存資料夾。
+fn session_folder() -> PathBuf {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("mirrorbeat_rs_{}_{count}", std::process::id()))
+}
+
 fn on_ring(pointer: Pos2, center: Pos2, radius: f32) -> bool {
     (pointer.distance(center) - radius).abs() <= (radius * 0.12).max(9.0)
 }
@@ -228,9 +236,9 @@ impl App {
             probing: false,
             history: History::new(&document),
             document,
+            storage: Storage::default(),
             current: 0,
             selected: BTreeSet::new(),
-            prior: None,
             autosort: true,
             review_only: false,
             picking: false,
@@ -243,6 +251,7 @@ impl App {
             fonts: None,
             split: 0.5,
             player: Player::default(),
+            sound: None,
             live: None,
             trim: None,
             pending: None,
@@ -252,7 +261,7 @@ impl App {
             show_settings: false,
             status: String::new(),
             log: Vec::new(),
-            session: std::env::temp_dir().join(format!("mirrorbeat_rs_{}", std::process::id())),
+            session: session_folder(),
             clips: 0,
             #[cfg(test)]
             output_center: Pos2::ZERO,
@@ -315,7 +324,9 @@ impl App {
                     }
                 }
                 Message::Log(text) | Message::Notice(text) => self.say(text),
-                Message::Photos(photos, prior) => self.add_photos(photos, prior),
+                Message::Photos(photos) => self.add_photos(photos),
+                Message::Opened(opening) => self.show_project(*opening),
+                Message::Saved(path, saved) => self.finish_save(path, saved),
                 Message::Track(track) => {
                     self.busy = None;
                     let need = self.document.need().map_or(0.0, |need| need.seconds);
@@ -323,8 +334,14 @@ impl App {
                         Some(Trim::new(track.title, track.source, &track.samples, track.stereo, track.range, need));
                 }
                 Message::Clip(clip) => self.use_clip(clip),
-                Message::Found(index, found) => {
-                    if let Some(item) = self.document.items.get_mut(index) {
+                Message::Sound(clip, sound) if self.sound.as_ref() == Some(&clip) => match sound {
+                    Ok(sound) => self.player.load(Some(sound)),
+                    Err(error) => self.say(format!("這段音樂不能播放：{error}")),
+                },
+                Message::Sound(..) => {} // 解碼的時候已經換成別的音樂了。
+                Message::Found(path, found) => {
+                    let mut items = self.document.items.iter_mut();
+                    if let Some(item) = items.find(|item| Arc::ptr_eq(&item.photo.path, &path)) {
                         item.found = Some(found);
                         let text = format!("已定位 {}", item.photo.name);
                         self.say(text);
@@ -337,11 +354,13 @@ impl App {
                 Message::Exported(path) => {
                     self.busy = None;
                     self.say(format!("完成：{}", path.display()));
+                    self.storage.rendered = Some(path.clone());
                     self.exported = Some(path);
                 }
                 Message::Failed(error) => {
                     let title = self.busy.take().map_or("失敗", |busy| busy.title);
                     self.pending = None;
+                    self.storage.next = None;
                     if error == mirrorbeat::CANCELLED {
                         self.say(format!("已取消：{title}"));
                     } else {
@@ -353,26 +372,29 @@ impl App {
         }
     }
 
-    fn add_photos(&mut self, photos: Vec<tasks::Loaded>, prior: Option<f64>) {
+    fn item(&self, loaded: tasks::Loaded) -> Item {
+        let tasks::Loaded { entry, size, taken, thumbnail } = loaded;
+        Item {
+            photo: Arc::new(Photo {
+                path: Arc::new(entry.path),
+                thumbnail: self.context.load_texture(&entry.name, thumbnail, TextureOptions::LINEAR),
+                name: entry.name,
+                size,
+                taken,
+            }),
+            found: entry.found,
+            hold: entry.hold,
+            skip: entry.skip,
+        }
+    }
+
+    fn add_photos(&mut self, photos: Vec<tasks::Loaded>) {
         self.busy = None;
-        self.prior = prior.or(self.prior);
         let count = photos.len();
         let first = self.document.items.len();
         for loaded in photos {
-            let name = loaded.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let thumbnail = self.context.load_texture(&name, loaded.thumbnail, TextureOptions::LINEAR);
-            self.document.items.push(Item {
-                photo: Arc::new(Photo {
-                    path: Arc::new(loaded.path),
-                    name,
-                    size: loaded.size,
-                    taken: loaded.taken,
-                    thumbnail,
-                }),
-                found: loaded.found,
-                hold: 0,
-                skip: false,
-            });
+            let item = self.item(loaded);
+            self.document.items.push(item);
         }
         if self.autosort {
             self.document.sort_by_time();
@@ -381,6 +403,10 @@ impl App {
             self.select(0);
         }
         self.say(format!("加入 {count} 張照片"));
+        self.mention_doubtful();
+    }
+
+    fn mention_doubtful(&mut self) {
         let doubtful = self.document.items.iter().filter(|item| item.needs_review()).count();
         if doubtful > 0 {
             self.say(format!("有 {doubtful} 張偵測信心偏低，按 F3 逐張檢查，沒問題就按 F4"));
@@ -389,7 +415,6 @@ impl App {
 
     fn use_clip(&mut self, clip: tasks::Clip) {
         self.busy = None;
-        self.player.load(Some(clip.stereo));
         let analysis = clip.analysis;
         let text = format!("拍點分析完成：{:.1} BPM，{} 個拍點", analysis.bpm, analysis.beats.len());
         let old = self.document.music.take();
@@ -413,6 +438,19 @@ impl App {
         self.say(text);
     }
 
+    /// 音樂換了（匯入、復原、開啟專案）就在背景解碼新的片段來播放。
+    fn sync_player(&mut self) {
+        let clip = self.document.music.as_ref().map(|music| music.clip.clone());
+        if clip == self.sound {
+            return;
+        }
+        self.player.load(None);
+        if let (Some(clip), Some(program)) = (&clip, &self.ffmpeg) {
+            tasks::decode_sound(self.outbox.clone(), program.clone(), clip.clone());
+        }
+        self.sound = clip;
+    }
+
     // ------------------------------------------------------------ 動作
 
     fn select(&mut self, index: usize) {
@@ -425,6 +463,9 @@ impl App {
         if self.busy.is_some() {
             return;
         }
+        if let Some(path) = files.iter().find(|file| is_project(file)) {
+            return self.leave(Next::Open(path.clone()));
+        }
         let mut photos = Vec::new();
         let mut music = None;
         for file in files {
@@ -435,7 +476,7 @@ impl App {
                 }
             } else if is_photo(&file) {
                 photos.push(file);
-            } else if photo::has_extension(&file, &AUDIO) {
+            } else if photo::has_extension(&file, &audio::EXTENSIONS) {
                 music = Some(file);
             } else {
                 self.say(format!("不支援的檔案：{}", file.display()));
@@ -525,20 +566,20 @@ impl App {
         Ok(Job {
             clips,
             spans: plan.spans,
-            canvas: document.canvas,
+            canvas: document.setup.canvas,
             target: Some(document.target_pixels()),
-            fill: document.fill,
-            fps: document.fps,
+            fill: document.setup.fill,
+            fps: document.setup.fps,
             quality: Quality {
                 encoder: Encoder::X264,
-                crf: document.crf,
+                crf: document.setup.crf,
                 fast: self.settings.fast,
             },
             audio: document.music.as_ref().map(|music| music.clip.to_path_buf()),
-            fade: if document.fade_on { document.fade } else { (0.0, 0.0) },
-            effects: document.effects,
+            fade: if document.setup.fade_on { document.setup.fade } else { (0.0, 0.0) },
+            effects: document.setup.effects,
             beats: document.effect_beats(total),
-            texts: document.texts.clone(),
+            texts: document.setup.texts.clone(),
         })
     }
 
@@ -664,10 +705,11 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::E) {
             self.export(frame);
         }
+        self.project_shortcuts(ui, frame);
     }
 
     fn toggle_music(&mut self) {
-        if self.document.music.is_none() {
+        if !self.player.is_ready() {
             return;
         }
         if let Err(error) = self.player.toggle() {
@@ -949,7 +991,8 @@ impl App {
                 self.picking = false;
                 self.status = "依點選位置定位中…".into();
                 let point = (f64::from(point.x), f64::from(point.y));
-                tasks::detect_near(self.outbox.clone(), self.current, photo.path.clone(), point, self.prior);
+                let usual = self.document.usual_radius();
+                tasks::detect_near(self.outbox.clone(), photo.path.clone(), point, usual);
             }
         }
         let Some(found) = self.document.items[self.current].found else {
@@ -1011,7 +1054,7 @@ impl App {
 
     fn output_side(&mut self, ui: &mut Ui, area: Rect, wanted: &mut Vec<Want>) {
         ui.painter().rect_filled(area, 4.0, Color32::from_gray(20));
-        let canvas = self.document.canvas;
+        let canvas = self.document.setup.canvas;
         let (shown, scale) = fit(area.shrink(4.0), canvas);
         let Some(item) = self.document.items.get(self.current).cloned() else {
             hint(ui, area, "加入照片後，在這裡拖曳調整主體的位置與大小");
@@ -1021,14 +1064,14 @@ impl App {
             hint(ui, area, "這張還沒有主體圓");
             return;
         };
-        let texts = self.document.texts.visible(&self.document.date_text(&item), None);
+        let texts = self.document.setup.texts.visible(&self.document.date_text(&item), None);
         let want = Want {
             path: item.photo.path.clone(),
             view: View::Output {
                 subject: found.circle,
                 target: self.document.target_pixels(),
                 canvas,
-                fill: self.document.fill,
+                fill: self.document.setup.fill,
             },
             size: screen_size(canvas, scale, ui.pixels_per_point()),
         };
@@ -1059,7 +1102,7 @@ impl App {
     }
 
     fn edit_output(&mut self, ui: &Ui, area: Rect, shown: Rect, scale: f32, native: f64, texts: &[overlay::Item]) {
-        let canvas = self.document.canvas;
+        let canvas = self.document.setup.canvas;
         let response = ui.interact(area, ui.scope_id().with("output"), Sense::click_and_drag());
         let mut target = self.document.target_pixels();
         let screen = |target: Circle| {
@@ -1137,8 +1180,8 @@ impl App {
                 Some(Grab::Text(kind, offset)) => {
                     let (x, y) = snap(offset);
                     let style = match kind {
-                        Kind::Title => &mut self.document.texts.title,
-                        Kind::Date => &mut self.document.texts.date,
+                        Kind::Title => &mut self.document.setup.texts.title,
+                        Kind::Date => &mut self.document.setup.texts.date,
                     };
                     (style.x, style.y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
                 }
@@ -1180,7 +1223,7 @@ impl App {
         if texts.is_empty() {
             return frames::image(frame, size);
         }
-        let canvas = self.document.canvas;
+        let canvas = self.document.setup.canvas;
         if !matches!(&self.layers, Some((known, small, _)) if (*known, *small) == (canvas, size)) {
             self.layers = Some((canvas, size, Layers::new(canvas, size)));
         }
@@ -1231,15 +1274,15 @@ impl App {
             return;
         };
         let document = &live.document;
-        let canvas = document.canvas;
+        let canvas = document.setup.canvas;
         let (shown, scale) = fit(area.shrink(4.0), canvas);
         let size = screen_size(canvas, scale, ui.pixels_per_point());
         let time = self.player.position();
-        let Ok(motion) = Motion::new(&live.spans, &live.beats, document.effects) else {
+        let Ok(motion) = Motion::new(&live.spans, &live.beats, document.setup.effects) else {
             return;
         };
         let total = motion.duration();
-        self.player.set_gain(if document.fade_on { fade_gain(time, document.fade, total) } else { 1.0 });
+        self.player.set_gain(if document.setup.fade_on { fade_gain(time, document.setup.fade, total) } else { 1.0 });
         let moment = motion.at(time);
         live.photo = moment.photo;
         let target = document.target_pixels();
@@ -1251,7 +1294,7 @@ impl App {
                     subject: item.found?.circle,
                     target,
                     canvas,
-                    fill: document.fill,
+                    fill: document.setup.fill,
                 },
                 size,
             })
@@ -1267,7 +1310,7 @@ impl App {
                 moment.previous = None; // 前一張還沒算好就先不做轉場。
             }
             let small = f64::from(size.width) / f64::from(canvas.width);
-            let texts = document.texts.visible(&document.date_text(&live.items[moment.photo]), Some(time));
+            let texts = document.setup.texts.visible(&document.date_text(&live.items[moment.photo]), Some(time));
             let key = want(moment.photo).expect("已確認有主體圓");
             let same = |drawn: &Drawn| drawn.want == key && drawn.texts == texts;
             if !moment.is_plain() || !self.output_view.as_ref().is_some_and(same) {
@@ -1311,7 +1354,7 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui.button("重新偵測這張").clicked() {
                         let path = self.document.items[self.current].photo.path.clone();
-                        tasks::detect_one(self.outbox.clone(), self.current, path);
+                        tasks::detect_one(self.outbox.clone(), path);
                     }
                     ui.toggle_value(&mut self.picking, "點選主體位置")
                         .on_hover_text("按下後在左側照片點一下主體中心，會自動吸附到圓形邊緣");
@@ -1324,7 +1367,7 @@ impl App {
         section(ui, "音樂", |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("音樂檔…").clicked() {
-                    let file = rfd::FileDialog::new().set_parent(frame).add_filter("音樂與影片", &AUDIO).pick_file();
+                    let file = rfd::FileDialog::new().set_parent(frame).add_filter("音樂與影片", &audio::EXTENSIONS).pick_file();
                     self.open_files(file.into_iter().collect());
                 }
                 if let Some(music) = self.document.music.clone() {
@@ -1421,13 +1464,13 @@ impl App {
             ui.weak("在右側畫布上：圈內拖曳移動，圓周拖曳或滾輪縮放。靠近中線會吸住，按住 Alt 暫時不吸。");
             ui.horizontal_wrapped(|ui| {
                 if ui.button("置中 X").on_hover_text("左右置中，上下位置不變").clicked() {
-                    self.document.target.x = 0.5;
+                    self.document.setup.target.x = 0.5;
                 }
                 if ui.button("置中 Y").on_hover_text("上下置中，左右位置不變").clicked() {
-                    self.document.target.y = 0.5;
+                    self.document.setup.target.y = 0.5;
                 }
                 if ui.button("填滿 80%").clicked() {
-                    self.document.target = Document::default().target;
+                    self.document.setup.target = Document::default().setup.target;
                 }
                 let found = self.document.items.get(self.current).and_then(|item| item.found);
                 let native = ui.add_enabled(found.is_some(), egui::Button::new("原始大小 100%"));
@@ -1460,19 +1503,19 @@ impl App {
             let mut resync = false;
             ui.horizontal_wrapped(|ui| {
                 ui.label("節奏模式");
-                resync |= ui.selectable_value(&mut self.document.uniform, false, "拍點對齊").changed();
-                resync |= ui.selectable_value(&mut self.document.uniform, true, "固定節奏（每張等長）").changed();
+                resync |= ui.selectable_value(&mut self.document.setup.uniform, false, "拍點對齊").changed();
+                resync |= ui.selectable_value(&mut self.document.setup.uniform, true, "固定節奏（每張等長）").changed();
             });
             let document = &mut self.document;
             ui.horizontal_wrapped(|ui| {
-                resync |= number(ui, "每張幾拍", &mut document.beats_per_photo, 1..=32, 0.05, "").changed();
-                if document.uniform {
-                    number(ui, "每張", &mut document.step, 0.05..=10.0, 0.005, " 秒");
+                resync |= number(ui, "每張幾拍", &mut document.setup.beats_per_photo, 1..=32, 0.05, "").changed();
+                if document.setup.uniform {
+                    number(ui, "每張", &mut document.setup.step, 0.05..=10.0, 0.005, " 秒");
                 } else {
-                    number(ui, "略過前幾拍", &mut document.offset, 0..=512, 0.1, "");
-                    ui.checkbox(&mut document.fit, "鋪滿整首");
+                    number(ui, "略過前幾拍", &mut document.setup.offset, 0..=512, 0.1, "");
+                    ui.checkbox(&mut document.setup.fit, "鋪滿整首");
                 }
-                ui.checkbox(&mut document.fill_audio, "最後一張撐到結尾");
+                ui.checkbox(&mut document.setup.fill_audio, "最後一張撐到結尾");
             });
             if resync {
                 document.sync_step();
@@ -1491,7 +1534,7 @@ impl App {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 let title = ui.label("解析度").id;
-                let Size { width, height } = document.canvas;
+                let Size { width, height } = document.setup.canvas;
                 let label = PRESETS
                     .iter()
                     .find(|preset| (preset.0, preset.1) == (width, height))
@@ -1499,11 +1542,11 @@ impl App {
                 let presets = egui::ComboBox::from_id_salt("preset").selected_text(label).show_ui(ui, |ui| {
                     for (width, height, name) in PRESETS {
                         let size = Size { width, height };
-                        ui.selectable_value(&mut document.canvas, size, format!("{width}×{height} {name}"));
+                        ui.selectable_value(&mut document.setup.canvas, size, format!("{width}×{height} {name}"));
                     }
                 });
                 presets.response.labelled_by(title);
-                let Size { width, height } = &mut document.canvas;
+                let Size { width, height } = &mut document.setup.canvas;
                 for (label, side) in [("寬", width), ("高", height)] {
                     // 編碼器只接受偶數的寬高。
                     if number(ui, label, side, 64..=7680, 2.0, "").changed() {
@@ -1514,7 +1557,7 @@ impl App {
                 let hover = "維持目前構圖，把畫布放大到剛好每一張都不必縮小";
                 if button.on_hover_text(hover).clicked() {
                     match document.native_canvas() {
-                        Some(size) if size.width.max(size.height) <= 7680 => document.canvas = size,
+                        Some(size) if size.width.max(size.height) <= 7680 => document.setup.canvas = size,
                         Some(size) => {
                             let text = format!(
                                 "需要 {}×{}，超過上限 7680。\n把成品中的主體調大一點，需要的畫布就會變小。",
@@ -1529,10 +1572,10 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.label("補邊");
                 for (fill, name) in [(Fill::Blur, "模糊底圖"), (Fill::Black, "黑邊"), (Fill::Edge, "邊緣延伸")] {
-                    ui.selectable_value(&mut document.fill, fill, name);
+                    ui.selectable_value(&mut document.setup.fill, fill, name);
                 }
-                number(ui, "FPS", &mut document.fps, 10..=60, 0.1, "");
-                number(ui, "畫質 CRF", &mut document.crf, 0..=51, 0.1, "")
+                number(ui, "FPS", &mut document.setup.fps, 10..=60, 0.1, "");
+                number(ui, "畫質 CRF", &mut document.setup.crf, 0..=51, 0.1, "")
                     .on_hover_text("越小畫質越好、檔案越大；18 幾乎看不出差別");
             });
             ui.horizontal_wrapped(|ui| {
@@ -1566,10 +1609,10 @@ impl App {
     fn effects_section(&mut self, ui: &mut Ui) {
         let document = &mut self.document;
         section(ui, "節拍效果與音樂淡化", |ui| {
-            ui.checkbox(&mut document.effects.on, "節拍動態效果");
-            ui.add_enabled_ui(document.effects.on, |ui| {
+            ui.checkbox(&mut document.setup.effects.on, "節拍動態效果");
+            ui.add_enabled_ui(document.setup.effects.on, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    let effects = &mut document.effects;
+                    let effects = &mut document.setup.effects;
                     number(ui, "放大", &mut effects.zoom, 0.0..=30.0, 0.1, " %");
                     number(ui, "閃光", &mut effects.flash, 0.0..=80.0, 0.3, " %");
                     ui.label("時機");
@@ -1585,10 +1628,10 @@ impl App {
                 });
             });
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut document.fade_on, "音樂淡入淡出");
-                ui.add_enabled_ui(document.fade_on, |ui| {
-                    number(ui, "淡入", &mut document.fade.0, 0.0..=20.0, 0.02, " 秒");
-                    number(ui, "淡出", &mut document.fade.1, 0.0..=20.0, 0.02, " 秒");
+                ui.checkbox(&mut document.setup.fade_on, "音樂淡入淡出");
+                ui.add_enabled_ui(document.setup.fade_on, |ui| {
+                    number(ui, "淡入", &mut document.setup.fade.0, 0.0..=20.0, 0.02, " 秒");
+                    number(ui, "淡出", &mut document.setup.fade.1, 0.0..=20.0, 0.02, " 秒");
                 });
             });
         });
@@ -1597,7 +1640,7 @@ impl App {
     fn text_section(&mut self, ui: &mut Ui) {
         section(ui, "文字", |ui| {
             let fonts = &mut self.fonts;
-            let texts = &mut self.document.texts;
+            let texts = &mut self.document.setup.texts;
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut texts.title.on, "標題");
                 ui.add_enabled_ui(texts.title.on, |ui| {
@@ -1615,7 +1658,7 @@ impl App {
                     style_row(ui, "date", &mut texts.date, fonts);
                 });
             });
-            if self.document.texts.is_active() {
+            if self.document.setup.texts.is_active() {
                 ui.weak("直接在右側預覽上拖曳文字就能調整位置。");
             }
         });
@@ -1636,7 +1679,14 @@ impl App {
                 None => {}
             }
         }
-        if let Some(busy) = &self.busy {
+        self.leave_dialog(frame);
+        let wait = Duration::from_millis(250);
+        if let Some(busy) = self.busy.as_ref().filter(|busy| busy.started.elapsed() < wait) {
+            // 一下子就做完的事不必閃過一個視窗，但仍然要擋住操作。
+            let modal = egui::Modal::new(egui::Id::unique("busy")).backdrop_color(Color32::TRANSPARENT);
+            modal.frame(egui::Frame::NONE).show(&context, |_| {});
+            context.request_repaint_after(wait.saturating_sub(busy.started.elapsed()));
+        } else if let Some(busy) = &self.busy {
             egui::Modal::new(egui::Id::unique("busy")).show(&context, |ui| {
                 ui.set_width(420.0);
                 ui.heading(busy.title);
@@ -1714,10 +1764,14 @@ impl App {
                 if let Some(file) = file {
                     self.settings.ffmpeg = Some(file.clone());
                     self.ffmpeg = Some(file);
+                    self.sound = None;
                     self.encoders = None;
                     self.find_encoders();
                 }
             }
+            ui.add_space(8.0);
+            ui.checkbox(&mut self.settings.bundle, "存檔時把照片與音樂一起複製到專案旁邊")
+                .on_hover_text("原始檔案之後搬走或刪掉，專案仍然開得起來；關閉可以節省空間");
             ui.add_space(8.0);
             ui.weak(format!("MirrorBeat Rust 測試版 {}", env!("CARGO_PKG_VERSION")));
             close = ui.button("完成").clicked();
@@ -1783,8 +1837,16 @@ fn open_with_system(path: &Path, folder: bool) {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.receive();
+        self.sync_player();
+        self.check_close(ui);
+        self.update_title();
         let dropped: Vec<PathBuf> = dropped_files(ui);
-        let modal = self.busy.is_some() || self.trim.is_some() || self.notice.is_some() || self.show_settings;
+        let modal = self.busy.is_some()
+            || self.trim.is_some()
+            || self.notice.is_some()
+            || self.exported.is_some()
+            || self.storage.asking.is_some()
+            || self.show_settings;
         if !dropped.is_empty() && !modal {
             self.open_files(dropped);
         }
@@ -1792,6 +1854,9 @@ impl eframe::App for App {
             self.shortcuts(ui, frame);
         }
 
+        egui::Panel::top("menu").show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| self.project_menu(ui, frame));
+        });
         egui::Panel::bottom("actions").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -1813,7 +1878,7 @@ impl eframe::App for App {
                     if ui.add(export).on_hover_text("Ctrl+E").clicked() {
                         self.export(frame);
                     }
-                    let ready = self.document.music.is_some() && !self.document.items.is_empty();
+                    let ready = self.player.is_ready() && !self.document.items.is_empty();
                     let preview = egui::Button::new(RichText::new("▶ 預覽").size(16.0));
                     let preview = ui.add_enabled(ready, preview);
                     if preview.on_hover_text("從頭跟著音樂播放成品的樣子，不會存檔").clicked() {
@@ -1897,6 +1962,10 @@ impl App {
 
     pub fn is_trimming(&self) -> bool {
         self.trim.is_some()
+    }
+
+    pub fn is_playable(&self) -> bool {
+        self.player.is_ready()
     }
 
     pub fn is_live(&self) -> bool {

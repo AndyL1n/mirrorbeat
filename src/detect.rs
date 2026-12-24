@@ -21,6 +21,17 @@ pub enum Method {
     Manual,
 }
 
+impl Method {
+    /// 專案檔與命令列輸出使用的名稱。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Scored => "scored",
+            Self::Clicked => "clicked",
+            Self::Manual => "manual",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Found {
     pub circle: Circle,

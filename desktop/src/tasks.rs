@@ -2,15 +2,17 @@
 
 use eframe::egui;
 use mirrorbeat::{
+    alignment::Size,
     audio::{self, Analysis},
-    detect::{self, Candidate, Found},
+    detect::{self, Found},
     encoders::{self, Report},
     export::{self, Event, Job},
     photo::{capture_time, open_photo, TimeSource},
-    alignment::Size,
+    project::{self, Audio, Project, Saved, Saving, Setup},
 };
 use rayon::prelude::*;
 use std::{
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -22,11 +24,22 @@ use std::{
 };
 
 pub struct Loaded {
-    pub path: PathBuf,
+    pub entry: project::Photo,
     pub size: Size,
     pub taken: Option<(chrono::NaiveDateTime, TimeSource)>,
     pub thumbnail: egui::ColorImage,
-    pub found: Option<Found>,
+}
+
+/// 讀好的專案。全部讀完才交給介面，所以取消或失敗都會停在原本的作品。
+pub struct Opening {
+    pub path: PathBuf,
+    pub setup: Setup,
+    pub photos: Vec<Loaded>,
+    pub audio: Option<Audio>,
+    /// 找不到或讀不出來而略過的素材。
+    pub missing: Vec<String>,
+    /// 沒有跟專案放在一起的素材數。
+    pub outside: usize,
 }
 
 pub struct Track {
@@ -34,24 +47,29 @@ pub struct Track {
     pub source: PathBuf,
     pub range: Option<(f64, f64)>,
     pub samples: Vec<f32>,
-    pub stereo: Arc<Vec<i16>>,
+    pub stereo: Sound,
 }
 
 pub struct Clip {
     pub path: PathBuf,
-    pub stereo: Arc<Vec<i16>>,
     pub analysis: Analysis,
 }
+
+/// 播放用的波形。
+pub type Sound = Arc<Vec<i16>>;
 
 pub enum Message {
     Stage(String),
     /// 完成的比例，0 到 1。
     Progress(f32),
     Log(String),
-    Photos(Vec<Loaded>, Option<f64>),
+    Photos(Vec<Loaded>),
+    Opened(Box<Opening>),
+    Saved(PathBuf, Saved),
     Track(Track),
     Clip(Clip),
-    Found(usize, Found),
+    Sound(Arc<PathBuf>, Result<Sound, String>),
+    Found(Arc<PathBuf>, Found),
     Encoders(Report),
     Exported(PathBuf),
     /// 進行中的工作失敗或取消。
@@ -89,57 +107,136 @@ fn name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-/// 讀取照片、做縮圖並找出主體。
+/// 讀取照片並做縮圖，還沒有主體圓的順便偵測。第二個是讀不出來的檔案與原因。
+fn read_photos(
+    outbox: &Outbox,
+    entries: Vec<project::Photo>,
+    cancel: &AtomicBool,
+) -> Result<(Vec<Loaded>, Vec<String>), String> {
+    let total = entries.len();
+    let done = AtomicU64::new(0);
+    let load = |entry: project::Photo| {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(mirrorbeat::CANCELLED.to_owned());
+        }
+        let result = open_photo(&entry.path).and_then(|photo| {
+            let candidates = entry.found.is_none().then(|| detect::whole_photo(&photo));
+            let size = photo.size;
+            let small = photo.shrink(256)?;
+            Ok((candidates, size, crate::frames::image(&small.bgr, small.size)))
+        });
+        let count = done.fetch_add(1, Ordering::Relaxed) + 1;
+        outbox.send(Message::Stage(format!("讀取照片 {count} / {total}：{}", entry.name)));
+        outbox.send(Message::Progress(count as f32 / total as f32));
+        let (candidates, size, thumbnail) = result.map_err(|error| format!("{}：{error}", entry.name))?;
+        let taken = capture_time(&entry.path).ok();
+        Ok((candidates, Loaded { entry, size, taken, thumbnail }))
+    };
+    // 一張四千八百萬像素的照片解開就要一百多 MB，同時處理太多會吃光記憶體。
+    let workers = thread::available_parallelism().map_or(4, |count| count.get()).min(8);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().map_err(|error| error.to_string())?;
+    let results: Vec<_> = pool.install(|| entries.into_par_iter().map(load).collect());
+    if cancel.load(Ordering::Relaxed) {
+        return Err(mirrorbeat::CANCELLED.into());
+    }
+    let (mut photos, mut candidates, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+    for result in results {
+        match result {
+            Ok((found, photo)) => {
+                candidates.extend(found);
+                photos.push(photo);
+            }
+            Err(error) => failed.push(error),
+        }
+    }
+    let unknown = photos.iter_mut().filter(|photo: &&mut Loaded| photo.entry.found.is_none());
+    for (photo, found) in unknown.zip(detect::agree(&candidates).0) {
+        photo.entry.found = found;
+    }
+    Ok((photos, failed))
+}
+
 pub fn load_photos(outbox: Outbox, paths: Vec<PathBuf>, cancel: Arc<AtomicBool>) {
     spawn(outbox, move |outbox| {
-        let total = paths.len();
-        let done = AtomicU64::new(0);
-        let load = |path: &PathBuf| -> Option<(Loaded, Vec<Candidate>)> {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            let result = open_photo(path).and_then(|photo| {
-                let candidates = detect::whole_photo(&photo);
-                let size = photo.size;
-                let small = photo.shrink(256)?;
-                let loaded = Loaded {
-                    path: path.clone(),
-                    size,
-                    taken: capture_time(path).ok(),
-                    thumbnail: crate::frames::image(&small.bgr, small.size),
-                    found: None,
-                };
-                Ok((loaded, candidates))
-            });
-            let count = done.fetch_add(1, Ordering::Relaxed) + 1;
-            outbox.send(Message::Stage(format!("讀取並偵測 {count} / {total}：{}", name(path))));
-            outbox.send(Message::Progress(count as f32 / total as f32));
-            result
-                .map_err(|error| outbox.send(Message::Log(format!("讀取失敗 {}：{error}", name(path)))))
-                .ok()
-        };
-        let results: Vec<_> = paths.par_iter().map(load).collect();
-        if cancel.load(Ordering::Relaxed) {
-            return Err(mirrorbeat::CANCELLED.into());
+        let entries = paths.into_iter().map(project::Photo::new).collect();
+        let (photos, failed) = read_photos(outbox, entries, &cancel)?;
+        for error in failed {
+            outbox.send(Message::Log(format!("讀取失敗 {error}")));
         }
-        let (mut photos, candidates): (Vec<_>, Vec<_>) = results.into_iter().flatten().unzip();
-        let (found, prior) = detect::agree(&candidates);
-        for (photo, found) in photos.iter_mut().zip(found) {
-            photo.found = found;
-        }
-        Ok(Message::Photos(photos, prior))
+        Ok(Message::Photos(photos))
     });
 }
 
-/// 在點選的位置附近找主體。
-pub fn detect_near(outbox: Outbox, index: usize, path: Arc<PathBuf>, point: (f64, f64), prior: Option<f64>) {
+/// 開啟專案。主體圓和拍點都直接沿用存檔的結果，只補上缺少的。
+pub fn open_project(outbox: Outbox, path: PathBuf, program: Option<PathBuf>, cancel: Arc<AtomicBool>) {
+    spawn(outbox, move |outbox| {
+        outbox.send(Message::Stage(format!("讀取 {}", name(&path))));
+        let path = std::path::absolute(&path).map_err(|error| error.to_string())?;
+        let opened = project::load(&path)?;
+        let Project { setup, photos, mut audio } = opened.project;
+        let (photos, failed) = read_photos(outbox, photos, &cancel)?;
+        let mut missing = opened.missing;
+        missing.extend(failed);
+        if let (Some(audio), Some(program)) = (&mut audio, program) {
+            if audio.analysis.is_none() {
+                outbox.send(Message::Stage("專案裡沒有存到拍點，重新分析".into()));
+                let hint = (audio.bpm_hint >= 1.0).then_some(audio.bpm_hint);
+                let samples = audio::decode(&program, &audio.path, &cancel);
+                match samples.and_then(|samples| audio::analyse(&samples, hint)) {
+                    Ok(analysis) => audio.analysis = Some(analysis),
+                    Err(error) if error == mirrorbeat::CANCELLED => return Err(error),
+                    Err(error) => outbox.send(Message::Log(format!("拍點分析失敗：{error}"))),
+                }
+            }
+        }
+        Ok(Message::Opened(Box::new(Opening {
+            path,
+            setup,
+            photos,
+            audio,
+            missing,
+            outside: opened.outside,
+        })))
+    });
+}
+
+pub struct SaveJob {
+    pub project: Project,
+    pub path: PathBuf,
+    /// 把照片與音樂都複製到專案旁邊。
+    pub bundle: bool,
+    /// 這次執行的暫存資料夾；裡面的東西關閉程式就會消失，一定要複製。
+    pub session: PathBuf,
+    pub keep: HashSet<PathBuf>,
+    pub known: HashMap<PathBuf, PathBuf>,
+}
+
+pub fn save_project(outbox: Outbox, job: SaveJob, cancel: Arc<AtomicBool>) {
+    spawn(outbox, move |outbox| {
+        let options = Saving {
+            copy: &|path| job.bundle || path.starts_with(&job.session),
+            keep: &job.keep,
+            known: &job.known,
+            cancel: &cancel,
+            report: &|done, total, name| {
+                outbox.send(Message::Stage(format!("複製素材 {} / {total}：{name}", done + 1)));
+                outbox.send(Message::Progress(done as f32 / total as f32));
+            },
+        };
+        let saved = project::save(&job.project, &job.path, &options)?;
+        Ok(Message::Saved(job.path, saved))
+    });
+}
+
+/// 在點選的位置附近找主體。usual 是其他照片中主體的半徑佔短邊的比例。
+pub fn detect_near(outbox: Outbox, path: Arc<PathBuf>, point: (f64, f64), usual: Option<f64>) {
     thread::spawn(move || {
         outbox.send(match open_photo(&path) {
             Ok(photo) => {
-                let hint = prior.map(|prior| prior * f64::from(photo.size.width.min(photo.size.height)));
+                let hint = usual.map(|usual| usual * f64::from(photo.size.width.min(photo.size.height)));
                 let mut found = detect::near(&photo, point.0, point.1, hint);
                 found.confidence = found.confidence.max(0.6);
-                Message::Found(index, found)
+                Message::Found(path, found)
             }
             Err(error) => Message::Notice(format!("點選偵測失敗：{error}")),
         });
@@ -147,11 +244,11 @@ pub fn detect_near(outbox: Outbox, index: usize, path: Arc<PathBuf>, point: (f64
 }
 
 /// 重新偵測一張照片。
-pub fn detect_one(outbox: Outbox, index: usize, path: Arc<PathBuf>) {
+pub fn detect_one(outbox: Outbox, path: Arc<PathBuf>) {
     thread::spawn(move || {
         let found = open_photo(&path).map(|photo| detect::agree(&[detect::whole_photo(&photo)]).0);
         outbox.send(match found.as_deref() {
-            Ok([Some(found)]) => Message::Found(index, *found),
+            Ok([Some(found)]) => Message::Found(path, *found),
             Ok(_) => Message::Notice("找不到主體，請用「點選主體位置」指定".into()),
             Err(error) => Message::Notice(format!("偵測失敗：{error}")),
         });
@@ -198,16 +295,16 @@ pub fn prepare_clip(
             audio::extract(&program, &source, range, &clip, &cancel)?;
         }
         outbox.send(Message::Stage("分析拍點".into()));
-        let (samples, stereo) = rayon::join(
-            || audio::decode(&program, &clip, &cancel),
-            || audio::decode_stereo(&program, &clip, &cancel),
-        );
-        let analysis = audio::analyse(&samples?, bpm)?;
-        Ok(Message::Clip(Clip {
-            path: clip,
-            stereo: Arc::new(stereo?),
-            analysis,
-        }))
+        let analysis = audio::analyse(&audio::decode(&program, &clip, &cancel)?, bpm)?;
+        Ok(Message::Clip(Clip { path: clip, analysis }))
+    });
+}
+
+/// 解開目前的片段，之後才能播放。
+pub fn decode_sound(outbox: Outbox, program: PathBuf, clip: Arc<PathBuf>) {
+    thread::spawn(move || {
+        let sound = audio::decode_stereo(&program, &clip, &AtomicBool::new(false));
+        outbox.send(Message::Sound(clip, sound.map(Arc::new)));
     });
 }
 

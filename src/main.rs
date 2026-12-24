@@ -7,8 +7,10 @@ use mirrorbeat::overlay::Texts;
 use mirrorbeat::detect;
 use mirrorbeat::photo::{capture_time, open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
+use mirrorbeat::project::{self, Saving};
 use rayon::prelude::*;
 use std::{
+    collections::{HashMap, HashSet},
     env,
     fs::File,
     io,
@@ -33,6 +35,8 @@ MirrorBeat Rust 排程工具
   mirrorbeat detect-near <照片> <X> <Y> [預期半徑]
   mirrorbeat render-stills [--audio WAV] [--bpm BPM] <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數|beats> <照片 X Y 半徑>...
   mirrorbeat analyse-wave [--bpm BPM] <FFmpeg 絕對路徑> <WAV>
+  mirrorbeat project-info <專案檔>
+  mirrorbeat project-copy <專案檔> <新專案檔>
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
@@ -43,6 +47,7 @@ MirrorBeat Rust 排程工具
   --bpm BPM                以指定速度追蹤拍點，用來修正自動估成半速或倍速的歌
 
 plan 每行輸出一段，起訖秒數以 Tab 分隔。align-raw 與 align-photo 直接寫出一格 BGR24。
+project-info 以 JSON 輸出檢查過的專案內容。project-copy 連同照片與音樂另存一份完整的專案。
 提示與錯誤寫入標準錯誤。
 ";
 
@@ -210,16 +215,30 @@ fn describe(found: detect::Found) -> String {
         method,
         confidence,
     } = found;
-    let method = match method {
-        detect::Method::Scored => "scored",
-        detect::Method::Clicked => "clicked",
-        detect::Method::Manual => "manual",
-    };
-    format!("{}\t{}\t{}\t{confidence}\t{method}", circle.x, circle.y, circle.radius)
+    format!("{}\t{}\t{}\t{confidence}\t{}", circle.x, circle.y, circle.radius, method.name())
 }
 
 fn analyse_wave(ffmpeg: &Path, input: &Path, bpm: Option<f64>) -> Result<Analysis, String> {
     analyse(&decode(ffmpeg, input, &AtomicBool::new(false))?, bpm)
+}
+
+fn copy_project(input: &Path, target: &Path, mut output: impl Write) -> Result<(), String> {
+    if target.exists() {
+        return Err("新專案檔已經存在".into());
+    }
+    let opened = project::load(input)?;
+    let saving = Saving {
+        copy: &|_| true,
+        keep: &HashSet::new(),
+        known: &HashMap::new(),
+        cancel: &AtomicBool::new(false),
+        report: &|done, total, name| eprintln!("{} / {total}　{name}", done + 1),
+    };
+    let saved = project::save(&opened.project, target, &saving)?;
+    for name in opened.missing.iter().chain(&saved.missing) {
+        eprintln!("找不到素材：{name}");
+    }
+    writeln!(output, "{}\t{}", saved.copies.len(), saved.copied).map_err(|error| error.to_string())
 }
 
 fn plan(args: &[String]) -> Result<Plan, String> {
@@ -352,6 +371,22 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
             writeln!(output, "{beat}").map_err(|error| error.to_string())?;
         }
         return Ok(());
+    }
+    if command == "project-info" {
+        let [input] = rest else {
+            return Err("project-info 需要一個專案檔".into());
+        };
+        let opened = project::load(Path::new(input))?;
+        let mut data = opened.project.describe();
+        data["missing"] = opened.missing.into();
+        data["outside"] = opened.outside.into();
+        return writeln!(output, "{data:#}").map_err(|error| error.to_string());
+    }
+    if command == "project-copy" {
+        let [input, target] = rest else {
+            return Err("project-copy 需要專案檔與新的專案檔".into());
+        };
+        return copy_project(Path::new(input), Path::new(target), output);
     }
     if command == "encode-raw" {
         let [ffmpeg, input, output, width, height, fps] = rest else {

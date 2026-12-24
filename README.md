@@ -283,7 +283,7 @@ python mirror_beat.py all --images photos --audio music.mp3 --out out.mp4
   - 清理素材時，只刪除檔名符合本程式命名規則的檔案。
 - FFmpeg 只從安裝路徑或 `PATH` 尋找，不會執行目前資料夾裡的同名程式。FFmpeg 也只能讀取本機檔案。
 
-相關測試在 [`_test/test_security.py`](_test/test_security.py)。發現安全問題時，請用 [GitHub 的私下回報功能](../../security/advisories/new)，不要公開細節。
+相關測試在 [`_test/test_security.py`](_test/test_security.py)，Rust 版的專案檢查在 [`_test/test_rust_project.py`](_test/test_rust_project.py)。發現安全問題時，請用 [GitHub 的私下回報功能](../../security/advisories/new)，不要公開細節。
 
 ---
 
@@ -352,9 +352,24 @@ cargo build --workspace --release --locked
 .\target\release\mirrorbeat-desktop.exe
 ```
 
-目前可以匯入照片與音樂、自動偵測主體、在波形上選取片段、拖曳調整、跟著音樂即時預覽、復原與重做，
-並輸出影片（節拍效果、標題與日期、音樂淡化、顯示卡編碼）。
-存檔、開啟舊專案、音樂素材庫、YouTube 匯入與當機復原還沒有移植，正式使用請先用 Python 版。
+目前可以匯入照片與音樂、自動偵測主體、在波形上選取片段、拖曳調整、跟著音樂即時預覽、復原與重做、
+存檔與開啟專案，並輸出影片（節拍效果、標題與日期、音樂淡化、顯示卡編碼）。
+音樂素材庫、YouTube 匯入與當機復原還沒有移植，正式使用請先用 Python 版。
+
+**專案檔和 Python 版共用同一種格式**，兩邊可以互相開啟，也能直接開啟舊版本存的專案。
+選單「專案」和 `Ctrl+N`、`Ctrl+O`、`Ctrl+S`、`Ctrl+Shift+S` 的用法不變，關閉前同樣會詢問是否儲存。
+存檔時只複製新加入的素材，`_assets` 裡已有的檔案不會改名或覆寫；新內容確實寫入之後，才清掉不再使用的素材。
+
+### Rust 專案工具
+
+```powershell
+.\target\release\mirrorbeat.exe project-info my-video.mbproj
+.\target\release\mirrorbeat.exe project-copy my-video.mbproj D:\Backup\my-video.mbproj
+```
+
+`project-info` 以 JSON 列出檢查過的專案內容，包含找不到的素材。`project-copy` 把專案連同照片與音樂另存成完整的一份，
+適合備份或搬到別的電腦，不會覆寫已經存在的專案檔。兩者和桌面程式使用相同的讀寫程式，
+見[專案對照測試](_test/test_rust_project.py)。
 
 ### Rust 原始畫格輸出
 

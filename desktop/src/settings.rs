@@ -1,48 +1,54 @@
 //! 這台電腦的偏好設定。和作品無關，所以不存進專案檔。
 
+use mirrorbeat::files;
 use serde_json::{json, Value};
 use std::{env, fs, path::PathBuf};
 
 pub struct Settings {
-    /// 存放的位置；None 就只留在記憶體。
-    file: Option<PathBuf>,
+    /// 這個使用者的資料夾，放設定、音樂素材庫與自動備份。None 是找不到，就只留在記憶體。
+    pub folder: Option<PathBuf>,
     pub ffmpeg: Option<PathBuf>,
     pub name_template: String,
     pub fast: bool,
     pub gpu: bool,
+    /// 存檔時把照片與音樂一起複製到專案旁邊。
+    pub bundle: bool,
 }
 
 const DEFAULT_NAME: &str = "yyyy_MM_dd_HH_mm";
 
-fn file() -> Option<PathBuf> {
+const FILE: &str = "settings.json";
+
+fn user_folder() -> Option<PathBuf> {
     let root = PathBuf::from(env::var_os("LOCALAPPDATA")?);
-    root.is_absolute().then(|| root.join("MirrorBeat").join("settings.json"))
+    root.is_absolute().then(|| root.join("MirrorBeat"))
 }
 
 impl Settings {
     pub fn load() -> Self {
-        Self::from_file(file())
+        Self::from_folder(user_folder())
     }
 
-    fn from_file(file: Option<PathBuf>) -> Self {
-        let stored: Value = file
+    fn from_folder(folder: Option<PathBuf>) -> Self {
+        let stored: Value = folder
             .as_ref()
-            .and_then(|file| fs::read(file).ok())
+            .and_then(|folder| fs::read(folder.join(FILE)).ok())
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default();
         let text = |key: &str| stored[key].as_str().filter(|text| !text.is_empty());
-        let flag = |key: &str| stored[key].as_bool().unwrap_or(false);
+        let flag = |key: &str, standard| stored[key].as_bool().unwrap_or(standard);
         Self {
             ffmpeg: text("ffmpeg").map(PathBuf::from),
             name_template: text("name_template").unwrap_or(DEFAULT_NAME).into(),
-            fast: flag("fast_output"),
-            gpu: flag("gpu_output"),
-            file,
+            fast: flag("fast_output", false),
+            gpu: flag("gpu_output", false),
+            bundle: flag("bundle_assets", true),
+            folder,
         }
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let Some(file) = &self.file else {
+        let Some(folder) = &self.folder else {
             return Ok(());
         };
         let data = json!({
@@ -50,15 +56,11 @@ impl Settings {
             "name_template": self.name_template,
             "fast_output": self.fast,
             "gpu_output": self.gpu,
+            "bundle_assets": self.bundle,
         });
-        let write = || {
-            fs::create_dir_all(file.parent().unwrap_or(file))?;
-            // 先寫到旁邊再換名，寫到一半中斷也不會弄壞原本的設定。
-            let partial = file.with_extension("json.tmp");
-            fs::write(&partial, format!("{data:#}"))?;
-            fs::rename(partial, file)
-        };
-        write().map_err(|error: std::io::Error| format!("無法儲存設定：{error}"))
+        fs::create_dir_all(folder)
+            .and_then(|()| files::replace(&folder.join(FILE), format!("{data:#}").as_bytes()))
+            .map_err(|error| format!("無法儲存設定：{error}"))
     }
 
     /// 依設定的格式產生輸出檔名（不含副檔名）。
@@ -79,8 +81,8 @@ impl Settings {
 
 #[cfg(test)]
 impl Settings {
-    /// 測試用：不讀寫使用者的設定。
-    pub fn in_memory() -> Self {
-        Self::from_file(None)
+    /// 測試用：不碰使用者的設定、素材庫與備份。
+    pub fn in_folder(folder: &std::path::Path) -> Self {
+        Self::from_folder(Some(folder.join("使用者資料")))
     }
 }

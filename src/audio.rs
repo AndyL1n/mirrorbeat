@@ -3,6 +3,13 @@
 use crate::{ffmpeg, onset, tempo};
 use std::{path::Path, sync::atomic::AtomicBool};
 
+/// 可匯入的副檔名，檔案對話框、拖放與專案檔檢查共用。影片只取聲音。
+pub const EXTENSIONS: [&str; 19] = [
+    "mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "wma", "mp4", "mov", "webm", "mkv", "mka", "aif", "aiff",
+    "m4b", "caf", "ac3", "avi",
+];
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Analysis {
     pub bpm: f64,
     pub duration: f64,

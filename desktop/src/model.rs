@@ -1,14 +1,16 @@
 //! 一份編輯中的作品與它的復原紀錄。這裡只有資料與計算，不碰畫面。
 
 use mirrorbeat::{
-    alignment::{Circle, Fill, Size},
+    alignment::{Circle, Size},
+    audio::Analysis,
     detect::Found,
-    fx::Effects,
-    overlay::{self, Texts},
+    overlay,
     photo::TimeSource,
     planner::{self, Plan, Schedule},
+    project::{self, Audio, Project, Setup},
 };
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -61,61 +63,14 @@ pub struct Music {
     pub duration: f64,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Document {
     pub items: Vec<Item>,
     pub music: Option<Music>,
     /// 指定的 BPM；0 是自動。
     pub bpm_hint: f64,
-    /// 成品中的主體：圓心佔寬高的比例、半徑佔短邊的比例。
-    pub target: Circle,
-    pub canvas: Size,
-    pub fill: Fill,
-    pub fps: u32,
-    pub crf: u32,
-    /// 固定節奏（每張等長）；否則切點落在拍點上。
-    pub uniform: bool,
-    pub beats_per_photo: u32,
-    pub offset: u32,
-    pub fit: bool,
-    pub fill_audio: bool,
-    pub step: f64,
-    pub effects: Effects,
-    pub fade_on: bool,
-    pub fade: (f64, f64),
-    pub texts: Texts,
-}
-
-impl Default for Document {
-    fn default() -> Self {
-        Self {
-            items: Vec::new(),
-            music: None,
-            bpm_hint: 0.0,
-            target: Circle {
-                x: 0.5,
-                y: 0.5,
-                radius: 0.4,
-            },
-            canvas: Size {
-                width: 1080,
-                height: 1920,
-            },
-            fill: Fill::Blur,
-            fps: 30,
-            crf: 18,
-            uniform: false,
-            beats_per_photo: 2,
-            offset: 0,
-            fit: true,
-            fill_audio: false,
-            step: 0.5,
-            effects: Effects::default(),
-            fade_on: false,
-            fade: (0.5, 1.5),
-            texts: Texts::default(),
-        }
-    }
+    /// 照片和音樂以外的全部設定。
+    pub setup: Setup,
 }
 
 /// 音樂夠不夠放完所有照片。
@@ -125,27 +80,99 @@ pub struct Need {
     pub fits: usize,
 }
 
+impl Music {
+    /// 由專案檔還原。舊專案可能沒有完整的音源，那就只能在片段裡面重新選取。
+    pub fn from_project(audio: Audio) -> Self {
+        let analysis = audio.analysis.unwrap_or(Analysis {
+            bpm: 120.0,
+            duration: 0.0,
+            beats: Vec::new(),
+        });
+        let whole = (0.0, analysis.duration);
+        let range = audio.source.as_ref().and(audio.range).unwrap_or(whole);
+        Self {
+            title: audio.title,
+            source: audio.source.unwrap_or_else(|| audio.path.clone()),
+            range,
+            clip: Arc::new(audio.path),
+            bpm: analysis.bpm,
+            beats: Arc::new(analysis.beats),
+            duration: analysis.duration,
+        }
+    }
+}
+
 impl Document {
+    pub fn to_project(&self) -> Project {
+        let photos = self.items.iter().map(|item| project::Photo {
+            path: item.photo.path.to_path_buf(),
+            name: item.photo.name.clone(),
+            found: item.found,
+            hold: item.hold,
+            skip: item.skip,
+        });
+        Project {
+            setup: self.setup.clone(),
+            photos: photos.collect(),
+            audio: self.music.as_ref().map(|music| Audio {
+                path: music.clip.to_path_buf(),
+                source: Some(music.source.clone()).filter(|source| source != &*music.clip),
+                title: music.title.clone(),
+                range: Some(music.range),
+                bpm_hint: self.bpm_hint,
+                analysis: (!music.beats.is_empty()).then(|| Analysis {
+                    bpm: music.bpm,
+                    duration: music.duration,
+                    beats: music.beats.to_vec(),
+                }),
+            }),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.music.is_none()
+    }
+
+    /// 這份作品用到的所有檔案。
+    fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        let sounds = self.music.iter().flat_map(|music| [&*music.clip, &music.source]);
+        self.items.iter().map(|item| &*item.photo.path).chain(sounds)
+    }
+
+    /// 主體半徑通常佔照片短邊的多少，點選定位時拿來當參考。
+    pub fn usual_radius(&self) -> Option<f64> {
+        let mut shares: Vec<f64> = self
+            .items
+            .iter()
+            .filter_map(|item| {
+                let Size { width, height } = item.photo.size;
+                Some(item.found?.circle.radius / f64::from(width.min(height)))
+            })
+            .collect();
+        shares.sort_by(f64::total_cmp);
+        shares.get(shares.len() / 2).copied()
+    }
+
     pub fn active(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().filter(|item| !item.skip)
     }
 
     fn short(&self) -> f64 {
-        f64::from(self.canvas.width.min(self.canvas.height))
+        f64::from(self.setup.canvas.width.min(self.setup.canvas.height))
     }
 
     pub fn target_pixels(&self) -> Circle {
         Circle {
-            x: self.target.x * f64::from(self.canvas.width),
-            y: self.target.y * f64::from(self.canvas.height),
-            radius: self.target.radius * self.short(),
+            x: self.setup.target.x * f64::from(self.setup.canvas.width),
+            y: self.setup.target.y * f64::from(self.setup.canvas.height),
+            radius: self.setup.target.radius * self.short(),
         }
     }
 
     pub fn set_target_pixels(&mut self, target: Circle) {
-        self.target = Circle {
-            x: target.x / f64::from(self.canvas.width),
-            y: target.y / f64::from(self.canvas.height),
+        self.setup.target = Circle {
+            x: target.x / f64::from(self.setup.canvas.width),
+            y: target.y / f64::from(self.setup.canvas.height),
             radius: target.radius / self.short(),
         };
     }
@@ -153,8 +180,8 @@ impl Document {
     /// 疊在畫面上的拍攝日期。只用相機寫進 EXIF 的時間，檔案時間多半不準。
     pub fn date_text(&self, item: &Item) -> String {
         match item.photo.taken {
-            Some((time, TimeSource::Taken)) if self.texts.date.on => {
-                overlay::format_time(&self.texts.date_format, time)
+            Some((time, TimeSource::Taken)) if self.setup.texts.date.on => {
+                overlay::format_time(&self.setup.texts.date_format, time)
             }
             _ => String::new(),
         }
@@ -166,14 +193,14 @@ impl Document {
         let schedule = Schedule {
             duration: music.duration,
             photos: holds.len(),
-            beats_per_photo: self.beats_per_photo,
+            beats_per_photo: self.setup.beats_per_photo,
             holds: &holds,
-            fill_audio: self.fill_audio,
+            fill_audio: self.setup.fill_audio,
         };
-        if self.uniform {
-            planner::uniform(&schedule, None, Some(self.step), 0.0)
+        if self.setup.uniform {
+            planner::uniform(&schedule, None, Some(self.setup.step), 0.0)
         } else {
-            planner::align_to_beats(&schedule, &music.beats, self.offset as isize, self.fit)
+            planner::align_to_beats(&schedule, &music.beats, self.setup.offset as isize, self.setup.fit)
         }
         .map_err(str::to_owned)
     }
@@ -181,9 +208,9 @@ impl Document {
     /// 節拍效果要踩的拍點。固定節奏時從切點推，才會和換照片的時刻一致。
     pub fn effect_beats(&self, total: f64) -> Vec<f64> {
         match &self.music {
-            Some(music) if !self.uniform => music.beats.to_vec(),
+            Some(music) if !self.setup.uniform => music.beats.to_vec(),
             _ => {
-                let step = self.step / f64::from(self.beats_per_photo.max(1));
+                let step = self.setup.step / f64::from(self.setup.beats_per_photo.max(1));
                 (0..=(total / step) as u32).map(|index| f64::from(index) * step).collect()
             }
         }
@@ -191,12 +218,12 @@ impl Document {
 
     pub fn need(&self) -> Option<Need> {
         let music = self.music.as_ref()?;
-        let step = if self.uniform {
-            self.step
+        let step = if self.setup.uniform {
+            self.setup.step
         } else {
-            60.0 / music.bpm * f64::from(self.beats_per_photo)
+            60.0 / music.bpm * f64::from(self.setup.beats_per_photo)
         };
-        let base = f64::from(self.beats_per_photo.max(1));
+        let base = f64::from(self.setup.beats_per_photo.max(1));
         let mut need = Need {
             photos: 0,
             seconds: 0.0,
@@ -210,7 +237,7 @@ impl Document {
                 need.fits += 1;
             }
         }
-        if !self.uniform && self.fit {
+        if !self.setup.uniform && self.setup.fit {
             need.fits = need.photos; // 鋪滿整首時一定每張都用得到。
         }
         (need.photos > 0).then_some(need)
@@ -234,16 +261,16 @@ impl Document {
         let scale = largest / self.target_pixels().radius;
         let side = |length: u32| (f64::from(length) * scale / 2.0).ceil() as u32 * 2;
         (largest > 0.0).then(|| Size {
-            width: side(self.canvas.width),
-            height: side(self.canvas.height),
+            width: side(self.setup.canvas.width),
+            height: side(self.setup.canvas.height),
         })
     }
 
     /// 由 BPM 與每張幾拍推出固定節奏的每張秒數。
     pub fn sync_step(&mut self) {
         if let Some(music) = &self.music {
-            let step = 60.0 / music.bpm * f64::from(self.beats_per_photo);
-            self.step = ((step * 1000.0).round() / 1000.0).clamp(0.05, 10.0);
+            let step = 60.0 / music.bpm * f64::from(self.setup.beats_per_photo);
+            self.setup.step = ((step * 1000.0).round() / 1000.0).clamp(0.05, 10.0);
         }
     }
 
@@ -283,6 +310,12 @@ impl History {
         } else if !holding && self.since.elapsed() > Duration::from_millis(300) {
             self.commit(document);
         }
+    }
+
+    /// 復原與重做還用得到的檔案。
+    pub fn files(&self) -> HashSet<PathBuf> {
+        let states = self.undo.iter().chain(&self.redo).chain([&self.settled]);
+        states.flat_map(Document::files).cloned().collect()
     }
 
     pub fn is_pending(&self) -> bool {
@@ -350,14 +383,14 @@ fn describe(before: &Document, after: &Document) -> &'static str {
         "個別照片設定"
     } else if before.music != after.music {
         "音樂"
-    } else if before.target != after.target {
+    } else if before.setup.target != after.setup.target {
         "成品中的主體位置與大小"
-    } else if before.texts != after.texts {
+    } else if before.setup.texts != after.setup.texts {
         "文字"
-    } else if (before.effects, before.fade_on, before.fade) != (after.effects, after.fade_on, after.fade) {
+    } else if (before.setup.effects, before.setup.fade_on, before.setup.fade) != (after.setup.effects, after.setup.fade_on, after.setup.fade) {
         "節拍效果與音樂淡化"
-    } else if (before.canvas, before.fill, before.fps, before.crf)
-        != (after.canvas, after.fill, after.fps, after.crf)
+    } else if (before.setup.canvas, before.setup.fill, before.setup.fps, before.setup.crf)
+        != (after.setup.canvas, after.setup.fill, after.setup.fps, after.setup.crf)
     {
         "輸出設定"
     } else {

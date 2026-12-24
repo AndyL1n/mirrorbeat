@@ -3,9 +3,9 @@
 //! 設定 MIRRORBEAT_SHOTS 資料夾時會把畫面存成 PNG，方便檢查版面。
 
 use crate::{app::App, settings::Settings};
-use eframe::egui::{Key, Modifiers, Pos2};
+use eframe::egui::{Key, Modifiers, Pos2, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::{kittest::Queryable, Harness};
-use mirrorbeat::alignment::Size;
+use mirrorbeat::{alignment::Size, project};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -70,13 +70,14 @@ fn song(folder: &Path, seconds: u32) -> PathBuf {
     path
 }
 
-fn window() -> Window {
+fn window(folder: &Folder) -> Window {
+    let settings = Settings::in_folder(&folder.0);
     Harness::builder()
         .with_size([1280.0, 860.0])
         .with_max_steps(4)
         .allow_missing_glyphs()
         .with_context_setup(crate::use_system_font)
-        .build_eframe(|creation| App::new(&creation.egui_ctx, Settings::in_memory(), Vec::new()))
+        .build_eframe(|creation| App::new(&creation.egui_ctx, settings, Vec::new()))
 }
 
 fn wait(window: &mut Window, what: &str, mut done: impl FnMut(&App) -> bool) {
@@ -119,6 +120,40 @@ fn drag(window: &mut Window, from: Pos2, to: Pos2) {
     settle(window);
 }
 
+/// 四張照片加一段音樂，主體圓換成已知的位置。
+fn import(window: &mut Window, folder: &Path) {
+    let photos: Vec<PathBuf> = (0..4).map(|index| photo(folder, index)).collect();
+    window.state_mut().open_files(photos);
+    wait(window, "照片", |app| !app.is_busy());
+    assert_eq!(window.state().document().items.len(), 4);
+    // 偵測準不準由 test_rust_detect.py 對照；這裡只確認每張都有結果，再換成已知的圓。
+    for (index, item) in window.state_mut().document_mut().items.iter_mut().enumerate() {
+        let circle = &mut item.found.as_mut().expect("每張都找得到主體").circle;
+        (circle.x, circle.y, circle.radius) = (380.0 + 40.0 * index as f64, 300.0 + 10.0 * index as f64, 164.0);
+    }
+    let music = song(folder, 8);
+    window.state_mut().open_files(vec![music]);
+    wait(window, "波形", App::is_trimming);
+    settle(window);
+    shot(window, "2-trim");
+    window.get_by_label("使用這段").click();
+    wait(window, "拍點", |app| !app.is_busy() && app.document().music.is_some());
+    wait(window, "可以播放", App::is_playable);
+}
+
+/// 按下視窗的關閉鈕，回傳視窗會不會真的關掉。
+fn close(window: &mut Window) -> bool {
+    window.input_mut().viewports.entry(ViewportId::ROOT).or_default().events.push(ViewportEvent::Close);
+    window.step();
+    let commands = &window.output().viewport_output[&ViewportId::ROOT].commands;
+    !commands.contains(&ViewportCommand::CancelClose)
+}
+
+fn press(window: &mut Window, key: Key) {
+    window.key_press_modifiers(Modifiers::COMMAND, key);
+    window.run_steps(2);
+}
+
 #[test]
 fn edits_previews_and_exports_a_video() {
     let Some(program) = mirrorbeat::ffmpeg::find() else {
@@ -126,53 +161,37 @@ fn edits_previews_and_exports_a_video() {
         return;
     };
     let folder = Folder::new("workflow");
-    let mut window = window();
+    let mut window = window(&folder);
     settle(&mut window);
     shot(&mut window, "1-empty");
 
-    let photos: Vec<PathBuf> = (0..4).map(|index| photo(&folder.0, index)).collect();
-    window.state_mut().open_files(photos);
-    wait(&mut window, "照片", |app| !app.is_busy());
-    assert_eq!(window.state().document().items.len(), 4);
-    // 偵測準不準由 test_rust_detect.py 對照；這裡只確認每張都有結果，再換成已知的圓。
-    for (index, item) in window.state_mut().document_mut().items.iter_mut().enumerate() {
-        let circle = &mut item.found.as_mut().expect("每張都找得到主體").circle;
-        (circle.x, circle.y, circle.radius) = (380.0 + 40.0 * index as f64, 300.0 + 10.0 * index as f64, 164.0);
-    }
-
-    let music = song(&folder.0, 8);
-    window.state_mut().open_files(vec![music]);
-    wait(&mut window, "波形", App::is_trimming);
-    settle(&mut window);
-    shot(&mut window, "2-trim");
-    window.get_by_label("使用這段").click();
-    wait(&mut window, "拍點", |app| !app.is_busy() && app.document().music.is_some());
+    import(&mut window, &folder.0);
     let bpm = window.state().document().music.as_ref().unwrap().bpm;
     assert!((bpm - 120.0).abs() < 3.0, "{bpm}");
     settle(&mut window);
     shot(&mut window, "3-editing");
 
     // 拖曳成品中的主體，復原後要回到原位。
-    let before = window.state().document().target;
+    let before = window.state().document().setup.target;
     let center = window.state().output_center();
     drag(&mut window, center, center + eframe::egui::vec2(30.0, 24.0));
-    let after = window.state().document().target;
+    let after = window.state().document().setup.target;
     assert!(after.x > before.x && after.y > before.y && after.radius == before.radius, "{after:?}");
     window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     window.run_steps(2);
-    assert_eq!(window.state().document().target, before);
+    assert_eq!(window.state().document().setup.target, before);
     window.key_press_modifiers(Modifiers::COMMAND, Key::Y);
     window.run_steps(2);
-    assert_eq!(window.state().document().target, after);
+    assert_eq!(window.state().document().setup.target, after);
 
     {
         let document = window.state_mut().document_mut();
-        document.canvas = Size { width: 180, height: 320 };
-        document.effects.on = true;
-        document.effects.transition = mirrorbeat::fx::Transition::Slide;
-        document.texts.title.on = true;
-        document.texts.title_text = "測試標題".into();
-        document.fade_on = true;
+        document.setup.canvas = Size { width: 180, height: 320 };
+        document.setup.effects.on = true;
+        document.setup.effects.transition = mirrorbeat::fx::Transition::Slide;
+        document.setup.texts.title.on = true;
+        document.setup.texts.title_text = "測試標題".into();
+        document.setup.fade_on = true;
     }
     settle(&mut window);
     shot(&mut window, "4-effects");
@@ -199,4 +218,105 @@ fn edits_previews_and_exports_a_video() {
     let frames = video.len() / (180 * 320 * 3);
     let seconds = window.state().document().plan().unwrap().spans.last().unwrap().end;
     assert_eq!(frames, (seconds * 30.0).round_ties_even() as usize);
+}
+
+#[test]
+fn saves_reopens_and_asks_before_leaving() {
+    let Some(program) = mirrorbeat::ffmpeg::find() else {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    };
+    let folder = Folder::new("project");
+    let mut window = window(&folder);
+    import(&mut window, &folder.0);
+    let original: Vec<Vec<u8>> = (0..4).map(|index| fs::read(folder.0.join(format!("照片 {index}.png"))).unwrap()).collect();
+    {
+        let document = window.state_mut().document_mut();
+        document.items.swap(0, 2);
+        document.items[1].hold = 3;
+        document.items[3].skip = true;
+        document.setup.canvas = Size { width: 180, height: 320 };
+        document.setup.texts.title_text = "標題".into();
+    }
+    settle(&mut window);
+    assert!(window.state().is_dirty());
+    let before = window.state().document().to_project();
+    let path = folder.0.join("作品.mbproj");
+    window.state_mut().save_to(path.clone());
+    wait(&mut window, "存檔", |app| !app.is_busy());
+    assert!(!window.state().is_dirty());
+
+    // 原始檔案全部不見，專案仍然要完整開起來。
+    for item in &window.state().document().items {
+        fs::remove_file(&*item.photo.path).unwrap();
+    }
+    fs::remove_file(folder.0.join("節拍.wav")).unwrap();
+    window.state_mut().open_files(vec![path.clone()]);
+    wait(&mut window, "開啟專案", |app| !app.is_busy());
+    wait(&mut window, "可以播放", App::is_playable);
+    settle(&mut window);
+    shot(&mut window, "7-reopened");
+    let after = window.state().document().to_project();
+    assert_eq!(after.setup, before.setup);
+    let details = |project: &project::Project| -> Vec<_> {
+        project.photos.iter().map(|photo| (photo.name.clone(), photo.found, photo.hold, photo.skip)).collect()
+    };
+    assert_eq!(details(&after), details(&before));
+    let order: Vec<Vec<u8>> = after.photos.iter().map(|photo| fs::read(&photo.path).unwrap()).collect();
+    assert_eq!(order, [2, 1, 0, 3].map(|index| original[index].clone()));
+    let (old, new) = (before.audio.unwrap(), after.audio.unwrap());
+    assert_eq!((old.title, old.range, old.analysis), (new.title, new.range, new.analysis));
+    assert!(!window.state().is_dirty(), "剛開啟的專案沒有變動");
+
+    // 移除照片並存檔後，仍然可以復原。
+    window.key_press(Key::Delete);
+    settle(&mut window);
+    press(&mut window, Key::S);
+    wait(&mut window, "存檔", |app| !app.is_busy());
+    assert_eq!(project::load(&path).unwrap().project.photos.len(), 3);
+    press(&mut window, Key::Z);
+    assert_eq!(window.state().document().items.len(), 4);
+    press(&mut window, Key::S);
+    wait(&mut window, "存檔", |app| !app.is_busy());
+    let reopened = project::load(&path).unwrap();
+    assert!(reopened.missing.is_empty() && reopened.project.photos.len() == 4);
+    assert_eq!(fs::read(&reopened.project.photos[0].path).unwrap(), original[2]);
+
+    // 離開前先問：取消留在原地，不儲存就不動檔案，儲存後才關閉。
+    let crf = |path: &Path| project::load(path).unwrap().project.setup.crf;
+    window.state_mut().document_mut().setup.crf = 25;
+    press(&mut window, Key::N);
+    assert!(window.state().is_asking() && window.state().is_dirty());
+    shot(&mut window, "8-leaving");
+    window.get_by_label("取消").click();
+    window.run_steps(2);
+    assert!(!window.state().is_asking() && window.state().document().items.len() == 4);
+    press(&mut window, Key::N);
+    window.get_by_label("不儲存").click();
+    window.run_steps(2);
+    assert!(window.state().document().is_empty() && !window.state().is_dirty() && crf(&path) == 18);
+    assert!(window.state().document().setup.texts.title_text.is_empty());
+
+    window.state_mut().open_files(vec![path.clone()]);
+    wait(&mut window, "開啟專案", |app| !app.is_busy());
+    window.state_mut().document_mut().setup.crf = 26;
+    window.run_steps(2);
+    assert!(!close(&mut window) && window.state().is_asking());
+    window.get_by_label("儲存").click();
+    wait(&mut window, "存檔", |app| !app.is_busy());
+    assert!(crf(&path) == 26 && close(&mut window));
+
+    // 輸出過影片就不再詢問，直接存檔。
+    drop(window);
+    let mut window = self::window(&folder);
+    window.state_mut().open_files(vec![path.clone()]);
+    wait(&mut window, "開啟專案", |app| !app.is_busy());
+    window.state_mut().export_to(program, folder.0.join("成品.mp4")).unwrap();
+    wait(&mut window, "輸出", |app| !app.is_busy());
+    window.get_by_label("關閉").click();
+    window.state_mut().document_mut().setup.crf = 27;
+    window.run_steps(2);
+    press(&mut window, Key::N);
+    wait(&mut window, "自動存檔", |app| !app.is_busy());
+    assert!(window.state().document().is_empty() && crf(&path) == 27);
 }
