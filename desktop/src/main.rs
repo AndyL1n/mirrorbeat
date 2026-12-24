@@ -4,7 +4,9 @@ mod app;
 mod frames;
 mod model;
 mod player;
+mod selftest;
 mod settings;
+mod startup;
 mod tasks;
 #[cfg(test)]
 mod tests;
@@ -34,7 +36,7 @@ fn use_system_font(context: &egui::Context) {
 }
 
 fn main() -> eframe::Result {
-    let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|path| path.is_file()).collect();
+    let files = startup::files();
     let icon = image::load_from_memory(include_bytes!("../../assets/icon.png")).ok().map(|icon| {
         let icon = icon.into_rgba8();
         egui::IconData {
