@@ -28,7 +28,8 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 
 - Rust 排程 CLI 已在 Apple Silicon 直接執行。兩種排程模式通過 [Python 對照測試](../_test/test_rust_parity.py)。
 - Windows x64 已通過 Rust CLI 編譯、執行與 360 組排程對照。[Windows CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51552148316)
-- Rust 已接上 [原始畫格編碼](../README.md#rust-原始畫格輸出)。桌面介面、輸出進度、取消與硬體編碼備援仍屬後續階段。
+- Rust 已接上 [原始畫格編碼](../README.md#rust-原始畫格輸出)。[共用輸出](../src/export.rs)提供進度、取消、[節拍效果](../src/fx.rs)、[文字](../src/overlay.rs)、音樂淡化與[硬體編碼](../src/encoders.rs)，失敗時改用處理器。
+- [桌面程式](../desktop/src/app.rs)第一版已接上匯入、偵測、選段、雙預覽、即時對拍、復原與輸出，並有[不開視窗的操作測試](../desktop/src/tests.rs)。專案存取、素材庫、YouTube 匯入與當機復原尚未移植；效果與文字尚未和 Python 逐格對照。
 - [共用時間軸](../src/timeline.rs)已可把照片排程轉成逐格時間與照片索引，供後續預覽與輸出接用。
 - [對齊幾何與畫格合成](../src/alignment.rs)已接上面積平均縮小、Lanczos4 放大、整數像素定位，以及 BGR24 模糊、黑底和邊緣延展，只計算畫面裡看得到的範圍。1200 萬像素的合成畫格縮到 1080×1920 時，縮放約需 14 ms，先前約 75 ms，同機 OpenCV 含合成約 34 ms。[照片解碼](../src/photo/mod.rs)已支援 JPEG、PNG、WebP、BMP、TIFF、HEIC 與 AVIF。HEIC 和 AVIF 使用純 Rust 解碼器，發行包因此不再含有 GPL 授權的 x265。[像素對照測試](../_test/test_rust_pixels.py) 確認縮放、定位、EXIF 與 ICC 和 Python 相差不超過一階，100% 時逐點相同。模糊底圖相差不超過兩階。
 - [圓形偵測](../src/detect.rs)以 Rust 重寫 OpenCV 的對應演算法，不需要連結 OpenCV。[偵測對照測試](../_test/test_rust_detect.py)與

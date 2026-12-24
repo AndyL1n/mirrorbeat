@@ -1,0 +1,366 @@
+//! 一份編輯中的作品與它的復原紀錄。這裡只有資料與計算，不碰畫面。
+
+use mirrorbeat::{
+    alignment::{Circle, Fill, Size},
+    detect::Found,
+    fx::Effects,
+    overlay::{self, Texts},
+    photo::TimeSource,
+    planner::{self, Plan, Schedule},
+};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// 偵測信心低於這個值就提醒檢查。
+const CONFIDENT: f64 = 0.5;
+
+pub struct Photo {
+    pub path: Arc<PathBuf>,
+    pub name: String,
+    pub size: Size,
+    pub taken: Option<(chrono::NaiveDateTime, TimeSource)>,
+    pub thumbnail: eframe::egui::TextureHandle,
+}
+
+#[derive(Clone)]
+pub struct Item {
+    pub photo: Arc<Photo>,
+    pub found: Option<Found>,
+    /// 停留拍數；0 是跟著「每張幾拍」。
+    pub hold: u32,
+    pub skip: bool,
+}
+
+impl PartialEq for Item {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.photo, &other.photo)
+            && self.found == other.found
+            && self.hold == other.hold
+            && self.skip == other.skip
+    }
+}
+
+impl Item {
+    pub fn needs_review(&self) -> bool {
+        !self.skip && self.found.is_some_and(|found| found.confidence < CONFIDENT)
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Music {
+    pub title: String,
+    pub source: PathBuf,
+    pub range: (f64, f64),
+    /// 擷取好的片段，分析、播放與輸出都用它。
+    pub clip: Arc<PathBuf>,
+    pub bpm: f64,
+    pub beats: Arc<Vec<f64>>,
+    pub duration: f64,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Document {
+    pub items: Vec<Item>,
+    pub music: Option<Music>,
+    /// 指定的 BPM；0 是自動。
+    pub bpm_hint: f64,
+    /// 成品中的主體：圓心佔寬高的比例、半徑佔短邊的比例。
+    pub target: Circle,
+    pub canvas: Size,
+    pub fill: Fill,
+    pub fps: u32,
+    pub crf: u32,
+    /// 固定節奏（每張等長）；否則切點落在拍點上。
+    pub uniform: bool,
+    pub beats_per_photo: u32,
+    pub offset: u32,
+    pub fit: bool,
+    pub fill_audio: bool,
+    pub step: f64,
+    pub effects: Effects,
+    pub fade_on: bool,
+    pub fade: (f64, f64),
+    pub texts: Texts,
+}
+
+impl Default for Document {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            music: None,
+            bpm_hint: 0.0,
+            target: Circle {
+                x: 0.5,
+                y: 0.5,
+                radius: 0.4,
+            },
+            canvas: Size {
+                width: 1080,
+                height: 1920,
+            },
+            fill: Fill::Blur,
+            fps: 30,
+            crf: 18,
+            uniform: false,
+            beats_per_photo: 2,
+            offset: 0,
+            fit: true,
+            fill_audio: false,
+            step: 0.5,
+            effects: Effects::default(),
+            fade_on: false,
+            fade: (0.5, 1.5),
+            texts: Texts::default(),
+        }
+    }
+}
+
+/// 音樂夠不夠放完所有照片。
+pub struct Need {
+    pub photos: usize,
+    pub seconds: f64,
+    pub fits: usize,
+}
+
+impl Document {
+    pub fn active(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(|item| !item.skip)
+    }
+
+    fn short(&self) -> f64 {
+        f64::from(self.canvas.width.min(self.canvas.height))
+    }
+
+    pub fn target_pixels(&self) -> Circle {
+        Circle {
+            x: self.target.x * f64::from(self.canvas.width),
+            y: self.target.y * f64::from(self.canvas.height),
+            radius: self.target.radius * self.short(),
+        }
+    }
+
+    pub fn set_target_pixels(&mut self, target: Circle) {
+        self.target = Circle {
+            x: target.x / f64::from(self.canvas.width),
+            y: target.y / f64::from(self.canvas.height),
+            radius: target.radius / self.short(),
+        };
+    }
+
+    /// 疊在畫面上的拍攝日期。只用相機寫進 EXIF 的時間，檔案時間多半不準。
+    pub fn date_text(&self, item: &Item) -> String {
+        match item.photo.taken {
+            Some((time, TimeSource::Taken)) if self.texts.date.on => {
+                overlay::format_time(&self.texts.date_format, time)
+            }
+            _ => String::new(),
+        }
+    }
+
+    pub fn plan(&self) -> Result<Plan, String> {
+        let music = self.music.as_ref().ok_or("請先匯入音樂")?;
+        let holds: Vec<u32> = self.active().map(|item| item.hold).collect();
+        let schedule = Schedule {
+            duration: music.duration,
+            photos: holds.len(),
+            beats_per_photo: self.beats_per_photo,
+            holds: &holds,
+            fill_audio: self.fill_audio,
+        };
+        if self.uniform {
+            planner::uniform(&schedule, None, Some(self.step), 0.0)
+        } else {
+            planner::align_to_beats(&schedule, &music.beats, self.offset as isize, self.fit)
+        }
+        .map_err(str::to_owned)
+    }
+
+    /// 節拍效果要踩的拍點。固定節奏時從切點推，才會和換照片的時刻一致。
+    pub fn effect_beats(&self, total: f64) -> Vec<f64> {
+        match &self.music {
+            Some(music) if !self.uniform => music.beats.to_vec(),
+            _ => {
+                let step = self.step / f64::from(self.beats_per_photo.max(1));
+                (0..=(total / step) as u32).map(|index| f64::from(index) * step).collect()
+            }
+        }
+    }
+
+    pub fn need(&self) -> Option<Need> {
+        let music = self.music.as_ref()?;
+        let step = if self.uniform {
+            self.step
+        } else {
+            60.0 / music.bpm * f64::from(self.beats_per_photo)
+        };
+        let base = f64::from(self.beats_per_photo.max(1));
+        let mut need = Need {
+            photos: 0,
+            seconds: 0.0,
+            fits: 0,
+        };
+        for item in self.active() {
+            let beats = if item.hold == 0 { base } else { f64::from(item.hold) };
+            need.photos += 1;
+            need.seconds += step * beats / base;
+            if need.seconds <= music.duration + 1e-6 {
+                need.fits += 1;
+            }
+        }
+        if !self.uniform && self.fit {
+            need.fits = need.photos; // 鋪滿整首時一定每張都用得到。
+        }
+        (need.photos > 0).then_some(need)
+    }
+
+    /// 每張已定位照片的縮放倍率；1.0 是原始像素。
+    pub fn scales(&self) -> impl Iterator<Item = f64> + '_ {
+        let radius = self.target_pixels().radius;
+        self.active()
+            .filter_map(|item| item.found)
+            .map(move |found| radius / found.circle.radius)
+    }
+
+    /// 維持構圖，讓主體最大的那張剛好 100% 的畫布；沒有任何一張會被縮小。
+    pub fn native_canvas(&self) -> Option<Size> {
+        let largest = self
+            .active()
+            .filter_map(|item| item.found)
+            .map(|found| found.circle.radius)
+            .fold(0.0, f64::max);
+        let scale = largest / self.target_pixels().radius;
+        let side = |length: u32| (f64::from(length) * scale / 2.0).ceil() as u32 * 2;
+        (largest > 0.0).then(|| Size {
+            width: side(self.canvas.width),
+            height: side(self.canvas.height),
+        })
+    }
+
+    /// 由 BPM 與每張幾拍推出固定節奏的每張秒數。
+    pub fn sync_step(&mut self) {
+        if let Some(music) = &self.music {
+            let step = 60.0 / music.bpm * f64::from(self.beats_per_photo);
+            self.step = ((step * 1000.0).round() / 1000.0).clamp(0.05, 10.0);
+        }
+    }
+
+    pub fn sort_by_time(&mut self) {
+        self.items.sort_by_cached_key(|item| {
+            let time = item.photo.taken.map_or(chrono::NaiveDateTime::MAX, |(time, _)| time);
+            (time, item.photo.name.to_lowercase())
+        });
+    }
+}
+
+/// 復原紀錄。停手一段時間後的樣子才算一步，所以一次拖曳就是一步。
+pub struct History {
+    undo: Vec<Document>,
+    redo: Vec<Document>,
+    settled: Document,
+    seen: Document,
+    since: Instant,
+}
+
+impl History {
+    pub fn new(document: &Document) -> Self {
+        Self {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            settled: document.clone(),
+            seen: document.clone(),
+            since: Instant::now(),
+        }
+    }
+
+    /// 每次畫面更新時呼叫。holding 是滑鼠還按著或背景工作還沒結束。
+    pub fn observe(&mut self, document: &Document, holding: bool) {
+        if *document != self.seen {
+            self.seen = document.clone();
+            self.since = Instant::now();
+        } else if !holding && self.since.elapsed() > Duration::from_millis(300) {
+            self.commit(document);
+        }
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.seen != self.settled
+    }
+
+    pub fn commit(&mut self, document: &Document) {
+        if *document != self.settled {
+            self.undo.push(std::mem::replace(&mut self.settled, document.clone()));
+            if self.undo.len() > 100 {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+            self.seen = document.clone();
+        }
+    }
+
+    pub fn undo_name(&self) -> Option<&'static str> {
+        self.undo.last().map(|before| describe(before, &self.settled))
+    }
+
+    pub fn redo_name(&self) -> Option<&'static str> {
+        self.redo.last().map(|after| describe(&self.settled, after))
+    }
+
+    pub fn undo(&mut self, document: &mut Document) -> Option<&'static str> {
+        self.commit(document);
+        let name = self.undo_name()?;
+        let before = self.undo.pop()?;
+        self.redo.push(std::mem::replace(&mut self.settled, before));
+        self.apply(document);
+        Some(name)
+    }
+
+    pub fn redo(&mut self, document: &mut Document) -> Option<&'static str> {
+        self.commit(document);
+        let name = self.redo_name()?;
+        let after = self.redo.pop()?;
+        self.undo.push(std::mem::replace(&mut self.settled, after));
+        self.apply(document);
+        Some(name)
+    }
+
+    fn apply(&mut self, document: &mut Document) {
+        *document = self.settled.clone();
+        self.seen = self.settled.clone();
+    }
+}
+
+/// 兩個狀態之間做了什麼，給按鈕提示與狀態列用。
+fn describe(before: &Document, after: &Document) -> &'static str {
+    let same_photos = |a: &Item, b: &Item| Arc::ptr_eq(&a.photo, &b.photo);
+    let pairs = || before.items.iter().zip(&after.items);
+    if before.items.len() != after.items.len() {
+        if after.items.len() > before.items.len() {
+            "加入照片"
+        } else {
+            "移除照片"
+        }
+    } else if !pairs().all(|(a, b)| same_photos(a, b)) {
+        "調整照片順序"
+    } else if pairs().any(|(a, b)| a.found != b.found) {
+        "主體定位"
+    } else if before.items != after.items {
+        "個別照片設定"
+    } else if before.music != after.music {
+        "音樂"
+    } else if before.target != after.target {
+        "成品中的主體位置與大小"
+    } else if before.texts != after.texts {
+        "文字"
+    } else if (before.effects, before.fade_on, before.fade) != (after.effects, after.fade_on, after.fade) {
+        "節拍效果與音樂淡化"
+    } else if (before.canvas, before.fill, before.fps, before.crf)
+        != (after.canvas, after.fill, after.fps, after.crf)
+    {
+        "輸出設定"
+    } else {
+        "剪輯設定"
+    }
+}

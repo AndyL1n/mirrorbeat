@@ -19,6 +19,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Add the blurred background to the Rust version and resample only the visible part of a photo.
 - Find the round subject automatically in the Rust version, with the same result as before in less time.
 - Correct half or double tempo detection with `--bpm` in the Rust beat commands.
+- Add beat effects, titles, capture dates, music fades and hardware encoding to the Rust export.
+- Add a first Rust desktop program: import, detection, music trimming, live preview, undo and export.
 - Fix exports that never finished with FFmpeg 9.1 when a mono song had bass right after silence.
 
 ### 繁體中文
@@ -35,6 +37,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rust 版新增模糊底圖，縮放時只計算畫面看得到的部分。
 - Rust 版可自動找出圓形主體，結果與原本相同，時間更短。
 - Rust 的拍點命令可用 `--bpm` 修正半速或倍速的誤判。
+- Rust 輸出新增節拍效果、標題、拍攝日期、音樂淡化與顯示卡編碼。
+- 新增 Rust 桌面程式的第一版：匯入、偵測、音樂選段、即時預覽、復原與輸出。
 - 修正使用 FFmpeg 9.1 時，單聲道音樂在靜音後接低音會讓輸出永遠不結束的問題。
 
 ## [1.1.0] - 2026-12-24

@@ -343,6 +343,19 @@ Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShel
 正式桌面版以 Windows `MirrorBeat.exe` 資料夾版優先，macOS 暫緩。
 工作項目見 [Rust 改寫計畫](docs/rust-roadmap.md)。
 
+### Rust 桌面程式（測試版）
+
+`desktop/` 是 Rust 版的 Windows 桌面程式，建置需要 Rust 1.95 以上：
+
+```powershell
+cargo build --workspace --release --locked
+.\target\release\mirrorbeat-desktop.exe
+```
+
+目前可以匯入照片與音樂、自動偵測主體、在波形上選取片段、拖曳調整、跟著音樂即時預覽、復原與重做，
+並輸出影片（節拍效果、標題與日期、音樂淡化、顯示卡編碼）。
+存檔、開啟舊專案、音樂素材庫、YouTube 匯入與當機復原還沒有移植，正式使用請先用 Python 版。
+
 ### Rust 原始畫格輸出
 
 `align-raw` 依來源畫格的主體圓心及半徑做等比對齊，並把單格 BGR24 寫到標準輸出。
