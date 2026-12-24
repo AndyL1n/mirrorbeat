@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### English
+
+- Add an experimental native Rust CLI for beat-aligned and fixed-tempo photo schedules.
+
+### 繁體中文
+
+- 新增實驗性 Rust 原生命令列工具，可計算拍點對齊與固定節奏的照片排程。
+
 ## [1.1.0] - 2026-12-24
 
 First public release. / 首次公開發行。

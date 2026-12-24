@@ -1,0 +1,61 @@
+# MirrorBeat Rust 改寫計畫
+
+Rust 版同時開發 Windows 與 macOS，日常操作不需要 Python 環境。第一個正式交付是 **Windows 11 x64 的 `MirrorBeat.exe` 資料夾版**。macOS 從共用核心階段就持續建置與測試，桌面發行先驗收 Apple Silicon 的 `MirrorBeat.app`，再依 Intel Mac 實測決定支援範圍。
+
+## 全面改寫的完成條件
+
+MirrorBeat 自有的桌面介面、命令列、媒體管線、專案與設定、素材庫及發行版自檢全部由 Rust 實作。Windows 和 macOS 的正式發行包從 Rust 入口啟動，匯入素材、預覽、儲存、重開與輸出都能在沒有 Python 的乾淨系統完成。Python 版在移植期間提供行為與效能基準。
+
+OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合由 Rust 負責。是否替換個別元件，由效能量測、畫質、部署成本與授權決定。
+
+## 改寫順序
+
+| 階段 | 工作 | 驗收條件 |
+| --- | --- | --- |
+| 1. Rust 入口與排程 | 建立原生 CLI，移植拍點對齊與固定節奏兩種模式。 | 在 Windows x64 和 Apple Silicon 各自編譯並執行，與現行 Python 對照切點、每張停留拍數、片頭與片尾。 |
+| 2. 找出瓶頸 | 用生成照片與測試用靜音、拍點資料，比較冷啟動、縮圖、圓形偵測、畫格、預覽與編碼。記錄中位數、尾端延遲與記憶體峰值。 | 固定素材、輸出規格、編碼器與硬體，留下可重跑的基準。拍點偵測另外以可合法使用的測試音源驗證。 |
+| 3. 移植媒體管線 | 依量測移植影像 I/O、偵測、畫格合成、音訊分析及 FFmpeg 編碼控制。共用合成器給預覽和輸出。 | 驗證圓心與半徑、100% 比例像素、單次縮放、ICC 到 sRGB、BT.709、精確片長、背景進度、取消與軟體編碼備援。每次效能改動都保留前後數字。 |
+| 4. 專案與音樂庫 | 移植專案讀寫、設定、音樂庫、當機復原與快取清理。 | 既有專案可開啟，媒體副本逐位元一致，完整音樂與剪輯區間可重用，寫入可在中斷後復原。不可信路徑先驗證。 |
+| 5. Rust 桌面程式 | 用驗證原型挑選桌面 UI 工具。先驗證雙預覽、快速拖曳、音訊同步及背景輸出，再移植設定、復原與重做、素材庫及其他操作。 | 使用者可在 Rust 桌面程式完成匯入、校正、預覽、儲存、重開與輸出，並用同一套素材與現有版本對照。 |
+| 6. Windows 優先發行 | 先打包 x64 的 `MirrorBeat.exe` 與隨附元件，沿用資料夾版和 [Windows 簽章流程](building.md#程式碼簽章)。 | 在沒有 Python 或開發工具的乾淨 Windows 11 上，從檔案總管啟動，驗證預覽、儲存、匯出、硬體編碼與 CPU 備援，並通過 `MirrorBeat.exe --selftest report.json`。 |
+| 7. macOS 發行 | 打包 Apple Silicon 的 `MirrorBeat.app`，確認內附元件、使用者資料位置、簽章與公證。 | 在乾淨的 Apple Silicon Mac 上從 Finder 啟動，完成相同的桌面流程與自我檢查，驗證 VideoToolbox 與 CPU 備援。 |
+
+## 目前進度
+
+- Rust 排程 CLI 已在 Apple Silicon 直接執行。兩種排程模式通過 [Python 對照測試](../_test/test_rust_parity.py)。
+- [Rust CLI 測試流程](../.github/workflows/tests.yml)涵蓋 Windows x64 與 Apple Silicon。Windows 上的執行結果待驗證。
+- 已建立靜態影片的分段基準。這組短片最耗時的是編碼，其次是畫格合成。下一個媒體里程碑先建立 Rust 畫格輸出並量測記憶體傳輸、PNG 中間檔和編碼各自的成本，再決定輸出策略。
+
+## Windows 優先驗證
+
+後續 Windows 媒體管線實作從 Windows CI 通過後開始。對 Rust 分支手動執行 [Tests](../.github/workflows/tests.yml)
+並啟用 `windows_rust_only`，可在 Windows x64 runner 編譯 release 執行檔、直接執行 CLI 測試，
+並與 Python 排程對照。這次驗證涵蓋目前的 Rust CLI，正式桌面版另走第 6 階段的驗收。
+
+## 效能與相容性
+
+- 優先在 Windows 11 x64 比較目前 Python 發行版與 Rust release build。兩個平台分開記錄啟動、畫格運算、FFmpeg 編碼與整體輸出時間。
+- 以使用者可感知的項目作為驗收指標。第一階段只量測排程，數字不能推估桌面啟動或影片輸出的改善。
+- 專案相容性、原始素材的保存方式與 UI 互動依照 [專案規則](../AGENTS.md)。在完成同等流程驗收前，Python 版本仍是桌面發行版本。
+- Rust 的編譯目標見 [Windows MSVC](https://doc.rust-lang.org/rustc/platform-support/windows-msvc.html) 與 [macOS](https://doc.rust-lang.org/rustc/platform-support/apple-darwin.html)。最低系統版本以桌面套件和媒體元件實測決定。macOS 散布流程參考 [Apple 公證文件](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)。
+
+### 重跑排程量測
+
+同一組生成資料包含 300 張照片的停留拍數與 1,201 個拍點。兩邊各以 10,000 次排程為一輪，
+取七輪的中位數。計時範圍只包含記憶體中的拍點對齊排程。
+
+```sh
+python _test/test_rust_parity.py --bench
+cargo test --release --locked --test planner benchmark_planner -- --ignored --nocapture
+```
+
+### 重跑影片基準
+
+[影片管線基準](../_test/bench_pipeline_baseline.py) 使用八張合成照片與靜音，在同一個暫存資料夾
+輸出 1080×1920、30 fps、4 秒的影片。它分開記錄縮圖、解碼、圓形偵測、畫格合成、PNG 寫檔
+和 CPU 編碼，硬體編碼器通過試編時也會另外計時。兩種編碼器的品質設定各有自己的尺度。
+這組素材用於找出接下來要優化的階段，實際照片與效果另做驗證。
+
+```sh
+python _test/bench_pipeline_baseline.py
+```

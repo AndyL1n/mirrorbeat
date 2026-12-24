@@ -7,6 +7,7 @@ __pycache__/
 .venv/
 venv/
 .venv-build/
+/target/
 
 # 你的素材與產出（不進版控）
 photos/*

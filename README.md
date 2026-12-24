@@ -320,8 +320,28 @@ gh attestation verify MirrorBeat-<版本>-windows-amd64.zip --repo AndyL1n/mirro
 |---|---|
 | [docs/how-it-works.md](docs/how-it-works.md) | 對齊、偵測、拍點與效能的作法 |
 | [docs/building.md](docs/building.md) | 打包、簽章、發行與回報誤判 |
+| [docs/rust-roadmap.md](docs/rust-roadmap.md) | Rust 改寫、雙平台驗收與 Windows 優先發行計畫 |
 | [CHANGELOG.md](CHANGELOG.md) | 各版本的變動 |
 | [AGENTS.md](AGENTS.md) | 給 AI 工具與貢獻者的專案規則，包含 commit 格式 |
+
+### Rust 排程工具
+
+改寫分支提供獨立的 Rust CLI，從已知拍點或固定節奏算出照片的起訖秒數。
+建置需要 [Rust](https://www.rust-lang.org/tools/install) 1.77 以上。CLI 只需要數字參數，
+對照測試另需現有 Python 專案的依賴。現行桌面介面仍由 Python 版本提供。
+
+```sh
+cargo test --locked
+cargo build --release --locked
+python _test/test_rust_parity.py
+./target/release/mirrorbeat plan beats 4 2 0.5,1,1.5,2,2.5 --fit --fill-audio
+./target/release/mirrorbeat plan uniform 4 2 --bpm 120 --holds 0,4
+```
+
+Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShell 執行
+`.\target\release\mirrorbeat.exe plan --help`。每行依序輸出起始與結束秒數，以 Tab 分隔。
+正式桌面版以 Windows `MirrorBeat.exe` 資料夾版優先，並同步驗證 macOS。
+工作項目見 [Rust 改寫計畫](docs/rust-roadmap.md)。
 
 ### 檔案
 
