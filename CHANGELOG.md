@@ -8,10 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### English
 
 - Add an experimental native Rust CLI for beat-aligned and fixed-tempo photo schedules.
+- Add a Rust CLI command that encodes raw BGR24 frames to silent H.264 MP4.
 
 ### 繁體中文
 
 - 新增實驗性 Rust 原生命令列工具，可計算拍點對齊與固定節奏的照片排程。
+- 新增 Rust 命令，可將 BGR24 原始畫格編碼為無聲 H.264 MP4。
 
 ## [1.1.0] - 2026-12-24
 

@@ -343,6 +343,18 @@ Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShel
 正式桌面版以 Windows `MirrorBeat.exe` 資料夾版優先，並同步驗證 macOS。
 工作項目見 [Rust 改寫計畫](docs/rust-roadmap.md)。
 
+### Rust 原始畫格輸出
+
+`encode-raw` 將連續且尺寸相同的 BGR24 畫格編碼為無聲 H.264 MP4，色彩標記為 BT.709。
+請傳入支援 libx264 的 FFmpeg 絕對路徑、完整畫格檔與新的輸出路徑。寬高須為正偶數。
+
+```powershell
+.\target\release\mirrorbeat.exe encode-raw C:\Tools\ffmpeg.exe frames.bgr output.mp4 1080 1920 30
+```
+
+輸出資料夾需位於支援硬連結的本機檔案系統（例如 NTFS）。編碼成功後才會交付指定檔案，
+並保護已存在的輸出。可用 [輸出測試](_test/test_rust_encode.py) 驗證片長與色彩標記。
+
 ### 檔案
 
 | 檔案 | 用途 |

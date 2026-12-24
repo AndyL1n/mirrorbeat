@@ -1,5 +1,6 @@
+use mirrorbeat::encode::{encode_raw, VideoFormat};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
-use std::{env, io, io::Write, process::ExitCode, str::FromStr};
+use std::{env, io, io::Write, path::Path, process::ExitCode, str::FromStr};
 
 const HELP: &str = "\
 MirrorBeat Rust 排程工具
@@ -7,6 +8,7 @@ MirrorBeat Rust 排程工具
 用法
   mirrorbeat plan beats <音樂秒數> <照片張數> <拍點逗號清單> [--offset 拍數] [--fit] [共用選項]
   mirrorbeat plan uniform <音樂秒數> <照片張數> [--bpm BPM] [--step 秒數] [--offset 秒數] [共用選項]
+  mirrorbeat encode-raw <FFmpeg 絕對路徑> <BGR24 畫格檔> <輸出 MP4> <寬> <高> <fps>
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
@@ -104,8 +106,23 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
     let [command, rest @ ..] = args else {
         unreachable!("已處理空參數")
     };
+    if command == "encode-raw" {
+        let [ffmpeg, input, output, width, height, fps] = rest else {
+            return Err("encode-raw 需要 FFmpeg 路徑、畫格檔、輸出路徑、寬、高與 fps".into());
+        };
+        return encode_raw(
+            Path::new(ffmpeg),
+            Path::new(input),
+            Path::new(output),
+            &VideoFormat {
+                width: parse(Some(width), "寬")?,
+                height: parse(Some(height), "高")?,
+                fps: parse(Some(fps), "影格率")?,
+            },
+        );
+    }
     if command != "plan" {
-        return Err("請使用 plan、--help 或 --version".into());
+        return Err("請使用 plan、encode-raw、--help 或 --version".into());
     }
     let result = plan(rest)?;
     if let Some(notice) = result.notice {

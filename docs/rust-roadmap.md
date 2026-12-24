@@ -23,7 +23,8 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 ## 目前進度
 
 - Rust 排程 CLI 已在 Apple Silicon 直接執行。兩種排程模式通過 [Python 對照測試](../_test/test_rust_parity.py)。
-- [Rust CLI 測試流程](../.github/workflows/tests.yml)涵蓋 Windows x64 與 Apple Silicon。Windows 上的執行結果待驗證。
+- Windows x64 已通過 Rust CLI 編譯、執行與 360 組排程對照。[Windows CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51552148316)
+- Rust 已接上 [原始畫格編碼](../README.md#rust-原始畫格輸出)。桌面介面、輸出進度、取消與硬體編碼備援仍屬後續階段。
 - 已建立靜態影片的分段基準。這組短片最耗時的是編碼，其次是畫格合成。下一個媒體里程碑先建立 Rust 畫格輸出並量測記憶體傳輸、PNG 中間檔和編碼各自的成本，再決定輸出策略。
 
 ## Windows 優先驗證
