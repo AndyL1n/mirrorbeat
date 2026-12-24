@@ -1,8 +1,13 @@
 fn main() {
     println!("cargo:rerun-if-changed=../assets/icon.ico");
     println!("cargo:rerun-if-changed=app.manifest");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    let target = |name: &str| std::env::var(format!("CARGO_CFG_TARGET_{name}")).unwrap_or_default();
+    if target("OS") != "windows" {
         return;
+    }
+    if target("ENV") == "msvc" {
+        // 程式一開始就要用的 DLL 只從 System32 載入；GNU 的連結器沒有這個選項。
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     }
     let mut resource = winresource::WindowsResource::new();
     resource

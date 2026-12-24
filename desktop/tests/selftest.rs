@@ -1,4 +1,4 @@
-//! 直接執行編好的程式，確認自檢與結束碼。只用暫存資料夾，不碰使用者的設定。
+//! 直接執行編好的程式，確認自檢、結束碼與啟動時的保護。只用暫存資料夾，不碰使用者的設定。
 #![cfg(windows)]
 
 use serde_json::Value;
@@ -6,6 +6,8 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 struct Folder(PathBuf);
@@ -52,18 +54,48 @@ impl Drop for Folder {
     }
 }
 
+fn loads(library: &str) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(name: *const u16) -> *mut c_void;
+        fn FreeLibrary(library: *mut c_void) -> i32;
+    }
+    let name: Vec<u16> = library.encode_utf16().chain([0]).collect();
+    let library = unsafe { LoadLibraryW(name.as_ptr()) };
+    !library.is_null() && unsafe { FreeLibrary(library) } != 0
+}
+
 fn step<'a>(report: &'a Value, name: &str) -> &'a Value {
     report["steps"].as_array().unwrap().iter().find(|step| step["name"] == name).unwrap()
 }
 
 #[test]
-fn passes_and_leaves_nothing_behind() {
+fn passes_without_trusting_or_locking_the_project_folder() {
     let Some(ffmpeg) = mirrorbeat::ffmpeg::find() else {
         eprintln!("略過：找不到 FFmpeg");
         return;
     };
     let folder = Folder::new("project");
-    let output = folder.program(&["--selftest", r"..\結果.json"], ffmpeg.parent().unwrap()).output().unwrap();
+    let project = folder.0.join("別人的專案");
+    // 繪圖套件會找這個名稱，但 Windows 沒有附。內容換成任何能載入的 DLL 就能測試。
+    let system = Path::new(&env::var_os("SystemRoot").unwrap()).join("System32/version.dll");
+    fs::write(project.join("dxcompiler.dll"), fs::read(system).unwrap()).unwrap();
+    let before = env::current_dir().unwrap();
+    env::set_current_dir(&project).unwrap();
+    let unprotected = loads("dxcompiler.dll");
+    env::set_current_dir(before).unwrap();
+    assert!(unprotected, "沒有保護的程式應該會載入它，否則這個測試沒有意義");
+
+    let mut child = folder.program(&["--selftest", r"..\結果.json"], ffmpeg.parent().unwrap()).spawn().unwrap();
+    let started = Instant::now();
+    while !folder.0.join("結果.json").exists() && started.elapsed() < Duration::from_secs(60) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    fs::rename(&project, folder.0.join("改名")).expect("程式執行中，專案資料夾也要能改名");
+    assert!(child.try_wait().unwrap().is_none(), "改名時程式應該還在執行");
+
+    let output = child.wait_with_output().unwrap();
     let report = folder.report();
     assert_eq!(output.status.code(), Some(0), "{report:#}");
     assert_eq!((&report["ok"], &report["running"]), (&Value::Bool(true), &Value::Null));
@@ -79,7 +111,7 @@ fn a_missing_ffmpeg_fails_but_the_rest_is_still_checked() {
     let report = folder.report();
     assert_eq!((output.status.code(), &report["ok"]), (Some(1), &Value::Bool(false)), "{report:#}");
     assert!(step(&report, "ffmpeg")["error"].as_str().unwrap().contains("FFmpeg"));
-    for name in ["photos", "subject", "project", "fonts"] {
+    for name in ["startup", "photos", "subject", "project", "fonts"] {
         assert_eq!(step(&report, name)["ok"], true, "{report:#}");
     }
     folder.assert_clean();

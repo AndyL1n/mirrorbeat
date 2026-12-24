@@ -44,6 +44,7 @@ const LIMIT: Duration = Duration::from_secs(120);
 
 /// 名稱、是不是必要，以及做法。前面的失敗不影響後面，一次就看得到全部的問題。
 const CHECKS: &[(&str, bool, Check)] = &[
+    ("startup", true, startup),
     ("ffmpeg", true, ffmpeg_version),
     ("photos", true, photos),
     ("subject", true, subject),
@@ -279,6 +280,41 @@ fn song(seconds: u32) -> Vec<u8> {
 }
 
 // ---------------------------------------------------------------- 各個項目
+
+#[cfg(windows)]
+fn loads(library: &str) -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(name: *const u16) -> *mut core::ffi::c_void;
+    }
+    let name: Vec<u16> = library.encode_utf16().chain([0]).collect();
+    !unsafe { LoadLibraryW(name.as_ptr()) }.is_null()
+}
+
+/// 專案資料夾不能被程式佔住，裡面的 DLL 也不能被載入。
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn startup(bench: &Bench) -> Result<Value, String> {
+    let program = env::current_exe().map_err(text)?;
+    let home = program.parent().ok_or("找不到程式所在的資料夾")?;
+    let current = env::current_dir().map_err(text)?;
+    if current.canonicalize().ok() != home.canonicalize().ok() {
+        return Err(format!("沒有離開啟動時的資料夾：{}", current.display()));
+    }
+    #[cfg(windows)]
+    {
+        const PLANTED: &str = "mirrorbeat_planted.dll";
+        let root = env::var_os("SystemRoot").ok_or("找不到 Windows 資料夾")?;
+        let library = fs::read(Path::new(&root).join("System32/version.dll")).map_err(text)?;
+        bench.write(PLANTED, &library)?;
+        env::set_current_dir(&bench.folder).map_err(text)?;
+        let loaded = loads(PLANTED);
+        env::set_current_dir(home).map_err(text)?;
+        if loaded {
+            return Err("會載入目前資料夾裡的 DLL".into());
+        }
+    }
+    Ok(Value::Null)
+}
 
 fn ffmpeg_version(bench: &Bench) -> Result<Value, String> {
     let program = bench.ffmpeg()?;
