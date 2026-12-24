@@ -1,0 +1,62 @@
+# MirrorBeat Rust 改寫交接給 Windows worker
+
+## 交接基線與完成條件
+
+- GitHub repo 為 `AndyL1n/mirrorbeat`，工作分支為 `refactor/rust-rewrite`。最新通過 Windows CI 的程式碼基線是 `f09f9db16f60b8559db0d0339f39fa6a9fcce294`。接手時應 checkout 遠端分支最新版本，這個 SHA 用於核對驗證紀錄。[基線 CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51577606958)
+- 這個分支在全面以 Rust 改寫既有 Python/PySide6 MirrorBeat。桌面介面、CLI、媒體管線、專案、設定、素材庫、自檢都在範圍內。OpenCV、FFmpeg 和其他第三方元件可以由 Rust 整合；正式發行包的日常使用不能依賴 Python。
+- 第一個正式交付是 **Windows 11 x64 的 `MirrorBeat.exe` 資料夾版**。先完成 Windows 桌面功能、打包及乾淨 Windows 11 測試，再開始 Apple Silicon `MirrorBeat.app` 桌面驗收。完整驗收條件見 [Rust roadmap](rust-roadmap.md) 與 [AGENTS.md](../AGENTS.md)。
+- 每個功能以獨立 Conventional Commit 提交與推送至本分支，依變更執行 Windows CI；commit 採英文 subject 和英、繁中雙語內文。合併、發行與推送 `v*` tag 另由維護者決定。
+
+## 已實作與已驗證
+
+| 範圍 | Rust 程式與目前能力 | 重要邊界 |
+| --- | --- | --- |
+| 排程 | [planner](../src/planner.rs) 與 [timeline](../src/timeline.rs) 提供固定節奏、拍點切段及逐格照片索引。 | 現有 360 組對照測試只對照排程，測試輸入已有拍點。 |
+| 照片 | [photo](../src/photo.rs) 依內容辨識 JPEG、PNG，處理 EXIF 方向及內嵌 ICC。 [alignment](../src/alignment.rs) 與 [resample](../src/resample.rs) 做等比縮放、整數像素定位、黑底和邊緣延展。 | 主體圓由使用者提供。自動圓形偵測、模糊底圖、其他格式和完整像素對照尚未移植。 |
+| 音訊 | [onset](../src/onset.rs)、[tempo](../src/tempo.rs) 與 `analyse-wave` 串接 WAV 解碼、mel onset、BPM 與拍點追蹤。 | 測試涵蓋靜音、單一瞬態的數值波形、週期 onset 強度序列；有有效拍點的實際音訊對照待補。 |
+| 匯出 | [encode](../src/encode.rs) 與 [CLI](../src/main.rs) 可把 JPEG/PNG 序列依固定秒數或偵測到的拍點送進 FFmpeg，以 CPU x264 輸出 BT.709 MP4。可選本機 WAV，依實際影格數裁切或補靜音。 | 目前以支援硬連結的檔案系統（例如 NTFS）交付輸出。背景進度、取消、硬體編碼及備援尚未接上。 |
+
+Windows Server runner 上的基線 CI 建置並執行 release CLI。它驗證排程對照、照片對齊、色彩標記、中文路徑、無聲與 AAC 音軌輸出、防覆寫及失敗後清除暫存。拍點模式的整合測試目前涵蓋拒絕靜音輸入。Windows 11 實體桌面工作流程、正式 `MirrorBeat.exe`、硬體編碼和 macOS 桌面發行包均待驗收。
+
+## 接手順序
+
+1. **先補拍點與畫質的成功案例。** 用同一份可合法使用的測試 WAV 比較 [Python 音訊分析](../beats.py) 與 Rust 的 BPM、拍點秒數、片長及實際影片切點。納入靜音、短音訊、淡出、半速或倍速誤判、拍點不足和指定 WAV 時的片尾。照片使用合成素材驗證原尺寸像素、縮小／放大及 EXIF／ICC。效能取樣依 [roadmap](rust-roadmap.md#效能與相容性) 記錄兩版同設定的結果。
+2. **完成媒體管線。** 以 [Python pipeline](../pipeline.py)、[效果](../fx.py)、[文字疊圖](../overlay.py)、[編碼器](../encoders.py) 為參照，補圓形自動偵測、其他既有格式、模糊、效果、淡化、文字與日期。將 [main.rs](../src/main.rs) 的照片序列匯出拆出可供 CLI 與桌面共用的入口，再接進度、取消、硬體能力試編與 CPU 備援。保留安全的本機媒體解析和輸出防覆寫。
+3. **移植舊專案與素材庫。** 參照 [project.py](../project.py)、[musiclib.py](../musiclib.py) 與 [housekeeping.py](../housekeeping.py)。支援既有 `.mbproj` 與配套 `_assets`，先驗證資料與路徑再存取，完整保留素材副本、原始音訊及選取區間，驗證舊版本、原檔搬移、受損檔、當機復原及中斷寫入。每個安全修正依 repo 規則補 [安全測試](../_test/test_security.py)。
+4. **完成 Windows Rust 桌面入口。** 先驗證雙預覽、拖曳、音訊同步與背景輸出，再依 [現有 GUI](../gui.py) 與 [專案 UI 規則](../AGENTS.md#7-ui-decisions) 補設定、復原／重做、素材庫、存檔與重開。保留 Windows 優先驗收與 macOS 可重用的核心邊界。
+5. **打包並驗收。** 在乾淨 Windows 11 x64 從檔案總管啟動資料夾版，實測匯入、偵測、預覽、編輯、存檔、重開、輸出、取消與硬體／CPU 備援，執行 `MirrorBeat.exe --selftest report.json`。包內應有正確第三方授權與可追溯的版本資訊，依 [打包文件](building.md) 規劃簽章與發行。完成後才接 macOS 桌面版。
+
+## Windows 開始指令
+
+已有乾淨 checkout 時，在 repo 根目錄執行下列 PowerShell 指令。有未提交改動時，先保留現場，改用獨立 checkout。
+
+```powershell
+git status --short --branch
+git fetch origin
+git switch refactor/rust-rewrite
+git pull --ff-only origin refactor/rust-rewrite
+git rev-parse HEAD
+Get-Content docs/windows-rust-handoff.md
+```
+
+第一次 checkout 可用 `git clone --branch refactor/rust-rewrite https://github.com/AndyL1n/mirrorbeat.git`。
+
+確認 Windows 有 Rust 1.88 以上、MSVC C 編譯工具、FFmpeg（含 libx264）、FFprobe，以及裝有 NumPy／Pillow 的 Python 測試環境。Python 僅供對照測試。
+
+```powershell
+cargo test --release --locked
+cargo build --release --locked
+.\target\release\mirrorbeat.exe --help
+python _test/test_rust_parity.py
+python _test/test_rust_encode.py
+```
+
+推送單一功能 commit 後，可在有 repo 寫入權限的帳號執行：
+
+```powershell
+gh workflow run tests.yml --ref refactor/rust-rewrite -f windows_rust_only=true
+gh run list --workflow tests.yml --branch refactor/rust-rewrite --limit 3
+gh run watch <run-id> --exit-status
+```
+
+回報時記錄實際測試的 commit SHA、CI 連結、桌面與硬體測試環境及未覆蓋項目；暫存產物依確切路徑清理，保留仍使用的檔案與必要驗收證據。
