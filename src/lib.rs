@@ -16,6 +16,7 @@ pub mod planner;
 pub mod project;
 mod resample;
 pub mod tempo;
+pub mod text;
 pub mod timeline;
 mod vision;
 pub mod youtube;

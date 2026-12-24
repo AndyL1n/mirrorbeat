@@ -3,11 +3,13 @@
 //! 大小以畫面短邊的百分比、位置以畫面比例儲存，換解析度時構圖不變。
 //! 編輯預覽、即時預覽和輸出都用同一份排版，看到的就是輸出的樣子。
 
-use crate::alignment::Size;
+use crate::{
+    alignment::Size,
+    text::{self, Shaped},
+};
 use chrono::{Datelike, NaiveDateTime, Timelike};
-use cosmic_text::{Attrs, Buffer, Command, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap};
-use std::sync::{Arc, Mutex, OnceLock};
-use tiny_skia::{FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
+use std::sync::{Arc, Mutex};
+use tiny_skia::{FillRule, LineCap, LineJoin, Paint, Pixmap, Stroke, Transform};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
@@ -136,114 +138,20 @@ fn expand(mut word: &str, time: NaiveDateTime) -> Option<String> {
     Some(output)
 }
 
-struct Fonts {
-    system: FontSystem,
-    cache: SwashCache,
-    default: Option<String>,
-}
-
-fn fonts() -> &'static Mutex<Fonts> {
-    static FONTS: OnceLock<Mutex<Fonts>> = OnceLock::new();
-    FONTS.get_or_init(|| {
-        let system = FontSystem::new();
-        // 系統介面字型優先用有完整中日文字的那一款，混排時筆畫粗細才會一致。
-        let default = ["Microsoft JhengHei UI", "Microsoft YaHei UI", "Yu Gothic UI", "Malgun Gothic", "Segoe UI"]
-            .into_iter()
-            .find(|name| has_family(&system, name))
-            .map(str::to_owned);
-        Mutex::new(Fonts {
-            system,
-            cache: SwashCache::new(),
-            default,
-        })
-    })
-}
-
-fn has_family(system: &FontSystem, name: &str) -> bool {
-    system
-        .db()
-        .faces()
-        .any(|face| face.families.iter().any(|(family, _)| family == name))
-}
-
-/// 這台電腦上可以選的字型。
-pub fn families() -> Vec<String> {
-    let fonts = fonts().lock().unwrap_or_else(|error| error.into_inner());
-    let mut names: Vec<String> = fonts
-        .system
-        .db()
-        .faces()
-        .filter_map(|face| face.families.first())
-        .map(|(name, _)| name.clone())
-        .filter(|name| !name.starts_with('@') && !name.starts_with('.'))
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    names
-}
-
-struct Shaped {
-    path: Option<Path>,
-    /// 以錨點為中心的文字方塊寬高。
-    width: f32,
-    height: f32,
-}
-
 fn pixels(style: &Style, canvas: Size) -> f32 {
     (f64::from(canvas.width.min(canvas.height)) * style.size / 100.0)
         .round_ties_even()
         .max(4.0) as f32
 }
 
-fn shape(text: &str, style: &Style, size: f32) -> Shaped {
-    let mut fonts = fonts().lock().unwrap_or_else(|error| error.into_inner());
-    let Fonts { system, cache, default } = &mut *fonts;
-    let line_height = size * 1.33;
-    let mut buffer = Buffer::new(system, Metrics::new(size, line_height));
-    buffer.set_wrap(Wrap::None);
-    buffer.set_size(None, None);
-    let family = match (style.font.as_str(), default.as_deref()) {
-        ("", Some(name)) | (name, _) if !name.is_empty() => Family::Name(name),
-        _ => Family::SansSerif,
-    };
-    let weight = if style.bold { Weight::BOLD } else { Weight::NORMAL };
-    let attributes = Attrs::new().family(family).weight(weight);
-    buffer.set_text(text, &attributes, Shaping::Advanced, None);
-    buffer.shape_until_scroll(system, false);
-
-    let lines = text.lines().count().max(1) as f32;
-    let height = line_height * lines;
-    let mut width = 0.0_f32;
-    let mut builder = PathBuilder::new();
-    for run in buffer.layout_runs() {
-        width = width.max(run.line_w);
-        for glyph in run.glyphs {
-            let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
-            let x = glyph.x + glyph.font_size * glyph.x_offset - run.line_w / 2.0;
-            let y = run.line_y + glyph.y - glyph.font_size * glyph.y_offset - height / 2.0;
-            for command in cache.get_outline_commands(system, key).into_iter().flatten() {
-                match command {
-                    Command::MoveTo(a) => builder.move_to(x + a.x, y - a.y),
-                    Command::LineTo(a) => builder.line_to(x + a.x, y - a.y),
-                    Command::QuadTo(a, b) => builder.quad_to(x + a.x, y - a.y, x + b.x, y - b.y),
-                    Command::CurveTo(a, b, c) => {
-                        builder.cubic_to(x + a.x, y - a.y, x + b.x, y - b.y, x + c.x, y - c.y)
-                    }
-                    Command::Close => builder.close(),
-                }
-            }
-        }
-    }
-    Shaped {
-        path: builder.finish(),
-        width,
-        height,
-    }
+fn shape(item: &Item, canvas: Size) -> (Arc<Shaped>, f32) {
+    let size = pixels(&item.style, canvas);
+    (text::shape(&item.text, &item.style.font, item.style.bold, size), size)
 }
 
 /// 文字方塊（畫面像素）：左、上、寬、高。
 pub fn bounds(item: &Item, canvas: Size) -> [f64; 4] {
-    let shaped = shape(&item.text, &item.style, pixels(&item.style, canvas));
+    let (shaped, _) = shape(item, canvas);
     let (width, height) = (f64::from(shaped.width), f64::from(shaped.height));
     [
         item.style.x * f64::from(canvas.width) - width / 2.0,
@@ -269,16 +177,13 @@ pub fn render(items: &[Item], canvas: Size, frame: Size) -> Option<Layer> {
     let mut shapes = Vec::new();
     let (mut left, mut top, mut right, mut bottom) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for item in items {
-        let size = pixels(&item.style, canvas);
-        let Some(path) = shape(&item.text, &item.style, size).path else {
-            continue;
-        };
+        let (shaped, size) = shape(item, canvas);
         let place = Transform::from_translate(
             (item.style.x * f64::from(canvas.width)) as f32,
             (item.style.y * f64::from(canvas.height)) as f32,
         )
         .post_scale(scale, scale);
-        let Some(path) = path.transform(place) else {
+        let Some(path) = shaped.path.clone().and_then(|path| path.transform(place)) else {
             continue;
         };
         let stroke = (size * 0.11).max(1.0) * scale;

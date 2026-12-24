@@ -21,6 +21,7 @@ use mirrorbeat::{
     photo::open_photo,
     planner::Span,
     project::{self, Audio, Photo, Project, Saving, Setup},
+    text,
 };
 use serde_json::{json, Value};
 use std::{
@@ -594,7 +595,7 @@ fn fonts(_: &Bench) -> Result<Value, String> {
     if !context.fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::default(), "照片音樂節拍輸出")) {
         return Err("介面的中文字畫不出來".into());
     }
-    Ok(json!({ "families": overlay::families().len() }))
+    Ok(json!({ "families": text::families().len() }))
 }
 
 /// 用和主視窗相同的方式挑選顯示卡，在記憶體裡畫一格介面再讀回來。
