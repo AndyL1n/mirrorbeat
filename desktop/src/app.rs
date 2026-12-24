@@ -236,6 +236,16 @@ fn section(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
 }
 
+/// 欄位前面的名稱。放不下時連同 width 寬的欄位一起換行，名稱才不會落單在上一行的尾端。
+fn title(ui: &mut Ui, text: &str, width: f32) -> egui::Id {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let size = ui.painter().layout_no_wrap(text.into(), font, Color32::WHITE).size();
+    if ui.layout().main_wrap() && ui.available_size_before_wrap().x < size.x + width + ui.spacing().item_spacing.x {
+        ui.end_row();
+    }
+    ui.label(text).id
+}
+
 fn number<Num: egui::emath::Numeric>(
     ui: &mut Ui,
     label: &str,
@@ -244,7 +254,7 @@ fn number<Num: egui::emath::Numeric>(
     speed: f64,
     suffix: &str,
 ) -> egui::Response {
-    let label = ui.label(label).id;
+    let label = title(ui, label, 64.0);
     ui.add(egui::DragValue::new(value).range(range).speed(speed).suffix(suffix)).labelled_by(label)
 }
 
@@ -1238,7 +1248,7 @@ impl App {
                 ui.weak(format!("{} 個拍點", music.beats.len()));
             });
             ui.horizontal_wrapped(|ui| {
-                let title = ui.label("指定 BPM").id;
+                let title = title(ui, "指定 BPM", 64.0);
                 let field = egui::DragValue::new(&mut self.document.bpm_hint)
                     .range(0.0..=400.0)
                     .speed(0.2)
@@ -1396,7 +1406,7 @@ impl App {
             }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
-                let title = ui.label("解析度").id;
+                let title = title(ui, "解析度", 150.0);
                 let Size { width, height } = document.setup.canvas;
                 let label = PRESETS
                     .iter()
@@ -1479,18 +1489,24 @@ impl App {
             ui.add_enabled_ui(document.setup.effects.on, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let effects = &mut document.setup.effects;
-                    number(ui, "放大", &mut effects.zoom, 0.0..=30.0, 0.1, " %");
-                    number(ui, "閃光", &mut effects.flash, 0.0..=80.0, 0.3, " %");
+                    number(ui, "拍點放大", &mut effects.zoom, 0.0..=30.0, 0.1, " %")
+                        .on_hover_text("踩到拍點時放大多少再縮回，以主體為中心；0 是不縮放");
+                    number(ui, "閃光", &mut effects.flash, 0.0..=80.0, 0.3, " %").on_hover_text(
+                        "踩到拍點時的閃光強度；0 是不閃。\n為了避免造成光敏感觀眾不適，每秒最多閃不到 3 次",
+                    );
                     ui.label("時機");
                     ui.selectable_value(&mut effects.trigger, Trigger::Beat, "每一拍");
                     ui.selectable_value(&mut effects.trigger, Trigger::Cut, "換照片時");
                     ui.label("轉場");
                     for (transition, name) in
-                        [(Transition::None, "直接切換"), (Transition::Fade, "淡化"), (Transition::Slide, "推入")]
+                        [(Transition::None, "無（直接切）"), (Transition::Fade, "淡化"), (Transition::Slide, "滑動")]
                     {
                         ui.selectable_value(&mut effects.transition, transition, name);
                     }
-                    number(ui, "轉場長度", &mut effects.transition_seconds, 0.03..=2.0, 0.005, " 秒");
+                    ui.add_enabled_ui(effects.transition != Transition::None, |ui| {
+                        number(ui, "轉場長度", &mut effects.transition_seconds, 0.03..=2.0, 0.01, " 秒")
+                            .on_hover_text("最長不超過該張照片時間的一半");
+                    });
                 });
             });
             ui.horizontal_wrapped(|ui| {
@@ -1510,9 +1526,15 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut texts.title.on, "標題");
                 ui.add_enabled_ui(texts.title.on, |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut texts.title_text).hint_text("標題文字").desired_width(180.0));
-                    number(ui, "顯示", &mut texts.title_seconds, 0.0..=600.0, 0.05, " 秒")
-                        .on_hover_text("0 代表整支影片");
+                    let field = egui::TextEdit::singleline(&mut texts.title_text).hint_text("要顯示的標題文字");
+                    ui.add(field.desired_width(180.0));
+                    let title = title(ui, "顯示", 64.0);
+                    let field = egui::DragValue::new(&mut texts.title_seconds)
+                        .range(0.0..=600.0)
+                        .speed(0.05)
+                        .custom_formatter(|value, _| if value == 0.0 { "整支影片".into() } else { format!("{value:.1} 秒") })
+                        .custom_parser(seconds);
+                    ui.add(field).labelled_by(title).on_hover_text("從影片開頭顯示幾秒；調到 0 就是整支影片");
                     style_row(ui, "title", &mut texts.title, fonts);
                 });
             });
@@ -1520,11 +1542,19 @@ impl App {
                 ui.checkbox(&mut texts.date.on, "拍攝日期");
                 ui.add_enabled_ui(texts.date.on, |ui| {
                     ui.add(egui::TextEdit::singleline(&mut texts.date_format).desired_width(140.0))
-                        .on_hover_text("yyyy 年、MM 月、dd 日、HH 時、mm 分、ss 秒");
+                        .on_hover_text("yyyy 年　MM 月　dd 日　HH 時　mm 分　ss 秒，其他文字原樣保留");
                     style_row(ui, "date", &mut texts.date, fonts);
                 });
             });
-            if self.document.setup.texts.is_active() {
+            let recorded = |item: &&Item| matches!(item.photo.taken, Some((_, TimeSource::Taken)));
+            let unknown = self.document.active().filter(|item| !recorded(item)).count();
+            let texts = &self.document.setup.texts;
+            if texts.date.on && unknown > 0 {
+                ui.weak(format!("有 {unknown} 張沒有相機寫入的拍攝時間，不會顯示日期。"));
+            }
+            if texts.title.on && texts.title_text.trim().is_empty() {
+                ui.weak("輸入標題後，可以直接在右側預覽上拖曳位置。");
+            } else if texts.is_active() {
                 ui.weak("直接在右側預覽上拖曳文字就能調整位置。");
             }
         });
@@ -1653,11 +1683,12 @@ fn show(
 }
 
 fn style_row(ui: &mut Ui, id: &str, style: &mut overlay::Style, fonts: &mut Option<Vec<String>>) {
-    number(ui, "大小", &mut style.size, 1.0..=40.0, 0.05, " %");
-    ui.color_edit_button_srgb(&mut style.color);
+    number(ui, "大小", &mut style.size, 1.0..=40.0, 0.05, " %")
+        .on_hover_text("以畫面短邊的百分比計算，換解析度時比例不變");
+    ui.color_edit_button_srgb(&mut style.color).on_hover_text("文字顏色");
     ui.checkbox(&mut style.bold, "粗體");
     let label = if style.font.is_empty() { "系統字型" } else { &style.font }.to_owned();
-    let title = ui.label("字型").id;
+    let title = title(ui, "字型", 156.0);
     let menu = egui::ComboBox::from_id_salt(("font", id)).selected_text(label).width(150.0).show_ui(ui, |ui| {
         ui.selectable_value(&mut style.font, String::new(), "系統字型");
         for name in fonts.get_or_insert_with(overlay::families) {
@@ -1665,6 +1696,18 @@ fn style_row(ui: &mut Ui, id: &str, style: &mut overlay::Style, fonts: &mut Opti
         }
     });
     menu.response.labelled_by(title);
+    let hints = ["文字中心的水平位置，50% 是正中央", "文字中心的垂直位置，50% 是正中央"];
+    for ((name, place), hint) in [("X", &mut style.x), ("Y", &mut style.y)].into_iter().zip(hints) {
+        let mut percent = *place * 100.0;
+        if number(ui, name, &mut percent, 0.0..=100.0, 0.1, " %").on_hover_text(hint).changed() {
+            *place = percent / 100.0;
+        }
+    }
+}
+
+/// 解讀輸入的秒數；單位可寫可不寫。
+fn seconds(text: &str) -> Option<f64> {
+    text.trim().trim_end_matches('秒').trim().parse().ok()
 }
 
 /// 用預設的程式開啟檔案，或開啟所在的資料夾並選到它。

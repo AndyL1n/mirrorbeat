@@ -536,3 +536,33 @@ fn escape_cancels_work_and_closes_messages() {
     window.run_steps(3);
     assert!(window.query_by_label("知道了").is_none());
 }
+
+#[test]
+fn text_positions_can_be_typed() {
+    let folder = Folder::new("texts");
+    let mut window = window(&folder);
+    fill(&mut window, &folder.0, 2);
+    {
+        let texts = &mut window.state_mut().document_mut().setup.texts;
+        (texts.title.on, texts.date.on) = (true, true);
+        texts.title_text = "標題".into();
+    }
+    window.set_size(vec2(1280.0, 1500.0));
+    settle(&mut window);
+    shot(&mut window, "texts");
+    assert!(window.query_by_label_contains("有 2 張沒有相機寫入的拍攝時間").is_some());
+    for (name, text) in [("X", "25"), ("顯示", "7.5 秒")] {
+        let at = window.get_all_by_role_and_label(Role::SpinButton, name).next().unwrap().rect().center();
+        window.hover_at(at);
+        window.drag_at(at);
+        window.drop_at(at);
+        window.run_steps(3);
+        window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        window.event(Event::Text(text.into()));
+        window.run_steps(2);
+        window.key_press(Key::Enter);
+        settle(&mut window);
+    }
+    let texts = &window.state().document().setup.texts;
+    assert_eq!((texts.title.x, texts.title.y, texts.title_seconds), (0.25, 0.16, 7.5));
+}
