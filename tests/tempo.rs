@@ -14,8 +14,9 @@ fn tracks_expected_spaced_pulses_and_keeps_silence_empty() {
         .map(|frame| if frame % 20 == 5 { 1.0 } else { 0.0 })
         .collect();
     let beats = track(&envelope, 20.0, 100.0).unwrap();
-    assert!(beats.len() >= 16);
-    assert!(beats.iter().take(beats.len() - 1).all(|beat| beat % 20 == 5));
+    // 原版從最後一個超過門檻的幀回推，尾段兩拍可偏離輸入峰值。
+    assert_eq!(&beats[..18], &(25..=365).step_by(20).collect::<Vec<_>>());
+    assert_eq!(beats.last(), Some(&399));
     assert!(track(&[0.0; 100], 20.0, 100.0).unwrap().is_empty());
 }
 
