@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import wave
 import zlib
 from pathlib import Path
 from PIL import ImageCms
@@ -59,6 +60,25 @@ def main(binary):
             ffprobe, "-v", "error", "-show_streams", "-of", "json", slide_output,
         ]))
         assert slide_info["streams"][0]["nb_frames"] == "4"
+        audio = root / "音訊 測試.wav"
+        mixed = [*slideshow[:2], "--audio", audio, *slideshow[2:]]
+        for samples in (4800, 38400):
+            with wave.open(str(audio), "wb") as silence:
+                silence.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+                silence.writeframes(bytes(2 * samples))
+            with_audio = root / f"音軌 {samples}.mp4"
+            mixed[5] = with_audio
+            subprocess.run(mixed, check=True)
+            video_stream, audio_stream = json.loads(subprocess.check_output([
+                ffprobe, "-v", "error", "-show_streams", "-of", "json", with_audio,
+            ]))["streams"]
+            assert video_stream["nb_frames"] == "4"
+            assert audio_stream["codec_name"] == "aac"
+            assert abs(float(audio_stream["duration"]) - 0.4) < 0.002
+        audio.write_bytes(b"#EXTM3U\n")
+        mixed[5] = root / "bad-audio.mp4"
+        assert subprocess.run(mixed, capture_output=True).returncode != 0
+        assert not mixed[5].exists()
         failed_output = root / "不存在的來源.mp4"
         slideshow[3] = failed_output
         slideshow[-4] = root / "missing.jpg"

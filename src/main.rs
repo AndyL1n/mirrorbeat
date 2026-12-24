@@ -22,7 +22,7 @@ MirrorBeat Rust 排程工具
   mirrorbeat encode-raw <FFmpeg 絕對路徑> <BGR24 畫格檔> <輸出 MP4> <寬> <高> <fps>
   mirrorbeat align-raw <BGR24 畫格檔> <來源寬x高> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
   mirrorbeat align-photo <JPEG 或 PNG> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
-  mirrorbeat render-stills <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數> <照片 X Y 半徑>...
+  mirrorbeat render-stills [--audio WAV] <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數> <照片 X Y 半徑>...
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
@@ -107,6 +107,10 @@ fn read_raw(input: &str, source: Size) -> Result<Photo, String> {
 }
 
 fn render_stills(args: &[String]) -> Result<(), String> {
+    let (audio, args) = match args {
+        [option, path, rest @ ..] if option == "--audio" => (Some(Path::new(path)), rest),
+        _ => (None, args),
+    };
     let [ffmpeg, output, canvas, fps, seconds, photos @ ..] = args else {
         return Err("render-stills 需要 FFmpeg、輸出、畫布尺寸、影格率、每張秒數與照片".into());
     };
@@ -143,13 +147,15 @@ fn render_stills(args: &[String]) -> Result<(), String> {
     };
     let plan = uniform(&schedule, None, Some(seconds), 0.0)?;
     let timeline = Timeline::new(&plan.spans)?;
+    let frame_count = timeline.frame_count(fps)?;
+    let audio = audio.map(|path| (path, frame_count));
     let frames = timeline.frames(fps)?;
     let format = VideoFormat {
         width: canvas.width,
         height: canvas.height,
         fps,
     };
-    encode_frames(Path::new(ffmpeg), Path::new(output), &format, |pipe| {
+    encode_frames(Path::new(ffmpeg), Path::new(output), &format, audio, |pipe| {
         let mut current = None;
         let mut data = Vec::new();
         for frame in frames {

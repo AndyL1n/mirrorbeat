@@ -33,7 +33,7 @@ impl<'a> Timeline<'a> {
             .saturating_sub(1)
     }
 
-    pub fn frames(&self, fps: u32) -> Result<impl Iterator<Item = Frame> + '_, &'static str> {
+    pub fn frame_count(&self, fps: u32) -> Result<u64, &'static str> {
         if fps == 0 {
             return Err("影格率必須為正數");
         }
@@ -43,7 +43,13 @@ impl<'a> Timeline<'a> {
         if count >= u64::MAX as f64 {
             return Err("影格總數超出可用範圍");
         }
-        Ok((0..count as u64).map(move |frame| {
+        Ok(count as u64)
+    }
+
+    pub fn frames(&self, fps: u32) -> Result<impl Iterator<Item = Frame> + '_, &'static str> {
+        let count = self.frame_count(fps)?;
+        let fps = f64::from(fps);
+        Ok((0..count).map(move |frame| {
             let time = frame as f64 / fps;
             Frame {
                 time,
