@@ -58,8 +58,10 @@ const PRESETS: [(u32, u32, &str); 6] = [
 const CYAN: Color32 = Color32::from_rgb(0, 229, 255);
 const RED: Color32 = Color32::from_rgb(255, 77, 77);
 const PINK: Color32 = Color32::from_rgb(255, 79, 163);
-/// 靠近中線多少點以內會吸住。
-const SNAP: f32 = 8.0;
+const GREEN: Color32 = Color32::from_rgb(50, 215, 75);
+const AMBER: Color32 = Color32::from_rgb(255, 196, 77);
+/// 靠近中線多少點以內會吸住。以螢幕上的距離計算，預覽放大縮小時手感才一樣。
+const SNAP: f32 = 9.0;
 
 /// 這一格的滾輪刻度（往上為正）與是否按著 Shift。
 pub fn wheel(ui: &Ui) -> (f32, bool) {
@@ -164,7 +166,7 @@ pub struct App {
     output_center: Pos2,
 }
 
-fn ring_shapes(center: Pos2, radius: f32, color: Color32, dashed: bool) -> Vec<Shape> {
+fn ring_shapes(center: Pos2, radius: f32, color: Color32, dashed: bool, cross: Stroke) -> Vec<Shape> {
     let stroke = Stroke::new(2.0, color);
     let mut shapes = if dashed {
         let points: Vec<Pos2> =
@@ -173,9 +175,9 @@ fn ring_shapes(center: Pos2, radius: f32, color: Color32, dashed: bool) -> Vec<S
     } else {
         vec![Shape::circle_stroke(center, radius, stroke)]
     };
-    let thin = Stroke::new(1.0, color);
-    shapes.push(Shape::line_segment([center - vec2(9.0, 0.0), center + vec2(9.0, 0.0)], thin));
-    shapes.push(Shape::line_segment([center - vec2(0.0, 9.0), center + vec2(0.0, 9.0)], thin));
+    for arm in [vec2(10.0, 0.0), vec2(0.0, 10.0)] {
+        shapes.push(Shape::line_segment([center - arm, center + arm], cross));
+    }
     for side in [vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0)] {
         shapes.push(Shape::circle_filled(center + side * radius, 3.5, color));
     }
@@ -206,7 +208,19 @@ fn session_folder() -> PathBuf {
 }
 
 fn on_ring(pointer: Pos2, center: Pos2, radius: f32) -> bool {
-    (pointer.distance(center) - radius).abs() <= (radius * 0.12).max(9.0)
+    (pointer.distance(center) - radius).abs() <= (radius * 0.13).max(9.0)
+}
+
+/// 寫在預覽角落的說明。回傳接著寫下一行的位置。
+fn caption(painter: &egui::Painter, corner: Pos2, text: impl ToString, color: Color32) -> Pos2 {
+    let area = painter.text(corner + vec2(6.0, 4.0), Align2::LEFT_TOP, text, FontId::proportional(12.0), color);
+    pos2(corner.x, area.bottom() - 2.0)
+}
+
+/// 縮放的百分比；1.0 是原始像素。
+fn percent(scale: f64) -> String {
+    let note = if (scale - 1.0).abs() < 1e-3 { "（原始像素）" } else { "" };
+    format!("此張 {:.0}%{note}", scale * 100.0)
 }
 
 fn section(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui)) {
@@ -766,6 +780,7 @@ impl App {
             if response.hovered() {
                 ui.set_cursor_icon(CursorIcon::Crosshair);
             }
+            caption(&ui.painter_at(area), shown.min, "點一下主體中心（自動吸附）", Color32::from_white_alpha(215));
             if let Some(pointer) = response.interact_pointer_pos().filter(|_| response.clicked()) {
                 let point = to_photo(pointer);
                 self.picking = false;
@@ -787,12 +802,14 @@ impl App {
         let (center, radius) = screen(circle);
         if !self.picking {
             if let Some(pointer) = response.hover_pos() {
-                let ring = on_ring(pointer, center, radius);
-                if self.grab.is_none() {
-                    ui.set_cursor_icon(if ring { CursorIcon::ResizeNwSe } else { CursorIcon::Grab });
-                }
+                ui.set_cursor_icon(match self.grab {
+                    Some(Grab::SubjectSize) => CursorIcon::ResizeNwSe,
+                    Some(_) => CursorIcon::Grabbing,
+                    None if on_ring(pointer, center, radius) => CursorIcon::ResizeNwSe,
+                    None => CursorIcon::Grab,
+                });
                 let (ticks, _) = wheel(ui);
-                circle.radius *= 1.04_f64.powf(f64::from(ticks));
+                circle.radius *= 1.06_f64.powf(f64::from(ticks));
             }
             if response.drag_started() {
                 if let Some(origin) = ui.input(|input| input.pointer.press_origin()) {
@@ -829,7 +846,7 @@ impl App {
             });
         }
         let (center, radius) = screen(circle);
-        ui.painter_at(area).extend(ring_shapes(center, radius, RED, false));
+        ui.painter_at(area).extend(ring_shapes(center, radius, RED, false, Stroke::new(2.0, GREEN)));
     }
 
     fn output_side(&mut self, ui: &mut Ui, area: Rect, wanted: &mut Vec<Want>) {
@@ -900,21 +917,20 @@ impl App {
         let text_at = |pointer: Pos2| boxes.iter().rev().find(|(_, area)| area.contains(pointer)).copied();
         let painter = ui.painter_at(area);
         if let Some(pointer) = response.hover_pos() {
-            if self.grab.is_none() {
-                let text = text_at(pointer);
-                if let Some((_, area)) = text {
-                    let points =
-                        [area.left_top(), area.right_top(), area.right_bottom(), area.left_bottom(), area.left_top()];
-                    painter.extend(Shape::dashed_line(&points, Stroke::new(1.2, Color32::from_rgb(255, 196, 77)), 5.0, 4.0));
-                }
-                ui.set_cursor_icon(if text.is_some() {
-                    CursorIcon::Move
-                } else if on_ring(pointer, center, radius) {
-                    CursorIcon::ResizeNwSe
-                } else {
-                    CursorIcon::Grab
-                });
+            let text = text_at(pointer).filter(|_| self.grab.is_none());
+            if let Some((_, area)) = text {
+                let points =
+                    [area.left_top(), area.right_top(), area.right_bottom(), area.left_bottom(), area.left_top()];
+                painter.extend(Shape::dashed_line(&points, Stroke::new(1.2, AMBER), 5.0, 4.0));
             }
+            ui.set_cursor_icon(match self.grab {
+                Some(Grab::TargetSize) => CursorIcon::ResizeNwSe,
+                Some(Grab::Text(..)) => CursorIcon::Move,
+                Some(_) => CursorIcon::Grabbing,
+                None if text.is_some() => CursorIcon::Move,
+                None if on_ring(pointer, center, radius) => CursorIcon::ResizeNwSe,
+                None => CursorIcon::Grab,
+            });
             let (ticks, _) = wheel(ui);
             if ticks != 0.0 {
                 let old = target.radius;
@@ -992,11 +1008,15 @@ impl App {
         let (center, radius) = screen(target);
         #[cfg(test)]
         (self.output_center = center);
-        painter.extend(ring_shapes(center, radius, CYAN, true));
-        let percent = target.radius / native * 100.0;
-        let note = format!("{}×{}　此張 {percent:.0}%", canvas.width, canvas.height);
-        let color = if percent > 100.1 { Color32::from_rgb(255, 179, 0) } else { Color32::from_rgb(139, 195, 74) };
-        painter.text(shown.min + vec2(6.0, 5.0), Align2::LEFT_TOP, note, FontId::proportional(12.0), color);
+        painter.extend(ring_shapes(center, radius, CYAN, true, Stroke::new(1.0, CYAN)));
+        let Size { width, height } = canvas;
+        let Circle { x, y, radius } = target;
+        let space = if shown.width() > 260.0 { "　" } else { "\n" }; // 直式的預覽放不下一整行。
+        let place = format!("{width}×{height}{space}圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px");
+        let below = caption(&painter, shown.min, place, Color32::from_white_alpha(200));
+        let enlarged = radius > native * 1.001;
+        let color = if enlarged { Color32::from_rgb(255, 179, 0) } else { Color32::from_rgb(139, 195, 74) };
+        caption(&painter, below, percent(radius / native), color);
     }
 
     fn with_texts(&mut self, frame: &[u8], size: Size, texts: &[overlay::Item]) -> egui::ColorImage {
@@ -1114,6 +1134,7 @@ impl App {
             ui.painter().image(drawn.texture.id(), shown, whole, Color32::WHITE);
         }
         let response = ui.interact(area, ui.scope_id().with("live"), Sense::click());
+        let response = response.on_hover_cursor(CursorIcon::PointingHand);
         if response.on_hover_text("點一下暫停，並選到這張照片").clicked() {
             self.toggle_music();
         }
@@ -1243,7 +1264,11 @@ impl App {
 
     fn target_section(&mut self, ui: &mut Ui) {
         section(ui, "成品中的主體位置與大小", |ui| {
-            ui.weak("在右側畫布上：圈內拖曳移動，圓周拖曳或滾輪縮放。靠近中線會吸住，按住 Alt 暫時不吸。");
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("在右側畫布上：圈內拖曳移動，圓周拖曳或滾輪縮放。靠近中線會吸住，按住 Alt 暫時不吸。");
+                let Circle { x, y, radius } = self.document.target_pixels();
+                ui.monospace(format!("圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px"));
+            });
             ui.horizontal_wrapped(|ui| {
                 if ui.button("置中 X").on_hover_text("左右置中，上下位置不變").clicked() {
                     self.document.setup.target.x = 0.5;
@@ -1269,7 +1294,10 @@ impl App {
                 let lowest = scales.iter().copied().fold(f64::MAX, f64::min) * 100.0;
                 let highest = scales.iter().copied().fold(0.0, f64::max) * 100.0;
                 let reduced = scales.iter().filter(|&&scale| scale < 0.999).count();
-                let text = format!("縮放（原圖 = 100%）：全部 {lowest:.0}%～{highest:.0}%");
+                let radius = self.document.target_pixels().radius;
+                let found = self.document.items.get(self.current).and_then(|item| item.found);
+                let here = found.map_or("此張 —".into(), |found| percent(radius / found.circle.radius));
+                let text = format!("縮放（原圖 = 100%）：{here}　｜　全部 {lowest:.0}%～{highest:.0}%");
                 if reduced > 0 {
                     let text = format!("{text}　⚠ {reduced} 張被縮小，按「依原圖解析度」放大畫布即可保留細節");
                     ui.colored_label(ui.visuals().warn_fg_color, text);
@@ -1339,7 +1367,10 @@ impl App {
                 let hover = "維持目前構圖，把畫布放大到剛好每一張都不必縮小";
                 if button.on_hover_text(hover).clicked() {
                     match document.native_canvas() {
-                        Some(size) if size.width.max(size.height) <= 7680 => document.setup.canvas = size,
+                        Some(size) if size.width.max(size.height) <= 7680 => {
+                            document.setup.canvas = size;
+                            self.status = format!("解析度設為 {}×{}，主體最大的那張剛好 100%", size.width, size.height);
+                        }
                         Some(size) => {
                             let text = format!(
                                 "需要 {}×{}，超過上限 7680。\n把成品中的主體調大一點，需要的畫布就會變小。",

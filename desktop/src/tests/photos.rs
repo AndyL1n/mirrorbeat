@@ -2,7 +2,7 @@
 
 use super::{drag, press, settle, shot, wait, window, Folder, Window};
 use crate::settings::Settings;
-use eframe::egui::{pos2, vec2, Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, Role, TouchPhase};
+use eframe::egui::{pos2, vec2, Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, Rect, Role, TouchPhase};
 use egui_kittest::kittest::Queryable;
 use mirrorbeat::{
     alignment::Circle,
@@ -51,6 +51,18 @@ fn order(window: &Window) -> Vec<usize> {
 fn seen(window: &Window, place: usize) -> Option<Rect> {
     let name = &window.state().document().items[place].photo.name;
     window.query_by_label(&format!("{}. {name}", place + 1)).map(|node| node.rect())
+}
+
+fn wheel(window: &mut Window, at: Pos2, ticks: f32) {
+    window.hover_at(at);
+    window.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, ticks),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: MouseWheelSource::Unknown,
+    });
+    settle(window);
 }
 
 fn cell(window: &Window, place: usize) -> Rect {
@@ -295,17 +307,8 @@ fn panels_collapse_and_keep_their_size() {
     let low = top(&window);
     assert!((low - automatic + 110.0).abs() < 2.0, "{automatic} → {low}");
     assert!(stored().preview_height > 0.0);
-    window.hover_at(from + vec2(0.0, 60.0));
-    let wheel = |delta: f32| Event::MouseWheel {
-        unit: MouseWheelUnit::Line,
-        delta: vec2(0.0, delta),
-        phase: TouchPhase::Move,
-        modifiers: Modifiers::NONE,
-        source: MouseWheelSource::Unknown,
-    };
     let title = window.get_by_label("音樂").rect().top();
-    window.event(wheel(-3.0));
-    settle(&mut window);
+    wheel(&mut window, from + vec2(0.0, 60.0), -3.0);
     assert!(window.get_by_label("音樂").rect().top() < title - 20.0, "設定區會捲動");
     assert_eq!(top(&window), low, "預覽釘在上面");
     let from = grip(&window, "預覽的高度");
@@ -447,4 +450,57 @@ fn hundreds_of_photos_stay_smooth() {
         println!("{code}：看得到 {shown} 張，每格 {each:?}");
         assert!(each < Duration::from_millis(60), "{code} 每格 {each:?}");
     }
+}
+
+#[test]
+fn subjects_are_edited_on_the_previews() {
+    let folder = Folder::new("previews");
+    let mut window = window(&folder);
+    fill(&mut window, &folder.0, 2);
+    let circle = |window: &Window| window.state().document().items[0].found.unwrap().circle;
+    let target = |window: &Window| window.state().document().setup.target;
+
+    // 原圖：主體在照片正中央，也就是左邊預覽的中央。
+    let divider = window.get_by_label("兩個預覽的分隔").rect();
+    let source = pos2((window.state().settings().library_width + 8.0 + divider.left()) / 2.0, divider.center().y);
+    wheel(&mut window, source, 1.0);
+    assert!((circle(&window).radius - 60.0 * 1.06).abs() < 1e-6, "{:?}", circle(&window));
+    shot(&mut window, "previews");
+    drag(&mut window, source, source + vec2(24.0, -30.0));
+    let moved = circle(&window);
+    assert!(moved.x > 121.0 && moved.y < 89.0 && (moved.radius - 63.6).abs() < 1e-6, "{moved:?}");
+    press(&mut window, Key::Z);
+    assert_eq!((circle(&window).x, circle(&window).y), (120.0, 90.0));
+
+    // 成品：靠近中線會吸住，按住 Alt 不吸；滾過原始大小時停在 100%。
+    let center = window.state().output_center();
+    drag(&mut window, center, center + vec2(40.0, 60.0));
+    let away = target(&window);
+    assert!(away.x > 0.55 && away.y > 0.55, "{away:?}");
+    let from = window.state().output_center();
+    drag(&mut window, from, center + vec2(5.0, 40.0));
+    assert!(target(&window).x == 0.5 && target(&window).y > 0.52, "只有左右靠近中線");
+    window.event(Event::ModifiersChanged(Modifiers::ALT));
+    let from = window.state().output_center();
+    drag(&mut window, from, center + vec2(5.0, 5.0));
+    window.event(Event::ModifiersChanged(Modifiers::NONE));
+    let free = target(&window);
+    assert!(free.x != 0.5 && free.y != 0.5 && (free.x - 0.5).abs() < 0.05, "{free:?}");
+    let center = window.state().output_center();
+    wheel(&mut window, center, -60.0);
+    assert!((window.state().document().target_pixels().radius - circle(&window).radius).abs() < 1e-6);
+
+    // 點選主體位置：在背景定位，一樣可以復原。
+    window.get_by_label("點選主體位置").click();
+    window.run_steps(3);
+    window.hover_at(source);
+    window.run_steps(2);
+    shot(&mut window, "picking");
+    window.drag_at(source);
+    window.drop_at(source);
+    wait(&mut window, "點選定位", |app| app.document().items[0].found.unwrap().method != Method::Manual);
+    assert!((circle(&window).x - 120.0).abs() < 6.0, "{:?}", circle(&window));
+    settle(&mut window);
+    press(&mut window, Key::Z);
+    assert_eq!(circle(&window).x, 120.0);
 }
