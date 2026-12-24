@@ -1,6 +1,7 @@
 //! 主視窗：左邊照片，右上釘住的雙預覽，右下可捲動的設定。
 
 mod layout;
+mod menus;
 mod photos;
 mod project;
 mod youtube;
@@ -1659,7 +1660,12 @@ impl eframe::App for App {
         }
 
         egui::Panel::top("menu").show(ui, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| self.project_menu(ui, frame));
+            egui::MenuBar::new().ui(ui, |ui| {
+                self.project_menu(ui, frame);
+                self.edit_menu(ui);
+                self.view_menu(ui);
+                self.tools_menu(ui, frame);
+            });
         });
         egui::Panel::bottom("actions").show(ui, |ui| {
             ui.add_space(4.0);

@@ -338,6 +338,69 @@ fn panels_collapse_and_keep_their_size() {
 }
 
 #[test]
+fn menus_share_the_same_actions() {
+    let folder = Folder::new("menus");
+    let mut window = window(&folder);
+    fill(&mut window, &folder.0, 5);
+    let choose = |window: &mut Window, menu: &str, item: &str| {
+        window.get_by_label(menu).click();
+        window.run_steps(3);
+        shot(window, &format!("menu-{menu}"));
+        window.get_by(|node| node.role() == Role::Button && node.label().is_some_and(|text| text.starts_with(item))).click();
+        window.run_steps(3);
+    };
+    choose(&mut window, "檢視", "大縮圖");
+    assert_eq!(window.state().settings().photo_view, "grid_l");
+    choose(&mut window, "檢視", "顯示素材庫");
+    assert!(!window.state().settings().library_open);
+    choose(&mut window, "檢視", "顯示素材庫");
+    choose(&mut window, "編輯", "選取全部照片");
+    assert_eq!(window.state().chosen().1.len(), 5);
+    window.get_by_label("2. 照片 001.png").click();
+    window.run_steps(3);
+    choose(&mut window, "編輯", "移除選取的照片");
+    assert_eq!(order(&window), [0, 2, 3, 4]);
+    settle(&mut window);
+    choose(&mut window, "編輯", "復原：移除照片");
+    assert_eq!((order(&window), window.state().chosen().0), ((0..5).collect(), 1));
+    choose(&mut window, "編輯", "重做：移除照片");
+    assert_eq!(order(&window), [0, 2, 3, 4]);
+
+    // 右鍵：沒選到的先選起來，選了好幾張就一起處理。
+    let right = |window: &mut Window, photo: &str| {
+        window.get_by_label(photo).click_secondary();
+        window.run_steps(3);
+        shot(window, "menu-photo");
+    };
+    right(&mut window, "3. 照片 003.png");
+    assert_eq!(window.state().chosen(), (2, vec![2]));
+    window.get_all_by_label("不輸出").last().unwrap().click(); // 面板下方也有一個，選單的在後面。
+    window.run_steps(3);
+    assert!(window.state().document().items[2].skip);
+    window.get_by_label("4. 照片 004.png").click_modifiers(Modifiers::COMMAND);
+    window.run_steps(3);
+    right(&mut window, "3. 照片 003.png");
+    assert_eq!(window.state().chosen(), (2, vec![2, 3]));
+    window.get_by_label_contains("移除這 2 張").click();
+    window.run_steps(3);
+    assert_eq!(order(&window), [0, 2]);
+
+    // 重新偵測會換成新的結果，也可以復原。
+    let method = |window: &Window| window.state().document().items[0].found.unwrap().method;
+    right(&mut window, "1. 照片 000.png");
+    window.get_all_by_label("重新偵測這張").last().unwrap().click();
+    wait(&mut window, "偵測", |app| !app.is_busy());
+    settle(&mut window);
+    assert_ne!(method(&window), Method::Manual);
+    press(&mut window, Key::Z);
+    assert_eq!(method(&window), Method::Manual);
+
+    choose(&mut window, "工具", "設定…");
+    assert!(window.query_by_label("輸出檔名格式").is_some());
+    shot(&mut window, "settings");
+}
+
+#[test]
 fn undo_works_while_typing_in_a_field() {
     let folder = Folder::new("typing");
     let mut window = window(&folder);
