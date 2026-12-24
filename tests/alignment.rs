@@ -1,4 +1,4 @@
-use mirrorbeat::alignment::{placement, Circle, Placement, Sampling, Size};
+use mirrorbeat::alignment::{compose, placement, Circle, Fill, Placement, Sampling, Size};
 
 #[test]
 fn original_scale_keeps_the_source_dimensions_and_uses_whole_pixel_offsets() {
@@ -24,6 +24,33 @@ fn original_scale_keeps_the_source_dimensions_and_uses_whole_pixel_offsets() {
             sampling: Sampling::Original
         }
     );
+}
+
+#[test]
+fn composition_preserves_source_pixels_with_black_or_edge_fill() {
+    let placement = Placement {
+        size: Size {
+            width: 2,
+            height: 2,
+        },
+        x: -1,
+        y: 1,
+        sampling: Sampling::Original,
+    };
+    let canvas = Size {
+        width: 2,
+        height: 2,
+    };
+    let source = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    assert_eq!(
+        compose(&source, canvas, &placement, Fill::Black).unwrap(),
+        [0, 0, 0, 0, 0, 0, 4, 5, 6, 0, 0, 0],
+    );
+    assert_eq!(
+        compose(&source, canvas, &placement, Fill::Edge).unwrap(),
+        [4, 5, 6, 4, 5, 6, 4, 5, 6, 4, 5, 6],
+    );
+    assert!(compose(&source[..6], canvas, &placement, Fill::Black).is_err());
 }
 
 #[test]

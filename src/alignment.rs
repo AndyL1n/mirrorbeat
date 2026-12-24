@@ -26,6 +26,75 @@ pub struct Placement {
     pub sampling: Sampling,
 }
 
+#[derive(Clone, Copy)]
+pub enum Fill {
+    Black,
+    Edge,
+}
+
+/// 將已縮放的 BGR24 畫格放進成品，不重新取樣。
+pub fn compose(
+    source: &[u8],
+    canvas: Size,
+    placement: &Placement,
+    fill: Fill,
+) -> Result<Vec<u8>, &'static str> {
+    let (width, height) = (canvas.width as usize, canvas.height as usize);
+    let stride = row_bytes(placement.size)?;
+    let output_stride = row_bytes(canvas)?;
+    let source_bytes = stride.checked_mul(placement.size.height as usize);
+    if source_bytes != Some(source.len()) {
+        return Err("來源畫格長度與尺寸不符");
+    }
+    let length = output_stride
+        .checked_mul(height)
+        .ok_or("輸出畫格尺寸過大")?;
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(length)
+        .map_err(|_| "無法配置輸出畫格")?;
+    output.resize(length, 0);
+    let source_width = i64::from(placement.size.width);
+    let source_height = i64::from(placement.size.height);
+    for (y, row) in output.chunks_exact_mut(output_stride).enumerate() {
+        let sy = (y as i64).saturating_sub(placement.y);
+        match fill {
+            Fill::Black if (0..source_height).contains(&sy) => {
+                let left = placement.x.clamp(0, width as i64);
+                let right = placement
+                    .x
+                    .saturating_add(source_width)
+                    .clamp(0, width as i64);
+                if left < right {
+                    let start = sy as usize * stride + (left - placement.x) as usize * 3;
+                    let bytes = (right - left) as usize * 3;
+                    row[left as usize * 3..right as usize * 3]
+                        .copy_from_slice(&source[start..start + bytes]);
+                }
+            }
+            Fill::Black => {}
+            Fill::Edge => {
+                let start = sy.clamp(0, source_height - 1) as usize * stride;
+                for (x, pixel) in row.chunks_exact_mut(3).enumerate() {
+                    let sx = (x as i64)
+                        .saturating_sub(placement.x)
+                        .clamp(0, source_width - 1);
+                    let offset = start + sx as usize * 3;
+                    pixel.copy_from_slice(&source[offset..offset + 3]);
+                }
+            }
+        }
+    }
+    Ok(output)
+}
+
+fn row_bytes(size: Size) -> Result<usize, &'static str> {
+    if size.width == 0 || size.height == 0 {
+        return Err("畫面尺寸必須大於零");
+    }
+    (size.width as usize).checked_mul(3).ok_or("畫面尺寸過大")
+}
+
 pub fn placement(
     source: Size,
     canvas: Size,
