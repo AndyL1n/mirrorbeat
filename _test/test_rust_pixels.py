@@ -78,9 +78,10 @@ def check_geometry(binary, root):
     for name, (size, circle) in cases.items():
         for kind in ("雜訊", "漸層"):
             Image.fromarray(pattern(*size, kind)).save(path, compress_level=1)
-            for fill in ("black", "edge"):
-                worst = check(f"{name}・{kind}", binary, path, canvas, circle, fill)
-                assert "原尺寸" not in name or worst == 0, name
+            for fill in ("black", "edge", "blur"):
+                # OpenCV 的雙線性內插使用定點數，模糊底圖在兩次內插後可差兩階。
+                worst = check(f"{name}・{kind}", binary, path, canvas, circle, fill, 2 if fill == "blur" else 1)
+                assert "原尺寸" not in name or fill == "blur" or worst == 0, name
     # 100% 時主體的像素必須和原圖逐點相同。
     source = pattern(400, 300, "雜訊")
     Image.fromarray(source).save(path)

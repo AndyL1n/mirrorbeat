@@ -349,6 +349,7 @@ Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShel
 `align-photo` 接受 JPEG、PNG、WebP、BMP、TIFF、HEIC 或 AVIF，依內容而不是副檔名辨識格式，套用 EXIF 方向並依內嵌 ICC 轉成 sRGB，再執行相同的對齊。
 原本就是 sRGB 的照片不做轉換；描述檔損壞時沿用原始數值。
 [像素對照測試](_test/test_rust_pixels.py) 確認結果與 Python 版相差不超過一階，100% 時逐點相同。
+底圖可選模糊（`blur`，與 Python 版相差不超過兩階）、黑色（`black`）或延展邊緣（`edge`）。
 指定圓心時，以套用方向後的影像為準。
 參數及格式可用 `mirrorbeat --help` 查看。
 

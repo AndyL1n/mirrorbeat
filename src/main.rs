@@ -21,8 +21,8 @@ MirrorBeat Rust 排程工具
   mirrorbeat plan beats <音樂秒數> <照片張數> <拍點逗號清單> [--offset 拍數] [--fit] [共用選項]
   mirrorbeat plan uniform <音樂秒數> <照片張數> [--bpm BPM] [--step 秒數] [--offset 秒數] [共用選項]
   mirrorbeat encode-raw <FFmpeg 絕對路徑> <BGR24 畫格檔> <輸出 MP4> <寬> <高> <fps>
-  mirrorbeat align-raw <BGR24 畫格檔> <來源寬x高> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
-  mirrorbeat align-photo <照片> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
+  mirrorbeat align-raw <BGR24 畫格檔> <來源寬x高> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <blur|black|edge>
+  mirrorbeat align-photo <照片> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <blur|black|edge>
   mirrorbeat photo-info <照片>
   mirrorbeat render-stills [--audio WAV] [--bpm BPM] <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數|beats> <照片 X Y 半徑>...
   mirrorbeat analyse-wave [--bpm BPM] <FFmpeg 絕對路徑> <WAV>
@@ -84,9 +84,10 @@ fn align(photo: Photo, args: &[String], mut output: impl Write) -> Result<(), St
         radius: parse(Some(radius), "半徑")?,
     };
     let fill = match fill.as_str() {
+        "blur" => Fill::Blur,
         "black" => Fill::Black,
         "edge" => Fill::Edge,
-        _ => return Err("填滿模式須為 black 或 edge".into()),
+        _ => return Err("填滿模式須為 blur、black 或 edge".into()),
     };
     let geometry = placement(photo.size, canvas, subject, None)?;
     let frame = render(&photo.bgr, photo.size, canvas, &geometry, fill)?;

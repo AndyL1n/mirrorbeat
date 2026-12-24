@@ -1,10 +1,10 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Size {
     pub width: u32,
     pub height: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Circle {
     pub x: f64,
     pub y: f64,
@@ -26,13 +26,14 @@ pub struct Placement {
     pub sampling: Sampling,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fill {
+    Blur,
     Black,
     Edge,
 }
 
-/// 將來源畫格依放置設定縮放一次，再以整數像素定位。
+/// 將來源畫格依放置設定縮放一次，再以整數像素定位。只計算畫面裡看得到的部分。
 pub fn render(
     source: &[u8],
     source_size: Size,
@@ -44,68 +45,126 @@ pub fn render(
     if length != Some(source.len()) {
         return Err("來源畫格長度與尺寸不符");
     }
+    let mut output = match fill {
+        Fill::Blur => blurred(source, source_size, canvas)?,
+        Fill::Black | Fill::Edge => blank(canvas)?,
+    };
     if source_size == placement.size {
-        return compose(source, canvas, placement, fill);
+        draw(&mut output, source, canvas, placement, fill);
+        return Ok(output);
     }
-    let resized =
-        crate::resample::resize(source, source_size, placement.size, &placement.sampling)?;
-    compose(&resized, canvas, placement, fill)
+    let visible = |offset: i64, scaled: u32, length: u32| {
+        let last = i64::from(scaled) - 1;
+        let first = 0_i64.saturating_sub(offset).clamp(0, last);
+        let end = (i64::from(length) - 1).saturating_sub(offset).clamp(0, last) + 1;
+        first as usize..end as usize
+    };
+    row_bytes(placement.size)?;
+    let columns = visible(placement.x, placement.size.width, canvas.width);
+    let rows = visible(placement.y, placement.size.height, canvas.height);
+    let part = Placement {
+        size: Size {
+            width: columns.len() as u32,
+            height: rows.len() as u32,
+        },
+        x: placement.x.saturating_add(columns.start as i64),
+        y: placement.y.saturating_add(rows.start as i64),
+        sampling: Sampling::Original,
+    };
+    let resized = crate::resample::resize_region(
+        source,
+        source_size,
+        placement.size,
+        &placement.sampling,
+        columns,
+        rows,
+    )?;
+    draw(&mut output, &resized, canvas, &part, fill);
+    Ok(output)
 }
 
-/// 將已縮放的 BGR24 畫格放進成品，不重新取樣。
+/// 用放大到蓋滿畫面並模糊、壓暗的原圖當底，主體不會被重新取樣。
+fn blurred(source: &[u8], from: Size, canvas: Size) -> Result<Vec<u8>, &'static str> {
+    let cover = 1.1
+        * (f64::from(canvas.width) / f64::from(from.width))
+            .max(f64::from(canvas.height) / f64::from(from.height));
+    let offset = |from: u32, to: u32| {
+        ((f64::from(from) * cover).round_ties_even() as usize).saturating_sub(to as usize) / 2
+    };
+    let offset = (
+        offset(from.width, canvas.width),
+        offset(from.height, canvas.height),
+    );
+    let background = crate::resample::linear_region(source, from, (cover, cover), offset, canvas)?;
+    // 在縮小後的尺度上模糊再放大，比直接模糊整個畫面快一個量級。
+    let small = Size {
+        width: (canvas.width / 8).max(2),
+        height: (canvas.height / 8).max(2),
+    };
+    let reduced = crate::resample::resize(&background, canvas, small, &Sampling::Area)?;
+    let sigma = f64::from(canvas.width.max(canvas.height)) / 400.0;
+    let soft = crate::resample::gaussian(&reduced, small, sigma)?;
+    let scale = (
+        f64::from(canvas.width) / f64::from(small.width),
+        f64::from(canvas.height) / f64::from(small.height),
+    );
+    let mut output = crate::resample::linear_region(&soft, small, scale, (0, 0), canvas)?;
+    for value in &mut output {
+        *value = (f32::from(*value) * 0.6) as u8;
+    }
+    Ok(output)
+}
+
+/// 將已縮放的 BGR24 畫格放進黑底或延展邊緣的成品，不重新取樣。
 pub fn compose(
     source: &[u8],
     canvas: Size,
     placement: &Placement,
     fill: Fill,
 ) -> Result<Vec<u8>, &'static str> {
-    let (width, height) = (canvas.width as usize, canvas.height as usize);
-    let stride = row_bytes(placement.size)?;
-    let output_stride = row_bytes(canvas)?;
-    let source_bytes = stride.checked_mul(placement.size.height as usize);
+    let source_bytes = row_bytes(placement.size)?.checked_mul(placement.size.height as usize);
     if source_bytes != Some(source.len()) {
         return Err("來源畫格長度與尺寸不符");
     }
-    let length = output_stride
-        .checked_mul(height)
-        .ok_or("輸出畫格尺寸過大")?;
-    let mut output = Vec::new();
-    output
-        .try_reserve_exact(length)
-        .map_err(|_| "無法配置輸出畫格")?;
-    output.resize(length, 0);
+    let mut output = blank(canvas)?;
+    draw(&mut output, source, canvas, placement, fill);
+    Ok(output)
+}
+
+fn blank(canvas: Size) -> Result<Vec<u8>, &'static str> {
+    row_bytes(canvas)?;
+    crate::resample::buffer(canvas.width as usize, canvas.height as usize, 0_u8)
+}
+
+fn draw(output: &mut [u8], source: &[u8], canvas: Size, placement: &Placement, fill: Fill) {
+    let width = i64::from(canvas.width);
+    let stride = placement.size.width as usize * 3;
     let source_width = i64::from(placement.size.width);
     let source_height = i64::from(placement.size.height);
-    for (y, row) in output.chunks_exact_mut(output_stride).enumerate() {
+    for (y, row) in output.chunks_exact_mut(canvas.width as usize * 3).enumerate() {
         let sy = (y as i64).saturating_sub(placement.y);
-        match fill {
-            Fill::Black if (0..source_height).contains(&sy) => {
-                let left = placement.x.clamp(0, width as i64);
-                let right = placement
-                    .x
-                    .saturating_add(source_width)
-                    .clamp(0, width as i64);
-                if left < right {
-                    let start = sy as usize * stride + (left - placement.x) as usize * 3;
-                    let bytes = (right - left) as usize * 3;
-                    row[left as usize * 3..right as usize * 3]
-                        .copy_from_slice(&source[start..start + bytes]);
-                }
+        if fill != Fill::Edge && !(0..source_height).contains(&sy) {
+            continue;
+        }
+        let start = sy.clamp(0, source_height - 1) as usize * stride;
+        let line = &source[start..start + stride];
+        let left = placement.x.clamp(0, width);
+        let right = placement.x.saturating_add(source_width).clamp(0, width);
+        let (before, rest) = row.split_at_mut(left as usize * 3);
+        let (middle, after) = rest.split_at_mut((right.max(left) - left) as usize * 3);
+        if !middle.is_empty() {
+            let from = (left - placement.x) as usize * 3;
+            middle.copy_from_slice(&line[from..from + middle.len()]);
+        }
+        if fill == Fill::Edge {
+            for pixel in before.as_chunks_mut::<3>().0 {
+                pixel.copy_from_slice(&line[..3]);
             }
-            Fill::Black => {}
-            Fill::Edge => {
-                let start = sy.clamp(0, source_height - 1) as usize * stride;
-                for (x, pixel) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-                    let sx = (x as i64)
-                        .saturating_sub(placement.x)
-                        .clamp(0, source_width - 1);
-                    let offset = start + sx as usize * 3;
-                    pixel.copy_from_slice(&source[offset..offset + 3]);
-                }
+            for pixel in after.as_chunks_mut::<3>().0 {
+                pixel.copy_from_slice(&line[stride - 3..]);
             }
         }
     }
-    Ok(output)
 }
 
 fn row_bytes(size: Size) -> Result<usize, &'static str> {
