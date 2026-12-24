@@ -20,7 +20,13 @@ def main(binary):
         root = Path(tmp)
         raw = root / "測試 畫格.bgr"
         output = root / "測試 影片.mp4"
-        raw.write_bytes(bytes([12, 45, 200]) * 64 * 48 * 15)
+        pixel = bytes([12, 45, 200])
+        raw.write_bytes(pixel * 32 * 24)
+        aligned = subprocess.check_output([
+            binary, "align-raw", raw, "32x24", "64x48", "16", "12", "9.6", "edge",
+        ])
+        assert aligned == pixel * 64 * 48
+        raw.write_bytes(aligned * 15)
         command = [binary, "encode-raw", Path(ffmpeg).absolute(), raw, output, "64", "48", "30"]
         subprocess.run(command, check=True)
         result = subprocess.check_output([

@@ -345,6 +345,9 @@ Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShel
 
 ### Rust 原始畫格輸出
 
+`align-raw` 依來源畫格的主體圓心及半徑做等比對齊，並把單格 BGR24 寫到標準輸出。
+參數及格式可用 `mirrorbeat --help` 查看。
+
 `encode-raw` 將連續且尺寸相同的 BGR24 畫格編碼為無聲 H.264 MP4，色彩標記為 BT.709。
 請傳入支援 libx264 的 FFmpeg 絕對路徑、完整畫格檔與新的輸出路徑。寬高須為正偶數。
 

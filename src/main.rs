@@ -1,6 +1,15 @@
+use mirrorbeat::alignment::{placement, render, Circle, Fill, Size};
 use mirrorbeat::encode::{encode_raw, VideoFormat};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
-use std::{env, io, io::Write, path::Path, process::ExitCode, str::FromStr};
+use std::{
+    env,
+    fs::File,
+    io,
+    io::{Read, Write},
+    path::Path,
+    process::ExitCode,
+    str::FromStr,
+};
 
 const HELP: &str = "\
 MirrorBeat Rust 排程工具
@@ -9,13 +18,15 @@ MirrorBeat Rust 排程工具
   mirrorbeat plan beats <音樂秒數> <照片張數> <拍點逗號清單> [--offset 拍數] [--fit] [共用選項]
   mirrorbeat plan uniform <音樂秒數> <照片張數> [--bpm BPM] [--step 秒數] [--offset 秒數] [共用選項]
   mirrorbeat encode-raw <FFmpeg 絕對路徑> <BGR24 畫格檔> <輸出 MP4> <寬> <高> <fps>
+  mirrorbeat align-raw <BGR24 畫格檔> <來源寬x高> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
   --holds 拍數逗號清單     各張停留拍數（0 表示使用預設拍數）
   --fill-audio            將最後一張延長到音樂結尾
 
-標準輸出每行一段，起訖秒數以 Tab 分隔。提示與錯誤寫入標準錯誤。
+plan 每行輸出一段，起訖秒數以 Tab 分隔。align-raw 直接寫出一格 BGR24。
+提示與錯誤寫入標準錯誤。
 ";
 
 enum Mode {
@@ -42,6 +53,47 @@ fn list<T: FromStr>(text: Option<&str>, name: &str) -> Result<Vec<T>, String> {
         .split(',')
         .map(|part| parse(Some(part.trim()), name))
         .collect()
+}
+
+fn size(value: &str) -> Result<Size, String> {
+    let (width, height) = value.split_once('x').ok_or("畫面尺寸須使用寬x高格式")?;
+    Ok(Size {
+        width: parse(Some(width), "寬")?,
+        height: parse(Some(height), "高")?,
+    })
+}
+
+fn align_raw(args: &[String], mut output: impl Write) -> Result<(), String> {
+    let [input, source, canvas, x, y, radius, fill] = args else {
+        return Err("align-raw 需要畫格檔、來源尺寸、畫布尺寸、主體圓心與半徑、填滿模式".into());
+    };
+    let source = size(source)?;
+    let canvas = size(canvas)?;
+    let subject = Circle {
+        x: parse(Some(x), "圓心 X")?,
+        y: parse(Some(y), "圓心 Y")?,
+        radius: parse(Some(radius), "半徑")?,
+    };
+    let fill = match fill.as_str() {
+        "black" => Fill::Black,
+        "edge" => Fill::Edge,
+        _ => return Err("填滿模式須為 black 或 edge".into()),
+    };
+    let geometry = placement(source, canvas, subject, None)?;
+    let expected = (u64::from(source.width) * u64::from(source.height))
+        .checked_mul(3)
+        .ok_or("來源畫格尺寸過大")?;
+    let file = File::open(input).map_err(|error| format!("無法開啟原始畫格：{error}"))?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.len() != expected {
+        return Err("來源必須恰好包含一格 BGR24 畫格".into());
+    }
+    let mut data = Vec::new();
+    file.take(expected)
+        .read_to_end(&mut data)
+        .map_err(|error| error.to_string())?;
+    let frame = render(&data, source, canvas, &geometry, fill)?;
+    output.write_all(&frame).map_err(|error| error.to_string())
 }
 
 fn plan(args: &[String]) -> Result<Plan, String> {
@@ -106,6 +158,9 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
     let [command, rest @ ..] = args else {
         unreachable!("已處理空參數")
     };
+    if command == "align-raw" {
+        return align_raw(rest, output);
+    }
     if command == "encode-raw" {
         let [ffmpeg, input, output, width, height, fps] = rest else {
             return Err("encode-raw 需要 FFmpeg 路徑、畫格檔、輸出路徑、寬、高與 fps".into());
@@ -122,7 +177,7 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
         );
     }
     if command != "plan" {
-        return Err("請使用 plan、encode-raw、--help 或 --version".into());
+        return Err("請使用 --help 查看可用指令".into());
     }
     let result = plan(rest)?;
     if let Some(notice) = result.notice {
