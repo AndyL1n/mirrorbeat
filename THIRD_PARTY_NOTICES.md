@@ -5,6 +5,10 @@
 | Component / 元件 | License / 授權 | Source code / 原始碼 |
 |---|---|---|
 | image | MIT OR Apache-2.0 | <https://github.com/image-rs/image> |
+| zune-heic (HEIC) | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image> |
+| re_rav1d (AVIF) | BSD-2-Clause | <https://github.com/memorysafety/rav1d> |
+| avif-parse | MPL-2.0 | <https://github.com/kornelski/avif-parse> |
+| chrono | MIT OR Apache-2.0 | <https://github.com/chronotope/chrono> |
 | lcms2 Rust bindings and Little CMS / Rust 繫結與 Little CMS | MIT | <https://github.com/kornelski/rust-lcms2>, <https://github.com/mm2/Little-CMS> |
 
 The exact versions, including transitive dependencies, are locked in [Cargo.lock](Cargo.lock).

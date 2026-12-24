@@ -26,7 +26,7 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 - Windows x64 已通過 Rust CLI 編譯、執行與 360 組排程對照。[Windows CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51552148316)
 - Rust 已接上 [原始畫格編碼](../README.md#rust-原始畫格輸出)。桌面介面、輸出進度、取消與硬體編碼備援仍屬後續階段。
 - [共用時間軸](../src/timeline.rs)已可把照片排程轉成逐格時間與照片索引，供後續預覽與輸出接用。
-- [對齊幾何與畫格合成](../src/alignment.rs)已接上面積平均縮小、Lanczos4 放大、整數像素定位，以及 BGR24 黑底和邊緣延展。[照片解碼](../src/photo.rs)已接入 JPEG 與 PNG。[像素對照測試](../_test/test_rust_pixels.py) 確認縮放、定位、EXIF 與 ICC 和 Python 相差不超過一階，100% 時逐點相同。其他格式與模糊底圖仍待完成。
+- [對齊幾何與畫格合成](../src/alignment.rs)已接上面積平均縮小、Lanczos4 放大、整數像素定位，以及 BGR24 黑底和邊緣延展。[照片解碼](../src/photo/mod.rs)已支援 JPEG、PNG、WebP、BMP、TIFF、HEIC 與 AVIF。HEIC 和 AVIF 使用純 Rust 解碼器，發行包因此不再含有 GPL 授權的 x265。[像素對照測試](../_test/test_rust_pixels.py) 確認縮放、定位、EXIF 與 ICC 和 Python 相差不超過一階，100% 時逐點相同。模糊底圖仍待完成。
 - `render-stills` 串接照片匯入、固定節奏、對齊與編碼。它以目前的照片畫格餵入編碼器，省去原始畫格中間檔。
 - `render-stills --audio` 可加入本機 WAV 並維持影格排定的片長。拍點分析和音訊素材庫仍待接入。
 - `analyse-wave` 已串接 WAV 解碼、[mel 頻譜 onset](../src/onset.rs)、[速度估計與逐拍追蹤](../src/tempo.rs)，並由 `render-stills` 的拍點模式使用。

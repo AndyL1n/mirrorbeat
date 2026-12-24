@@ -1,7 +1,7 @@
 use mirrorbeat::alignment::{placement, render, Circle, Fill, Size};
 use mirrorbeat::encode::{decode_wave, encode_frames, encode_raw, VideoFormat};
 use mirrorbeat::{onset, tempo};
-use mirrorbeat::photo::{open_photo, Photo};
+use mirrorbeat::photo::{capture_time, open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
 use mirrorbeat::timeline::Timeline;
 use std::{
@@ -22,7 +22,8 @@ MirrorBeat Rust 排程工具
   mirrorbeat plan uniform <音樂秒數> <照片張數> [--bpm BPM] [--step 秒數] [--offset 秒數] [共用選項]
   mirrorbeat encode-raw <FFmpeg 絕對路徑> <BGR24 畫格檔> <輸出 MP4> <寬> <高> <fps>
   mirrorbeat align-raw <BGR24 畫格檔> <來源寬x高> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
-  mirrorbeat align-photo <JPEG 或 PNG> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
+  mirrorbeat align-photo <照片> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
+  mirrorbeat photo-info <照片>
   mirrorbeat render-stills [--audio WAV] [--bpm BPM] <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數|beats> <照片 X Y 半徑>...
   mirrorbeat analyse-wave [--bpm BPM] <FFmpeg 絕對路徑> <WAV>
 
@@ -300,6 +301,22 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
             return Err("align-photo 需要照片路徑".into());
         };
         return align(open_photo(Path::new(input))?, settings, output);
+    }
+    if command == "photo-info" {
+        let [input] = rest else {
+            return Err("photo-info 需要一張照片".into());
+        };
+        let size = open_photo(Path::new(input))?.size;
+        let (time, source) = capture_time(Path::new(input))?;
+        return writeln!(
+            output,
+            "{}x{}\t{}\t{}",
+            size.width,
+            size.height,
+            time.format("%Y-%m-%dT%H:%M:%S%.6f"),
+            source.label()
+        )
+        .map_err(|error| error.to_string());
     }
     if command == "render-stills" {
         return render_stills(rest);

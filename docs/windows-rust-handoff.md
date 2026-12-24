@@ -12,7 +12,7 @@
 | 範圍 | Rust 程式與目前能力 | 重要邊界 |
 | --- | --- | --- |
 | 排程 | [planner](../src/planner.rs) 與 [timeline](../src/timeline.rs) 提供固定節奏、拍點切段及逐格照片索引。 | 現有 360 組對照測試只對照排程，測試輸入已有拍點。 |
-| 照片 | [photo](../src/photo.rs) 依內容辨識 JPEG、PNG，處理 EXIF 方向及內嵌 ICC。 [alignment](../src/alignment.rs) 與 [resample](../src/resample.rs) 做等比縮放、整數像素定位、黑底和邊緣延展。 | 主體圓由使用者提供。自動圓形偵測、模糊底圖與其他格式尚未移植。[像素對照](../_test/test_rust_pixels.py)涵蓋縮放、定位、EXIF 與 ICC。 |
+| 照片 | [photo](../src/photo/mod.rs) 依內容辨識 JPEG、PNG、WebP、BMP、TIFF、HEIC、AVIF，處理 EXIF 方向、拍攝時間及內嵌 ICC。 [alignment](../src/alignment.rs) 與 [resample](../src/resample.rs) 做等比縮放、整數像素定位、黑底和邊緣延展。 | 主體圓由使用者提供。自動圓形偵測與模糊底圖尚未移植。HEIC 只用合成檔驗證過，手機直接拍攝的分塊檔案待測；AVIF 尚不支援分塊檔案。[像素對照](../_test/test_rust_pixels.py)涵蓋縮放、定位、EXIF 與 ICC。 |
 | 音訊 | [onset](../src/onset.rs)、[tempo](../src/tempo.rs) 與 `analyse-wave` 串接 WAV 解碼、mel onset、BPM 與拍點追蹤。 | 測試涵蓋靜音、單一瞬態的數值波形、週期 onset 強度序列；[拍點對照](../_test/test_rust_beats.py)另以 12 段合成音訊與 3 支影片逐格比對 Python。 |
 | 匯出 | [encode](../src/encode.rs) 與 [CLI](../src/main.rs) 可把 JPEG/PNG 序列依固定秒數或偵測到的拍點送進 FFmpeg，以 CPU x264 輸出 BT.709 MP4。可選本機 WAV，依實際影格數裁切或補靜音。 | 目前以支援硬連結的檔案系統（例如 NTFS）交付輸出。背景進度、取消、硬體編碼及備援尚未接上。 |
 
@@ -41,7 +41,7 @@ Get-Content docs/windows-rust-handoff.md
 
 第一次 checkout 可用 `git clone --branch refactor/rust-rewrite https://github.com/AndyL1n/mirrorbeat.git`。
 
-確認 Windows 有 Rust 1.88 以上、MSVC C 編譯工具、FFmpeg（含 libx264）、FFprobe，以及裝有 NumPy／Pillow 的 Python 測試環境。Python 僅供對照測試。
+確認 Windows 有 Rust 1.90 以上、MSVC C 編譯工具、FFmpeg（含 libx264）、FFprobe，以及裝有 NumPy／Pillow 的 Python 測試環境。Python 僅供對照測試。
 
 ```powershell
 cargo test --release --locked

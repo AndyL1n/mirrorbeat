@@ -327,7 +327,7 @@ gh attestation verify MirrorBeat-<版本>-windows-amd64.zip --repo AndyL1n/mirro
 ### Rust 排程工具
 
 改寫分支提供獨立的 Rust CLI，從已知拍點或固定節奏算出照片的起訖秒數。
-建置需要 [Rust](https://www.rust-lang.org/tools/install) 1.88 以上和 C 編譯器。排程命令只需要數字參數，
+建置需要 [Rust](https://www.rust-lang.org/tools/install) 1.90 以上和 C 編譯器。排程命令只需要數字參數，
 對照測試另需現有 Python 專案的依賴。現行桌面介面仍由 Python 版本提供。
 
 ```sh
@@ -346,13 +346,15 @@ Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShel
 ### Rust 原始畫格輸出
 
 `align-raw` 依來源畫格的主體圓心及半徑做等比對齊，並把單格 BGR24 寫到標準輸出。
-`align-photo` 接受 JPEG 或 PNG，套用 EXIF 方向並依內嵌 ICC 轉成 sRGB，再執行相同的對齊。
+`align-photo` 接受 JPEG、PNG、WebP、BMP、TIFF、HEIC 或 AVIF，依內容而不是副檔名辨識格式，套用 EXIF 方向並依內嵌 ICC 轉成 sRGB，再執行相同的對齊。
 原本就是 sRGB 的照片不做轉換；描述檔損壞時沿用原始數值。
 [像素對照測試](_test/test_rust_pixels.py) 確認結果與 Python 版相差不超過一階，100% 時逐點相同。
 指定圓心時，以套用方向後的影像為準。
 參數及格式可用 `mirrorbeat --help` 查看。
 
-`render-stills` 接受多張 JPEG 或 PNG 與各自的主體圓形，依固定停留秒數串流寫成 MP4。
+`photo-info` 列出照片的尺寸與拍攝時間。沒有 EXIF 時間時改用檔案時間，最後一欄註明來源。
+
+`render-stills` 接受多張照片與各自的主體圓形，依固定停留秒數串流寫成 MP4。
 可在 FFmpeg 路徑前傳入 `--audio 音訊.wav` 加入本機 WAV 音軌。音訊較長時裁到影片結尾，
 較短時用靜音補到片尾。省略時輸出無聲影片。
 `analyse-wave` 可分析本機 WAV。第一行輸出 BPM 和音訊秒數，後續每行是一個拍點的秒數。

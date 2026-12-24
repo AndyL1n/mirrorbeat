@@ -4,6 +4,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -57,7 +58,7 @@ def align(binary, path, canvas, circle, fill):
 def check(name, binary, path, canvas, circle, fill, limit=ROUNDING):
     want = pipeline.make_frame(pipeline.load_bgr(path), *circle, *canvas, fill=fill)
     difference = np.abs(align(binary, path, canvas, circle, fill).astype(int) - want)
-    assert difference.max() <= limit, (name, fill, int(difference.max()), float(difference.mean()))
+    assert difference.max() <= limit and difference.mean() < 0.6, (name, fill, int(difference.max()), float(difference.mean()))
     return difference.max()
 
 
@@ -117,10 +118,105 @@ def check_decoding(binary, root):
     assert np.abs(converted.astype(int) - np.asarray(noise)[:, :, ::-1]).max() > 10
 
 
+def check_formats(binary, root):
+    """其他既有格式：和 Pillow、libheif、libavif 的解碼結果相同，並套用容器裡的旋轉。"""
+    import pillow_heif
+    pillow_heif.register_heif_opener()
+    noise, smooth = Image.fromarray(pattern(60, 40, "雜訊")), Image.fromarray(pattern(320, 200, "漸層"))
+    p3 = display_p3()
+    # 轉色會放大解碼器在暗部的一階誤差，所以有損又轉色的檔案容許較大的最大值，平均值另外限制。
+    files = {
+        "無損.webp": (noise, dict(lossless=True), 0), "有損.webp": (smooth, dict(quality=90), 4),
+        "點陣.bmp": (noise, {}, 0), "未壓縮.tif": (noise, {}, 0),
+        "LZW.tiff": (noise, dict(compression="tiff_lzw"), 0),
+        "轉色.webp": (noise, dict(lossless=True, icc_profile=p3), 1),
+        "轉色.tif": (noise, dict(icc_profile=p3), 1),
+        "相片.heic": (smooth, dict(quality=90), 1), "相片.heif": (smooth, dict(quality=60, icc_profile=p3), 24),
+        "全色度.heic": (smooth, dict(quality=90, chroma=444), 1),
+        "奇數尺寸.heic": (smooth.crop((0, 0, 201, 131)), dict(quality=90), 1),
+        "灰階.heic": (smooth.convert("L"), dict(quality=90), 1),
+        "相片.avif": (smooth, dict(quality=90), 2), "全色度.avif": (smooth, dict(quality=90, subsampling="4:4:4"), 1),
+        "奇數尺寸.avif": (smooth.crop((0, 0, 201, 131)), dict(quality=90), 8),
+        "轉色.avif": (smooth, dict(quality=90, icc_profile=p3), 24),
+        "內容是 PNG.jpg": (noise, dict(format="PNG"), 0),
+    }
+    for name, (image, options, limit) in files.items():
+        path = root / name
+        image.save(path, **options)
+        size = image.size
+        check(name, binary, path, size, (size[0] / 2, size[1] / 2, min(size) * 0.4), "black", limit)
+    for orientation in range(1, 9):
+        exif = Image.Exif()
+        exif[274] = orientation
+        path = root / f"方向 {orientation}.avif"
+        smooth.save(path, quality=90, exif=exif)
+        size = pipeline.load_bgr(path).shape[1::-1]
+        check(path.name, binary, path, size, (size[0] / 2, size[1] / 2, min(size) * 0.4), "black", 2)
+
+
+def photo_info(binary, path):
+    result = subprocess.run([binary, "photo-info", path], capture_output=True, encoding="utf-8")
+    assert result.returncode == 0, (path.name, result.stderr)
+    return result.stdout.strip().split("\t")
+
+
+def check_capture_time(binary, root):
+    """拍攝時間、次秒與備援順序。"""
+    image = Image.fromarray(pattern(60, 40, "漸層"))
+    original = {36867: "2026:03:04 05:06:07"}
+    cases = [("次秒", {**original, 37521: "25"}, None), ("整秒", original, None),
+             ("只有修改時間", {}, "2025:01:02 03:04:05"), ("日期無效", {36867: "0000:00:00 00:00:00"}, None),
+             ("兩者都有", original, "2025:01:02 03:04:05"), ("沒有資料", {}, None)]
+    for name, detail, edited in cases:
+        for suffix in ("jpg", "png", "webp", "tif", "heic", "avif"):
+            exif = Image.Exif()
+            exif.get_ifd(0x8769).update(detail)
+            if edited:
+                exif[306] = edited
+            path = root / f"時間 {name}.{suffix}"
+            image.save(path, exif=exif)
+            want, source = pipeline.capture_time(path)
+            _, got, label = photo_info(binary, path)
+            assert label == source, (path.name, label, source)
+            assert abs((datetime.fromisoformat(got) - want).total_seconds()) < 1e-3, (path.name, got, want)
+
+
+def check_untrusted(binary, root):
+    """截斷、偽裝與宣告尺寸離譜的檔案要明確拒絕，不能當掉。"""
+    image = Image.fromarray(pattern(320, 200, "雜訊"))
+    for suffix in ("jpg", "png", "webp", "tif", "heic", "avif", "bmp"):
+        whole = root / f"完整.{suffix}"
+        image.save(whole)
+        data = whole.read_bytes()
+        broken = root / f"截斷.{suffix}"
+        for size in (0, 3, 12, 40, len(data) // 3):
+            broken.write_bytes(data[:size])
+            result = subprocess.run([binary, "photo-info", broken], capture_output=True, timeout=30)
+            assert result.returncode == 1 and result.stderr, (suffix, size, result)
+        rng = np.random.default_rng(1)
+        for _ in range(12):                     # 隨機改壞的內容可以讀成功，但不能當掉或卡住
+            damaged = bytearray(data)
+            for position in rng.integers(0, len(data), 8):
+                damaged[position] = rng.integers(0, 256)
+            broken.write_bytes(damaged)
+            result = subprocess.run([binary, "photo-info", broken], capture_output=True, timeout=30)
+            assert result.returncode in (0, 1), (suffix, result.returncode, result.stderr[-300:])
+    fake = root / "偽裝.jpg"
+    fake.write_bytes(b"GIF89a" + bytes(64))
+    assert subprocess.run([binary, "photo-info", fake], capture_output=True).returncode == 1
+    huge = bytearray((root / "完整.bmp").read_bytes())
+    huge[18:26] = struct.pack("<ii", 60000, 60000)
+    fake.write_bytes(huge)
+    assert subprocess.run([binary, "photo-info", fake], capture_output=True).returncode == 1
+
+
 def main(binary):
     with tempfile.TemporaryDirectory(prefix="mirrorbeat-rust-pixels-") as tmp:
         check_geometry(binary, Path(tmp))
         check_decoding(binary, Path(tmp))
+        check_formats(binary, Path(tmp))
+        check_capture_time(binary, Path(tmp))
+        check_untrusted(binary, Path(tmp))
     print("Rust / Python 像素對照通過")
 
 
