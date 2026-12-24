@@ -154,20 +154,38 @@ fn file_name(path: &Path) -> String {
 // ---------------------------------------------------------------- 檢查內容
 
 /// 夾在合理範圍內的數字；不是數字就是 None。
-fn number(value: &Value, low: f64, high: f64) -> Option<f64> {
+pub(crate) fn number(value: &Value, low: f64, high: f64) -> Option<f64> {
     value.as_f64().map(|number| number.clamp(low, high))
 }
 
-fn whole(value: &Value, low: u32, high: u32) -> Option<u32> {
+pub(crate) fn whole(value: &Value, low: u32, high: u32) -> Option<u32> {
     number(value, low.into(), high.into()).map(|number| number as u32)
 }
 
-fn text(value: &Value, limit: usize) -> Option<String> {
+pub(crate) fn text(value: &Value, limit: usize) -> Option<String> {
     value.as_str().map(|text| text.chars().take(limit).collect())
 }
 
 fn flag(value: &Value, standard: bool) -> bool {
     value.as_bool().unwrap_or(standard)
+}
+
+/// 歌曲裡的時間，以秒計。
+pub(crate) fn second(value: &Value) -> Option<f64> {
+    number(value, 0.0, 86400.0)
+}
+
+/// 指定的 BPM；0 是自動。
+pub(crate) fn bpm_hint(value: &Value) -> f64 {
+    number(&value["bpm_hint"], 0.0, 400.0).unwrap_or(0.0)
+}
+
+/// 存下來的拍點。缺了任何一項或順序不對就不採用，之後重新分析。
+pub(crate) fn analysis(value: &Value) -> Option<Analysis> {
+    let beats: Vec<f64> = value["beats"].as_array()?.iter().take(200_000).map(second).collect::<Option<_>>()?;
+    let duration = second(&value["duration"]).filter(|&duration| duration > 0.0)?;
+    let bpm = number(&value["bpm"], 1.0, 1000.0)?;
+    (!beats.is_empty() && beats.is_sorted()).then_some(Analysis { bpm, duration, beats })
 }
 
 fn pick<T: Copy>(value: &Value, options: &[(&str, T)], standard: T) -> T {
@@ -350,19 +368,8 @@ impl Audio {
         let label = text(&value["label"], 500).unwrap_or_default();
         // 舊專案的名稱後面接著「  [起點 → 終點]」。
         let title = label.rsplit_once("  [").map_or(label.as_str(), |(title, _)| title).trim();
-        let second = |value| number(value, 0.0, 86400.0);
         let range = match value["sel"].as_array().map(Vec::as_slice) {
             Some([start, end]) => second(start).zip(second(end)).filter(|(start, end)| start < end),
-            _ => None,
-        };
-        let beats: Option<Vec<f64>> = value["beats"]
-            .as_array()
-            .and_then(|beats| beats.iter().take(200_000).map(second).collect())
-            .filter(|beats: &Vec<f64>| !beats.is_empty() && beats.is_sorted());
-        let bpm = number(&value["bpm"], 1.0, 1000.0);
-        let duration = second(&value["duration"]).filter(|&duration| duration > 0.0);
-        let analysis = match (bpm, duration, beats) {
-            (Some(bpm), Some(duration), Some(beats)) => Some(Analysis { bpm, duration, beats }),
             _ => None,
         };
         Self {
@@ -374,8 +381,8 @@ impl Audio {
             path,
             source,
             range,
-            bpm_hint: number(&value["bpm_hint"], 0.0, 400.0).unwrap_or(0.0),
-            analysis,
+            bpm_hint: bpm_hint(value),
+            analysis: analysis(value),
         }
     }
 

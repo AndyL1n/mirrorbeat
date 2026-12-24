@@ -1,17 +1,19 @@
 use mirrorbeat::alignment::{placement, render, Circle, Fill, Size};
-use mirrorbeat::audio::{analyse, decode, Analysis};
+use mirrorbeat::audio::{analyse, decode, extract, Analysis};
 use mirrorbeat::encode::{encode_raw, Quality, VideoFormat};
 use mirrorbeat::encoders::{self, Encoder};
 use mirrorbeat::export::{self, Clip, Event, Job};
 use mirrorbeat::files;
 use mirrorbeat::fx::Effects;
 use mirrorbeat::housekeeping::{self, AutoSave, Backup, Places, Session};
+use mirrorbeat::library::Library;
 use mirrorbeat::overlay::Texts;
 use mirrorbeat::detect;
 use mirrorbeat::photo::{capture_time, open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
 use mirrorbeat::project::{self, Opened, Saving};
 use rayon::prelude::*;
+use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     env,
@@ -46,6 +48,9 @@ MirrorBeat Rust 排程工具
   mirrorbeat backups <備份資料夾>
   mirrorbeat restore-backup <暫存資料夾> <備份資料夾> <新專案檔>
   mirrorbeat hold-session <暫存資料夾> [<專案檔> <備份資料夾>]
+  mirrorbeat library-info <素材庫資料夾>
+  mirrorbeat library-add [--title 曲名] [--youtube 影片代號] <FFmpeg 絕對路徑> <素材庫資料夾> <音樂檔>
+  mirrorbeat library-clip [--name 名稱] [--replace 片段代號] <FFmpeg 絕對路徑> <素材庫資料夾> <歌曲代號> <起點秒數> <終點秒數>
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
@@ -66,6 +71,8 @@ render-project 不會覆寫既有的影片，完成後輸出實際使用的編�
 leftovers 每行輸出一份當機後殘留的暫存，位元組數與路徑以 Tab 分隔；加上 --clean 就清掉並輸出份數與位元組數。
 backups 由新到舊輸出當機前的自動備份：時間、備份與原本的專案檔。restore-backup 把最新的一份還原成新的專案。
 hold-session 佔用一個工作資料夾直到標準輸入結束，用來測試當機後的清理與還原。
+library-info 以 JSON 輸出音樂素材庫的內容。library-add 存入整首音樂並輸出歌曲代號；同一首只留一份。
+library-clip 從素材庫的歌曲剪一段、分析拍點後存起來，並輸出片段代號。
 提示與錯誤寫入標準錯誤。
 ";
 
@@ -399,6 +406,52 @@ fn render_project(args: &[String], mut output: impl Write) -> Result<(), String>
     writeln!(output, "{}\t{frames}", encoder.name()).map_err(|error| error.to_string())
 }
 
+/// 取出開頭的「--選項 值」，剩下的是依位置排列的參數。
+fn options<'a, const COUNT: usize>(
+    mut args: &'a [String],
+    names: [&str; COUNT],
+) -> ([Option<&'a str>; COUNT], &'a [String]) {
+    let mut values = [None; COUNT];
+    while let [option, value, rest @ ..] = args {
+        let Some(place) = names.iter().position(|name| name == option) else {
+            break;
+        };
+        values[place] = Some(value.as_str());
+        args = rest;
+    }
+    (values, args)
+}
+
+fn library_add(args: &[String]) -> Result<String, String> {
+    let ([title, youtube], args) = options(args, ["--title", "--youtube"]);
+    let [ffmpeg, folder, input] = args else {
+        return Err("library-add 需要 FFmpeg 絕對路徑、素材庫資料夾與音樂檔".into());
+    };
+    let library = Library::new(folder.into());
+    let cancel = AtomicBool::new(false);
+    let report = |text: &str| eprintln!("{text}");
+    Ok(library.add(Path::new(input), Path::new(ffmpeg), title, youtube, &cancel, &report)?.id)
+}
+
+fn library_clip(args: &[String]) -> Result<String, String> {
+    let ([name, replace], args) = options(args, ["--name", "--replace"]);
+    let [ffmpeg, folder, id, start, end] = args else {
+        return Err("library-clip 需要 FFmpeg 絕對路徑、素材庫資料夾、歌曲代號與起訖秒數".into());
+    };
+    let (ffmpeg, library) = (Path::new(ffmpeg), Library::new(folder.into()));
+    let range = (parse(Some(start), "起點秒數")?, parse(Some(end), "終點秒數")?);
+    let track = library.track(id).ok_or("素材庫裡沒有這首歌")?;
+    let session = Session::start(&env::temp_dir()); // 中途被結束時，下次開啟桌面版會清掉剪到一半的片段。
+    let wave = session.folder().join("clip.wav");
+    extract(ffmpeg, &library.source(&track), range, &wave, &AtomicBool::new(false))?;
+    let clip = library.save_clip(id, range, &wave, name.unwrap_or_default(), replace)?;
+    match analyse_wave(ffmpeg, &wave, None) {
+        Ok(analysis) => library.set_analysis(id, &clip.id, range, 0.0, &analysis)?,
+        Err(error) => eprintln!("已存起來，但找不到拍點：{error}"),
+    }
+    Ok(clip.id)
+}
+
 fn plan(args: &[String]) -> Result<Plan, String> {
     let mut args = args.iter().map(String::as_str);
     let mode = args.next().ok_or("請指定 beats 或 uniform 模式")?;
@@ -572,6 +625,17 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
         return export::frames(&project_job(input, false)?, &AtomicBool::new(false), |frame| {
             output.write_all(frame).map_err(|error| error.to_string())
         });
+    }
+    if command == "library-info" {
+        let [folder] = rest else {
+            return Err("library-info 需要素材庫資料夾".into());
+        };
+        let tracks: Value = Library::new(folder.into()).tracks().iter().map(|track| track.describe()).collect();
+        return writeln!(output, "{tracks:#}").map_err(|error| error.to_string());
+    }
+    if command == "library-add" || command == "library-clip" {
+        let id = if command == "library-add" { library_add(rest)? } else { library_clip(rest)? };
+        return writeln!(output, "{id}").map_err(|error| error.to_string());
     }
     if command == "encode-raw" {
         let [ffmpeg, input, output, width, height, fps] = rest else {

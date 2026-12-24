@@ -33,6 +33,31 @@ pub fn decode_stereo(program: &Path, input: &Path, cancel: &AtomicBool) -> Resul
     Ok(bytes.as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes).collect())
 }
 
+/// 整首的秒數。只拆開容器、不解碼，很長的合輯也很快；沒有聲音可讀就失敗。
+pub fn duration(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<f64, String> {
+    ffmpeg::check(program)?;
+    let mut command = ffmpeg::command(program);
+    command
+        .args(["-v", "error", "-nostdin"])
+        .args(ffmpeg::media_input(input)?)
+        .args(["-map", "0:a:0", "-c", "copy", "-f", "null", "-nostats", "-progress", "pipe:1", "-"]);
+    let output = ffmpeg::capture(&mut command, cancel, None).map_err(unreadable)?;
+    let output = String::from_utf8_lossy(&output);
+    let time = output.lines().rev().find_map(|line| line.strip_prefix("out_time_us=")?.trim().parse::<f64>().ok());
+    match time {
+        Some(time) if time > 0.0 => Ok(time / 1e6),
+        // 有些檔案沒有寫時間，只好真的解一次。
+        _ => Ok(decode(program, input, cancel)?.len() as f64 / f64::from(onset::SAMPLE_RATE)),
+    }
+}
+
+/// 試聽用，格式同 [`decode_stereo`]。只解開頭的 15 分鐘，長達數小時的合輯才不會佔滿記憶體。
+pub fn decode_opening(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<Vec<i16>, String> {
+    let format = ["-t", "900", "-ac", "2", "-ar", "48000", "-f", "s16le", "-c:a", "pcm_s16le"];
+    let bytes = pcm(program, input, &format, cancel)?;
+    Ok(bytes.as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes).collect())
+}
+
 fn pcm(program: &Path, input: &Path, format: &[&str], cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     ffmpeg::check(program)?;
     let mut command = ffmpeg::command(program);
@@ -42,13 +67,16 @@ fn pcm(program: &Path, input: &Path, format: &[&str], cancel: &AtomicBool) -> Re
         .args(["-map", "0:a:0", "-vn"])
         .args(format)
         .arg("pipe:1");
-    ffmpeg::capture(&mut command, cancel, None).map_err(|error| {
-        if error == crate::CANCELLED {
-            error
-        } else {
-            format!("音訊解碼失敗：{error}")
-        }
-    })
+    ffmpeg::capture(&mut command, cancel, None).map_err(unreadable)
+}
+
+/// 給使用者看的說明。FFmpeg 前面幾行是檔案的完整路徑和記憶體位址，只留最後一行的原因。
+fn unreadable(error: String) -> String {
+    if error == crate::CANCELLED {
+        return error;
+    }
+    let reason = error.lines().last().unwrap_or_default();
+    format!("讀不到聲音，檔案可能已經損壞或沒有聲音（{reason}）")
 }
 
 /// 擷取 [start, end) 成 WAV。輸出 PCM，二次壓縮才不會影響拍點分析。

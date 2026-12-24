@@ -9,6 +9,7 @@ pub mod files;
 pub mod fx;
 pub mod housekeeping;
 pub mod job;
+pub mod library;
 pub mod lock;
 pub mod onset;
 pub mod overlay;
