@@ -1,6 +1,6 @@
 use crate::alignment::Size;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
-use lcms2::{Flags, Intent, PixelFormat, Profile, Transform};
+use lcms2::{Flags, InfoType, Intent, Locale, PixelFormat, Profile, Transform};
 use std::{fs::File, io::BufReader, path::Path};
 
 pub struct Photo {
@@ -40,48 +40,41 @@ pub fn open_photo(path: &Path) -> Result<Photo, String> {
         width: photo.width(),
         height: photo.height(),
     };
-    let gray = matches!(
-        photo.color(),
-        image::ColorType::L8
-            | image::ColorType::La8
-            | image::ColorType::L16
-            | image::ColorType::La16
-    );
-    let mut rgb = if let Some(profile) = profile {
-        let input =
-            Profile::new_icc(&profile).map_err(|error| format!("無法開啟 ICC 描述檔：{error}"))?;
-        let srgb = Profile::new_srgb();
-        let format = if gray {
-            PixelFormat::GRAY_8
-        } else {
-            PixelFormat::RGB_8
-        };
-        let transform = Transform::<u8, u8>::new_flags(
-            &input,
-            format,
-            &srgb,
-            PixelFormat::RGB_8,
-            Intent::RelativeColorimetric,
-            Flags::BLACKPOINT_COMPENSATION,
-        )
-        .map_err(|error| format!("無法將照片轉為 sRGB：{error}"))?;
-        if gray {
-            let luma = photo.into_luma8();
-            let mut rgb = vec![0; luma.as_raw().len() * 3];
-            transform.transform_pixels(luma.as_raw(), &mut rgb);
-            rgb
-        } else {
-            let mut rgb = photo.into_rgb8().into_raw();
-            transform.transform_in_place(&mut rgb);
-            rgb
-        }
-    } else {
-        photo.into_rgb8().into_raw()
-    };
+    let mut rgb = profile
+        .and_then(|profile| to_srgb(&photo, &profile))
+        .unwrap_or_else(|| photo.into_rgb8().into_raw());
     for pixel in rgb.as_chunks_mut::<3>().0 {
         pixel.swap(0, 2);
     }
     Ok(Photo { size, bgr: rgb })
+}
+
+/// 依內嵌的 ICC 描述檔轉成 sRGB。描述檔本來就是 sRGB 時回傳 None，讓像素原封不動；
+/// 壞掉或與影像不符時也回傳 None：顏色略偏總比整張讀不進來好。
+fn to_srgb(photo: &DynamicImage, profile: &[u8]) -> Option<Vec<u8>> {
+    let input = Profile::new_icc(profile).ok()?;
+    let name = input.info(InfoType::Description, Locale::none())?;
+    if name.to_lowercase().contains("srgb") {
+        return None;
+    }
+    let gray = !photo.color().has_color();
+    let (format, pixels) = if gray {
+        (PixelFormat::GRAY_8, photo.to_luma8().into_raw())
+    } else {
+        (PixelFormat::RGB_8, photo.to_rgb8().into_raw())
+    };
+    let transform = Transform::<u8, u8>::new_flags(
+        &input,
+        format,
+        &Profile::new_srgb(),
+        PixelFormat::RGB_8,
+        Intent::RelativeColorimetric,
+        Flags::BLACKPOINT_COMPENSATION,
+    )
+    .ok()?;
+    let mut rgb = vec![0; pixels.len() * if gray { 3 } else { 1 }];
+    transform.transform_pixels(&pixels, &mut rgb);
+    Some(rgb)
 }
 
 fn decode_error(error: image::ImageError) -> String {

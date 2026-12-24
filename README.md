@@ -347,6 +347,8 @@ Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShel
 
 `align-raw` 依來源畫格的主體圓心及半徑做等比對齊，並把單格 BGR24 寫到標準輸出。
 `align-photo` 接受 JPEG 或 PNG，套用 EXIF 方向並依內嵌 ICC 轉成 sRGB，再執行相同的對齊。
+原本就是 sRGB 的照片不做轉換；描述檔損壞時沿用原始數值。
+[像素對照測試](_test/test_rust_pixels.py) 確認結果與 Python 版相差不超過一階，100% 時逐點相同。
 指定圓心時，以套用方向後的影像為準。
 參數及格式可用 `mirrorbeat --help` 查看。
 
