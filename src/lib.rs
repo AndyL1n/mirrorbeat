@@ -4,3 +4,4 @@ pub mod photo;
 pub mod planner;
 mod resample;
 pub mod timeline;
+pub mod tempo;
