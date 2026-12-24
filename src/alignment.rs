@@ -32,6 +32,26 @@ pub enum Fill {
     Edge,
 }
 
+/// 將來源畫格依放置設定縮放一次，再以整數像素定位。
+pub fn render(
+    source: &[u8],
+    source_size: Size,
+    canvas: Size,
+    placement: &Placement,
+    fill: Fill,
+) -> Result<Vec<u8>, &'static str> {
+    let length = row_bytes(source_size)?.checked_mul(source_size.height as usize);
+    if length != Some(source.len()) {
+        return Err("來源畫格長度與尺寸不符");
+    }
+    if source_size == placement.size {
+        return compose(source, canvas, placement, fill);
+    }
+    let resized =
+        crate::resample::resize(source, source_size, placement.size, &placement.sampling)?;
+    compose(&resized, canvas, placement, fill)
+}
+
 /// 將已縮放的 BGR24 畫格放進成品，不重新取樣。
 pub fn compose(
     source: &[u8],

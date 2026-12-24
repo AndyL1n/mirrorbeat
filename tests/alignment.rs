@@ -1,4 +1,42 @@
-use mirrorbeat::alignment::{compose, placement, Circle, Fill, Placement, Sampling, Size};
+use mirrorbeat::alignment::{compose, placement, render, Circle, Fill, Placement, Sampling, Size};
+
+#[test]
+fn render_averages_area_and_keeps_constant_colors_when_enlarging() {
+    let from = Size {
+        width: 2,
+        height: 2,
+    };
+    let mut settings = Placement {
+        size: Size {
+            width: 1,
+            height: 1,
+        },
+        x: 0,
+        y: 0,
+        sampling: Sampling::Area,
+    };
+    let source = [0, 4, 8, 4, 8, 12, 8, 12, 16, 12, 16, 20];
+    assert_eq!(
+        render(&source, from, settings.size, &settings, Fill::Black).unwrap(),
+        [6, 10, 14],
+    );
+    settings.size = Size {
+        width: 5,
+        height: 5,
+    };
+    settings.sampling = Sampling::Lanczos4;
+    assert_eq!(
+        render(
+            &[17, 82, 216].repeat(4),
+            from,
+            settings.size,
+            &settings,
+            Fill::Black
+        )
+        .unwrap(),
+        [17, 82, 216].repeat(25),
+    );
+}
 
 #[test]
 fn original_scale_keeps_the_source_dimensions_and_uses_whole_pixel_offsets() {
