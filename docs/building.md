@@ -113,10 +113,12 @@ python build_rust.py
 任何一步沒有通過就停止，上一次的產出不會被換掉。輸出資料夾裡不是它產生的檔案也不會更動。
 
 Rust 會把原始碼的位置寫進執行檔，自己打包的版本因此可能含有使用者名稱，腳本發現時會提醒。
+要公開發行時，請用[下面 CI 打包的版本](#下載-ci-打包的版本)。
 
 ### 授權清單
 
 增加、更換或升級套件後，執行 [`python rust_licenses.py`](../rust_licenses.py) 更新[第三方元件](../THIRD_PARTY_NOTICES.md)的清單。
+CI 用 `--check` 檢查清單有沒有過期。
 
 遇到還沒確認過的授權時，腳本會停止。先確認它能和 MIT 一起散布，再加進腳本的 `ACCEPTED`，有條件的寫進第三方元件的說明。
 套件沒有附上的聲明與標準文本放在 [`licenses/rust`](../licenses/rust)。
@@ -141,6 +143,14 @@ Rust 會把原始碼的位置寫進執行檔，自己打包的版本因此可能
 | 批次檔、Git Bash | 直接執行就會等待 |
 
 `MirrorBeat.exe --version` 會印出版本。
+
+### 下載 CI 打包的版本
+
+[Tests 流程](../.github/workflows/tests.yml)的 Windows 工作通過所有測試後，會用 MSVC 打包、自檢，
+再上傳 `MirrorBeat-rust-windows-x64`，保留 14 天。在 GitHub 的 Actions 頁面打開那次執行，從最下方的 Artifacts 下載，需要登入 GitHub。
+
+推送到 `main` 或開 pull request 時會自動執行。其他分支要手動執行：在 Actions 選 Tests → Run workflow，
+選好分支，並勾選只跑 Windows Rust 版的選項。
 
 ### 在乾淨的 Windows 11 驗收
 

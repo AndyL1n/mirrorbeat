@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       windows_rust_only:
-        description: Run only the native Windows Rust CLI tests
+        description: Run only the Windows tests and package of the Rust version
         type: boolean
         default: false
 
@@ -72,31 +72,65 @@ jobs:
   rust-cli:
     name: Rust CLI (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.windows_rust_only && '["windows-2025"]' || '["windows-2025","macos-15"]') }}
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
+      # Without FFmpeg the Rust tests skip everything that writes or reads a video, so it comes first.
+      - name: Install FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --no-progress -y
       - run: cargo +stable test --workspace --release --locked
       - run: cargo +stable build --workspace --release --locked
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - run: python -m pip install numpy==2.5.5 pillow==13.0.0 opencv-python-headless==5.1.0.95 pillow_heif==1.9.0
+      - name: Install Qt for Python (Windows)
+        if: runner.os == 'Windows'
+        run: python -m pip install PySide6_Essentials==6.12.1 shiboken6==6.12.1
+      # Compare the Rust version with the Python version. Each script is a separate step,
+      # so one failure does not hide the others. A new script only needs the same two lines.
       - run: python _test/test_rust_parity.py
+        if: "!cancelled()"
       - run: python _test/test_rust_pixels.py
+        if: "!cancelled()"
       - run: python _test/test_rust_detect.py
-      - name: Install FFmpeg (Windows Rust CLI)
+        if: "!cancelled()"
+      - run: python _test/test_rust_encode.py
+        if: "!cancelled() && runner.os == 'Windows'"
+      - run: python _test/test_rust_beats.py
+        if: "!cancelled() && runner.os == 'Windows'"
+      - run: python _test/test_rust_project.py
+        if: "!cancelled() && runner.os == 'Windows'"
+      - name: Check that the license list is complete (Windows)
         if: runner.os == 'Windows'
-        run: choco install ffmpeg --no-progress -y
-      - name: Verify Rust video output (Windows)
+        run: python rust_licenses.py --check
+      # Everything below runs only after all tests passed, so a package that can be downloaded is a tested one.
+      - name: Package the desktop program (Windows)
         if: runner.os == 'Windows'
-        run: python _test/test_rust_encode.py
-      - name: Compare beats and cuts with Python (Windows)
+        run: python build_rust.py
+      - name: Self-test the package the way the documentation describes (Windows)
         if: runner.os == 'Windows'
-        run: python _test/test_rust_beats.py
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\MirrorBeat-rust\MirrorBeat.exe '--selftest selftest.json' -Wait -PassThru
+          Get-Content selftest.json -Encoding utf8
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Windows'
+        with:
+          name: MirrorBeat-rust-windows-x64
+          path: |
+            dist/MirrorBeat-rust-*.zip
+            dist/MirrorBeat-rust-*.zip.sha256
+          retention-days: 14
+          if-no-files-found: error
