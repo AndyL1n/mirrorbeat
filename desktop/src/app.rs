@@ -88,6 +88,8 @@ pub fn wheel(ui: &Ui) -> (f32, bool) {
 
 struct Busy {
     title: &'static str,
+    /// 正在處理的東西，例如輸出的檔名與尺寸。
+    about: String,
     stage: String,
     progress: f32,
     started: Instant,
@@ -324,6 +326,7 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         self.busy = Some(Busy {
             title,
+            about: String::new(),
             stage: "準備中".into(),
             progress: 0.0,
             started: Instant::now(),
@@ -657,6 +660,18 @@ impl App {
         let job = self.job()?;
         let hardware = self.settings.gpu.then(|| self.encoders.clone());
         let cancel = self.start("輸出影片");
+        let total = clock(job.spans.last().map_or(0.0, |span| span.end));
+        let name = output.file_name().unwrap_or_default().to_string_lossy();
+        let Size { width, height } = job.canvas;
+        let about = format!("{name}　{width}×{height}　{} 張　{total}", job.spans.len());
+        let mut log = format!("輸出 {about}");
+        for (item, span) in self.document.active().zip(&job.spans).take(200) {
+            log += &format!("\n{:9.3} → {:.3} 秒　{}", span.start, span.end, item.photo.name);
+        }
+        self.say(log);
+        if let Some(busy) = &mut self.busy {
+            busy.about = about;
+        }
         tasks::export(self.outbox.clone(), program, output, job, hardware, cancel);
         Ok(())
     }
@@ -1200,6 +1215,7 @@ impl App {
                 return;
             };
             ui.horizontal_wrapped(|ui| {
+                ui.set_row_height(28.0); // 節拍圖示比按鈕高，整列一起置中。
                 let playing = self.player.is_playing();
                 let button = egui::Button::new(if playing { "⏸ 暫停" } else { "▶ 播放" });
                 let hover = "播放目前的片段，右側會跟著音樂即時換照片（空白鍵）；\n在畫面上點一下就暫停，並跳到那張照片";
@@ -1526,20 +1542,30 @@ impl App {
         self.leave_dialog(frame);
         self.youtube_dialog(frame);
         let wait = Duration::from_millis(250);
+        let mut on_top = false;
         if let Some(busy) = self.busy.as_ref().filter(|busy| busy.started.elapsed() < wait) {
             // 一下子就做完的事不必閃過一個視窗，但仍然要擋住操作。
             let modal = egui::Modal::new(egui::Id::unique("busy")).backdrop_color(Color32::TRANSPARENT);
-            modal.frame(egui::Frame::NONE).show(&context, |_| {});
+            on_top = modal.frame(egui::Frame::NONE).show(&context, |_| {}).is_top_modal;
             context.request_repaint_after(wait.saturating_sub(busy.started.elapsed()));
         } else if let Some(busy) = &self.busy {
-            egui::Modal::new(egui::Id::unique("busy")).show(&context, |ui| {
-                ui.set_width(420.0);
+            let modal = egui::Modal::new(egui::Id::unique("busy")).show(&context, |ui| {
+                ui.set_width(460.0);
                 ui.heading(busy.title);
-                ui.label(&busy.stage);
+                if !busy.about.is_empty() {
+                    ui.label(&busy.about);
+                }
+                ui.label(RichText::new(&busy.stage).strong());
                 ui.add(egui::ProgressBar::new(busy.progress).show_percentage().animate(true));
-                let passed = busy.started.elapsed().as_secs();
+                let passed = busy.started.elapsed().as_secs_f64();
+                let minutes = |seconds: f64| format!("{}:{:02}", seconds as u64 / 60, seconds as u64 % 60);
+                let mut text = format!("已用 {}", minutes(passed));
+                if busy.progress >= 0.03 && passed >= 2.0 {
+                    let share = f64::from(busy.progress); // 太早估會亂跳。
+                    text += &format!("　剩餘約 {}", minutes((passed * (1.0 - share) / share).round()));
+                }
                 ui.horizontal(|ui| {
-                    ui.weak(format!("已經過 {}:{:02}", passed / 60, passed % 60));
+                    ui.weak(text);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let stopping = busy.cancel.load(Ordering::Relaxed);
                         let label = if stopping { "正在停止…" } else { "取消" };
@@ -1549,10 +1575,14 @@ impl App {
                     });
                 });
             });
+            on_top = modal.is_top_modal;
+        }
+        if let Some(busy) = self.busy.as_ref().filter(|_| on_top && context.input(|input| input.key_pressed(Key::Escape))) {
+            busy.cancel.store(true, Ordering::Relaxed);
         }
         if let Some(path) = self.exported.clone() {
             let mut close = false;
-            egui::Modal::new(egui::Id::unique("exported")).show(&context, |ui| {
+            let modal = egui::Modal::new(egui::Id::unique("exported")).show(&context, |ui| {
                 ui.set_width(420.0);
                 ui.heading("影片完成了");
                 ui.label(path.display().to_string());
@@ -1568,7 +1598,7 @@ impl App {
                     close |= ui.button("關閉").clicked();
                 });
             });
-            if close {
+            if close || modal.should_close() {
                 self.exported = None;
             }
         }
@@ -1577,13 +1607,13 @@ impl App {
         }
         if let Some((title, text)) = &self.notice {
             let mut close = false;
-            egui::Modal::new(egui::Id::unique("notice")).show(&context, |ui| {
+            let modal = egui::Modal::new(egui::Id::unique("notice")).show(&context, |ui| {
                 ui.set_width(420.0);
                 ui.heading(title);
                 egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| ui.label(text));
-                close = ui.button("知道了").clicked();
+                close = ui.button("知道了").clicked() || ui.input(|input| input.key_pressed(Key::Enter));
             });
-            if close {
+            if close || modal.should_close() {
                 self.notice = None;
             }
         }

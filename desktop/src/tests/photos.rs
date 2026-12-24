@@ -516,3 +516,23 @@ fn subjects_are_edited_on_the_previews() {
     press(&mut window, Key::Z);
     assert_eq!(circle(&window).x, 120.0);
 }
+
+#[test]
+fn escape_cancels_work_and_closes_messages() {
+    let folder = Folder::new("escape");
+    let mut window = window(&folder);
+    fill(&mut window, &folder.0, 60);
+    let before = window.state().document().to_project().photos;
+    window.get_by_label("全部重新偵測").click();
+    window.run_steps(2);
+    assert!(window.state().is_busy());
+    window.key_press(Key::Escape);
+    wait(&mut window, "取消", |app| !app.is_busy());
+    assert!(window.state().document().to_project().photos == before, "取消就不留下半套結果");
+
+    press(&mut window, Key::E);
+    assert!(window.query_by_label("知道了").is_some(), "還沒有音樂，不能輸出");
+    window.key_press(Key::Escape);
+    window.run_steps(3);
+    assert!(window.query_by_label("知道了").is_none());
+}
