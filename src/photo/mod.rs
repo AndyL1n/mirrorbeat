@@ -3,7 +3,7 @@
 mod avif;
 mod exif;
 
-use crate::alignment::{Sampling, Size};
+use crate::alignment::Size;
 use chrono::{DateTime, Local, NaiveDateTime};
 use image::{
     metadata::Orientation, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbImage,
@@ -35,14 +35,8 @@ impl Photo {
         if longest <= side {
             return Ok(self);
         }
-        let scale = |value: u32| {
-            ((f64::from(value) * f64::from(side) / f64::from(longest)).round() as u32).max(1)
-        };
-        let size = Size {
-            width: scale(self.size.width),
-            height: scale(self.size.height),
-        };
-        let bgr = crate::resample::resize(&self.bgr, self.size, size, &Sampling::Area)?;
+        let scale = f64::from(side) / f64::from(longest);
+        let (bgr, size) = crate::resample::reduce(&self.bgr, self.size, scale)?;
         Ok(Photo { size, bgr })
     }
 }

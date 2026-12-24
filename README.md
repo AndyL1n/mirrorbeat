@@ -355,6 +355,10 @@ Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShel
 
 `photo-info` 列出照片的尺寸與拍攝時間。沒有 EXIF 時間時改用檔案時間，最後一欄註明來源。
 
+`detect` 找出每張照片的圓形主體，並以整組半徑的共識互相校正。每行依序是圓心 X、圓心 Y、半徑、信心與方法，
+找不到時是 `none`。`detect-near` 在指定的位置附近尋找，和桌面版點選主體的功能相同。
+兩者的結果都和 Python 版一致，見[偵測對照測試](_test/test_rust_detect.py)。
+
 `render-stills` 接受多張照片與各自的主體圓形，依固定停留秒數串流寫成 MP4。
 可在 FFmpeg 路徑前傳入 `--audio 音訊.wav` 加入本機 WAV 音軌。音訊較長時裁到影片結尾，
 較短時用靜音補到片尾。省略時輸出無聲影片。

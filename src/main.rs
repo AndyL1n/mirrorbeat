@@ -1,9 +1,10 @@
 use mirrorbeat::alignment::{placement, render, Circle, Fill, Size};
 use mirrorbeat::encode::{decode_wave, encode_frames, encode_raw, VideoFormat};
-use mirrorbeat::{onset, tempo};
+use mirrorbeat::{detect, onset, tempo};
 use mirrorbeat::photo::{capture_time, open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
 use mirrorbeat::timeline::Timeline;
+use rayon::prelude::*;
 use std::{
     env,
     fs::File,
@@ -24,6 +25,8 @@ MirrorBeat Rust 排程工具
   mirrorbeat align-raw <BGR24 畫格檔> <來源寬x高> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <blur|black|edge>
   mirrorbeat align-photo <照片> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <blur|black|edge>
   mirrorbeat photo-info <照片>
+  mirrorbeat detect <照片>...
+  mirrorbeat detect-near <照片> <X> <Y> [預期半徑]
   mirrorbeat render-stills [--audio WAV] [--bpm BPM] <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數|beats> <照片 X Y 半徑>...
   mirrorbeat analyse-wave [--bpm BPM] <FFmpeg 絕對路徑> <WAV>
 
@@ -206,6 +209,20 @@ fn render_stills(args: &[String]) -> Result<(), String> {
     })
 }
 
+fn describe(found: detect::Found) -> String {
+    let detect::Found {
+        circle,
+        method,
+        confidence,
+    } = found;
+    let method = match method {
+        detect::Method::Scored => "scored",
+        detect::Method::Clicked => "clicked",
+        detect::Method::Manual => "manual",
+    };
+    format!("{}\t{}\t{}\t{confidence}\t{method}", circle.x, circle.y, circle.radius)
+}
+
 struct BeatAnalysis {
     bpm: f64,
     duration: f64,
@@ -302,6 +319,29 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
             return Err("align-photo 需要照片路徑".into());
         };
         return align(open_photo(Path::new(input))?, settings, output);
+    }
+    if command == "detect" {
+        if rest.is_empty() {
+            return Err("detect 需要至少一張照片".into());
+        }
+        let candidates = rest
+            .par_iter()
+            .map(|path| Ok(detect::whole_photo(&open_photo(Path::new(path))?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        for found in detect::agree(&candidates).0 {
+            let line = found.map_or_else(|| "none".to_owned(), describe);
+            writeln!(output, "{line}").map_err(|error| error.to_string())?;
+        }
+        return Ok(());
+    }
+    if command == "detect-near" {
+        let [input, x, y, hint @ ..] = rest else {
+            return Err("detect-near 需要照片與點選的座標".into());
+        };
+        let hint = hint.first().map(|value| parse(Some(value), "預期半徑")).transpose()?;
+        let photo = open_photo(Path::new(input))?;
+        let found = detect::near(&photo, parse(Some(x), "X")?, parse(Some(y), "Y")?, hint);
+        return writeln!(output, "{}", describe(found)).map_err(|error| error.to_string());
     }
     if command == "photo-info" {
         let [input] = rest else {

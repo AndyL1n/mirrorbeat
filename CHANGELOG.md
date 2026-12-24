@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Use detected WAV beat timestamps to schedule slideshow cuts.
 - Open WebP, BMP, TIFF, HEIC and AVIF photos in the Rust version and read their capture time.
 - Add the blurred background to the Rust version and resample only the visible part of a photo.
+- Find the round subject automatically in the Rust version, with the same result as before in less time.
 - Correct half or double tempo detection with `--bpm` in the Rust beat commands.
 - Fix exports that never finished with FFmpeg 9.1 when a mono song had bass right after silence.
 
@@ -32,6 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 照片影片可依本機 WAV 偵測到的拍點切換畫面。
 - Rust 版可開啟 WebP、BMP、TIFF、HEIC 與 AVIF 照片，並讀取拍攝時間。
 - Rust 版新增模糊底圖，縮放時只計算畫面看得到的部分。
+- Rust 版可自動找出圓形主體，結果與原本相同，時間更短。
 - Rust 的拍點命令可用 `--bpm` 修正半速或倍速的誤判。
 - 修正使用 FFmpeg 9.1 時，單聲道音樂在靜音後接低音會讓輸出永遠不結束的問題。
 

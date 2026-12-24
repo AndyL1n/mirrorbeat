@@ -11,21 +11,20 @@ struct Weights {
 /// 輸出範圍 pixels 內每個像素要取哪些來源像素、各佔多少。
 fn weights(
     from: usize,
-    to: usize,
+    ratio: f64,
     pixels: Range<usize>,
     sampling: &Sampling,
 ) -> Result<Vec<Weights>, &'static str> {
-    if to == 0 {
+    if !ratio.is_finite() || ratio <= 0.0 {
         return Err("縮放尺寸必須大於零");
     }
-    let ratio = from as f64 / to as f64;
     let mut rows = Vec::new();
     rows.try_reserve_exact(pixels.len())
         .map_err(|_| "無法配置縮放權重")?;
     for pixel in pixels {
         let start = pixel as f64 * ratio;
-        let end = (pixel + 1) as f64 * ratio;
-        let center = (start + end) * 0.5 - 0.5;
+        let end = ((pixel + 1) as f64 * ratio).min(from as f64);
+        let center = (pixel as f64 + 0.5) * ratio - 0.5;
         let (left, right) = match sampling {
             Sampling::Area => (start.floor(), end.ceil()),
             Sampling::Lanczos4 => ((center - 4.0).ceil(), (center + 4.0).floor() + 1.0),
@@ -91,6 +90,23 @@ pub(crate) fn resize(
     resize_region(source, from, to, sampling, 0..to.width as usize, 0..to.height as usize)
 }
 
+/// 縮小到 scale 倍。尺寸取整，但取樣位置維持確切的倍率，座標換算回原圖才不會有誤差。
+pub(crate) fn reduce(
+    source: &[u8],
+    from: Size,
+    scale: f64,
+) -> Result<(Vec<u8>, Size), &'static str> {
+    let round = |side: u32| ((f64::from(side) * scale).round_ties_even() as u32).max(1);
+    let to = Size {
+        width: round(from.width),
+        height: round(from.height),
+    };
+    let ratio = (1.0 / scale, 1.0 / scale);
+    let all = (0..to.width as usize, 0..to.height as usize);
+    let output = resample(source, from, ratio, &Sampling::Area, all.0, all.1)?;
+    Ok((output, to))
+}
+
 /// 縮放成 to 的大小，但只計算 columns × rows 這一塊；結果與整張算完再裁切相同。
 pub(crate) fn resize_region(
     source: &[u8],
@@ -100,11 +116,26 @@ pub(crate) fn resize_region(
     columns: Range<usize>,
     rows: Range<usize>,
 ) -> Result<Vec<u8>, &'static str> {
+    let ratio = (
+        f64::from(from.width) / f64::from(to.width),
+        f64::from(from.height) / f64::from(to.height),
+    );
+    resample(source, from, ratio, sampling, columns, rows)
+}
+
+fn resample(
+    source: &[u8],
+    from: Size,
+    ratio: (f64, f64),
+    sampling: &Sampling,
+    columns: Range<usize>,
+    rows: Range<usize>,
+) -> Result<Vec<u8>, &'static str> {
     let source_stride = from.width as usize * 3;
     let (width, height) = (columns.len(), rows.len());
     let stride = width * 3;
-    let horizontal = weights(from.width as usize, to.width as usize, columns, sampling)?;
-    let vertical = weights(from.height as usize, to.height as usize, rows, sampling)?;
+    let horizontal = weights(from.width as usize, ratio.0, columns, sampling)?;
+    let vertical = weights(from.height as usize, ratio.1, rows, sampling)?;
     let mut output = buffer(width, height, 0_u8)?;
     if output.is_empty() {
         return Ok(output);
