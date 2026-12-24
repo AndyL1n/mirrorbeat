@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Add beat effects, titles, capture dates, music fades and hardware encoding to the Rust export.
 - Add a first Rust desktop program: import, detection, music trimming, live preview, undo and export.
 - Open and save projects in the Rust version, in the same format as before, including projects from older versions.
+- Import music from YouTube in the Rust version through a separately installed yt-dlp.
 - Fix exports that never finished with FFmpeg 9.1 when a mono song had bass right after silence.
 
 ### 繁體中文
@@ -41,6 +42,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rust 輸出新增節拍效果、標題、拍攝日期、音樂淡化與顯示卡編碼。
 - 新增 Rust 桌面程式的第一版：匯入、偵測、音樂選段、即時預覽、復原與輸出。
 - Rust 版可以開啟與儲存專案，格式與原本相同，也能開啟舊版本的專案。
+- Rust 版可以從 YouTube 匯入音樂，需要另外安裝 yt-dlp。
 - 修正使用 FFmpeg 9.1 時，單聲道音樂在靜音後接低音會讓輸出永遠不結束的問題。
 
 ## [1.1.0] - 2026-12-24

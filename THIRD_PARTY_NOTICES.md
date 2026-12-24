@@ -17,6 +17,12 @@ The Rust desktop program also uses egui/eframe (MIT OR Apache-2.0), wgpu (MIT OR
 rodio and cpal (MIT OR Apache-2.0 / Apache-2.0) and serde_json (MIT OR Apache-2.0).
 Rust 桌面程式另外使用 egui/eframe、wgpu、rfd、rodio、cpal 與 serde_json，授權如上。
 
+Clipboard access uses arboard (MIT OR Apache-2.0), clipboard-win (BSL-1.0) and error-code (BSL-1.0).
+剪貼簿使用 arboard（MIT 或 Apache-2.0）、clipboard-win 與 error-code（BSL-1.0）。
+
+The Rust version runs a yt-dlp that the user installs separately; it is not distributed with MirrorBeat.
+Rust 版執行的是使用者自行安裝的 yt-dlp，發行包沒有隨附。
+
 The exact versions, including transitive dependencies, are locked in [Cargo.lock](Cargo.lock).
 Before packaging the Rust build, collect the resolved dependency license and notice files in the distribution.
 確切版本及間接依賴記錄在 [Cargo.lock](Cargo.lock)，打包 Rust 版前需將實際連結元件的授權與聲明納入發行包。

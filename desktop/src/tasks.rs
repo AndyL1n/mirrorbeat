@@ -9,6 +9,7 @@ use mirrorbeat::{
     export::{self, Event, Job},
     photo::{capture_time, open_photo, TimeSource},
     project::{self, Audio, Project, Saved, Saving, Setup},
+    youtube::{self, Download, Step},
 };
 use rayon::prelude::*;
 use std::{
@@ -66,6 +67,7 @@ pub enum Message {
     Photos(Vec<Loaded>),
     Opened(Box<Opening>),
     Saved(PathBuf, Saved),
+    Downloaded(Download),
     Track(Track),
     Clip(Clip),
     Sound(Arc<PathBuf>, Result<Sound, String>),
@@ -252,6 +254,33 @@ pub fn detect_one(outbox: Outbox, path: Arc<PathBuf>) {
             Ok(_) => Message::Notice("找不到主體，請用「點選主體位置」指定".into()),
             Err(error) => Message::Notice(format!("偵測失敗：{error}")),
         });
+    });
+}
+
+/// 下載一支 YouTube 影片的聲音到新的資料夾。
+pub fn download(
+    outbox: Outbox,
+    (program, ffmpeg): (PathBuf, PathBuf),
+    link: String,
+    folder: PathBuf,
+    cancel: Arc<AtomicBool>,
+) {
+    spawn(outbox, move |outbox| {
+        let megabytes = |bytes: u64| bytes as f64 / f64::from(1 << 20);
+        let report = |step| {
+            let stage = match step {
+                Step::Reading => "讀取影片資料".into(),
+                Step::Downloading(done, Some(total)) => {
+                    outbox.send(Message::Progress(done as f32 / total as f32));
+                    format!("下載聲音　{:.1} / {:.1} MB", megabytes(done), megabytes(total))
+                }
+                Step::Downloading(done, None) => format!("下載聲音　{:.1} MB", megabytes(done)),
+                Step::Retrying => "換個連線方式再試一次".into(),
+                Step::Finishing => "取出聲音".into(),
+            };
+            outbox.send(Message::Stage(stage));
+        };
+        youtube::download(&program, &ffmpeg, &link, &folder, &cancel, &report).map(Message::Downloaded)
     });
 }
 

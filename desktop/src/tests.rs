@@ -2,6 +2,8 @@
 //!
 //! 設定 MIRRORBEAT_SHOTS 資料夾時會把畫面存成 PNG，方便檢查版面。
 
+mod youtube;
+
 use crate::{app::App, settings::Settings};
 use eframe::egui::{Key, Modifiers, Pos2, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::{kittest::Queryable, Harness};

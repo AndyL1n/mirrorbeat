@@ -29,7 +29,9 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 - Rust 排程 CLI 已在 Apple Silicon 直接執行。兩種排程模式通過 [Python 對照測試](../_test/test_rust_parity.py)。
 - Windows x64 已通過 Rust CLI 編譯、執行與 360 組排程對照。[Windows CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51552148316)
 - Rust 已接上 [原始畫格編碼](../README.md#rust-原始畫格輸出)。[共用輸出](../src/export.rs)提供進度、取消、[節拍效果](../src/fx.rs)、[文字](../src/overlay.rs)、音樂淡化與[硬體編碼](../src/encoders.rs)，失敗時改用處理器。
-- [桌面程式](../desktop/src/app.rs)第一版已接上匯入、偵測、選段、雙預覽、即時對拍、復原與輸出，並有[不開視窗的操作測試](../desktop/src/tests.rs)。素材庫、YouTube 匯入與當機復原尚未移植；效果與文字尚未和 Python 逐格對照。
+- [桌面程式](../desktop/src/app.rs)第一版已接上匯入、偵測、選段、雙預覽、即時對拍、復原與輸出，並有[不開視窗的操作測試](../desktop/src/tests.rs)。素材庫與當機復原尚未移植；效果與文字尚未和 Python 逐格對照。
+- [YouTube 匯入](../src/youtube.rs)改用使用者自行安裝的 yt-dlp，發行包不隨附。連結只取出影片代號再重新組合，
+  不讀使用者的 yt-dlp 設定與外掛。[下載測試](../tests/youtube.rs)使用假的 yt-dlp，不連網路；真的從 YouTube 下載待人工驗收。
 - [專案檔](../src/project.rs)沿用 Python 版的 `.mbproj` 第 4 版格式，桌面程式與 CLI 都已接上。[專案對照測試](../_test/test_rust_project.py)
   確認兩版互相開啟的內容一致、素材逐位元相同，並涵蓋第 1 至 3 版的舊專案、300 份受損檔案與不可信的路徑。
   寫入順序是先複製素材、再以暫存檔替換專案檔、最後才清掉不用的素材，中途中斷時舊專案仍然完整。

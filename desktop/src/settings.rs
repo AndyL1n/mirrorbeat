@@ -8,6 +8,8 @@ pub struct Settings {
     /// 這個使用者的資料夾，放設定、音樂素材庫與自動備份。None 是找不到，就只留在記憶體。
     pub folder: Option<PathBuf>,
     pub ffmpeg: Option<PathBuf>,
+    /// 使用者指定的 yt-dlp；沒有指定就自己找。
+    pub yt_dlp: Option<PathBuf>,
     pub name_template: String,
     pub fast: bool,
     pub gpu: bool,
@@ -39,6 +41,7 @@ impl Settings {
         let flag = |key: &str, standard| stored[key].as_bool().unwrap_or(standard);
         Self {
             ffmpeg: text("ffmpeg").map(PathBuf::from),
+            yt_dlp: text("yt_dlp").map(PathBuf::from),
             name_template: text("name_template").unwrap_or(DEFAULT_NAME).into(),
             fast: flag("fast_output", false),
             gpu: flag("gpu_output", false),
@@ -53,6 +56,7 @@ impl Settings {
         };
         let data = json!({
             "ffmpeg": self.ffmpeg.as_ref().map(|path| path.to_string_lossy()),
+            "yt_dlp": self.yt_dlp.as_ref().map(|path| path.to_string_lossy()),
             "name_template": self.name_template,
             "fast_output": self.fast,
             "gpu_output": self.gpu,

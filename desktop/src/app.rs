@@ -1,8 +1,12 @@
 //! 主視窗：左邊照片，右上釘住的雙預覽，右下可捲動的設定。
 
 mod project;
+mod youtube;
 
-use self::project::{is_project, Next, Storage};
+use self::{
+    project::{is_project, Next, Storage},
+    youtube::Import,
+};
 use crate::{
     frames::{self, Frames, View, Want},
     model::{Document, History, Item, Music, Photo},
@@ -137,6 +141,7 @@ pub struct App {
     sound: Option<Arc<PathBuf>>,
     live: Option<Live>,
     trim: Option<Trim>,
+    youtube: Import,
     /// 正在擷取的片段：名稱、來源與範圍。
     pending: Option<(String, PathBuf, (f64, f64))>,
     busy: Option<Busy>,
@@ -254,6 +259,7 @@ impl App {
             sound: None,
             live: None,
             trim: None,
+            youtube: Import::default(),
             pending: None,
             busy: None,
             notice: None,
@@ -327,6 +333,7 @@ impl App {
                 Message::Photos(photos) => self.add_photos(photos),
                 Message::Opened(opening) => self.show_project(*opening),
                 Message::Saved(path, saved) => self.finish_save(path, saved),
+                Message::Downloaded(download) => self.downloaded(download),
                 Message::Track(track) => {
                     self.busy = None;
                     let need = self.document.need().map_or(0.0, |need| need.seconds);
@@ -1370,6 +1377,9 @@ impl App {
                     let file = rfd::FileDialog::new().set_parent(frame).add_filter("音樂與影片", &audio::EXTENSIONS).pick_file();
                     self.open_files(file.into_iter().collect());
                 }
+                if ui.button("從 YouTube…").on_hover_text("貼上影片連結，下載聲音後可以框選要用的段落").clicked() {
+                    self.ask_youtube();
+                }
                 if let Some(music) = self.document.music.clone() {
                     if ui.button("重新選取片段…").on_hover_text("用同一個音源重新框選要用的段落").clicked() {
                         self.open_track(music.title.clone(), music.source.clone(), Some(music.range));
@@ -1680,6 +1690,7 @@ impl App {
             }
         }
         self.leave_dialog(frame);
+        self.youtube_dialog(frame);
         let wait = Duration::from_millis(250);
         if let Some(busy) = self.busy.as_ref().filter(|busy| busy.started.elapsed() < wait) {
             // 一下子就做完的事不必閃過一個視窗，但仍然要擋住操作。
@@ -1770,6 +1781,8 @@ impl App {
                 }
             }
             ui.add_space(8.0);
+            self.yt_dlp_setting(ui, frame);
+            ui.add_space(8.0);
             ui.checkbox(&mut self.settings.bundle, "存檔時把照片與音樂一起複製到專案旁邊")
                 .on_hover_text("原始檔案之後搬走或刪掉，專案仍然開得起來；關閉可以節省空間");
             ui.add_space(8.0);
@@ -1846,6 +1859,7 @@ impl eframe::App for App {
             || self.notice.is_some()
             || self.exported.is_some()
             || self.storage.asking.is_some()
+            || self.youtube.open
             || self.show_settings;
         if !dropped.is_empty() && !modal {
             self.open_files(dropped);
@@ -1862,6 +1876,7 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 if ui.button("⚙ 設定…").clicked() {
                     self.show_settings = true;
+                    self.find_yt_dlp();
                 }
                 let undo = self.history.undo_name();
                 let button = ui.add_enabled(undo.is_some(), egui::Button::new("↶ 復原"));
