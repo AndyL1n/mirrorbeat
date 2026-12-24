@@ -399,8 +399,20 @@ fn menus_share_the_same_actions() {
     assert_eq!(method(&window), Method::Manual);
 
     choose(&mut window, "工具", "設定…");
-    assert!(window.query_by_label("輸出檔名格式").is_some());
     shot(&mut window, "settings");
+    window.get_by_label("輸出檔名格式").click();
+    window.run_steps(2);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.event(Event::Text("旅行_yyyy".into()));
+    window.run_steps(3);
+    let year = window.state().settings().output_name();
+    assert!(year.starts_with("旅行_20") && window.query_by_label(&format!("現在輸出會叫：{year}.mp4")).is_some());
+    window.get_by_label("還原預設").click();
+    window.run_steps(3);
+    assert_eq!(window.state().settings().name_template, crate::settings::DEFAULT_NAME);
+    window.get_by_label("完成").click();
+    window.run_steps(3);
+    assert!(window.query_by_label("完成").is_none());
 }
 
 #[test]

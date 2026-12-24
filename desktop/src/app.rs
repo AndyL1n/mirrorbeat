@@ -3,6 +3,7 @@
 mod layout;
 mod menus;
 mod photos;
+mod preferences;
 mod project;
 mod youtube;
 
@@ -382,6 +383,13 @@ impl App {
                 Message::Detected(results) => self.use_detected(results),
                 Message::Encoders(report) => {
                     self.probing = false;
+                    if self.settings.gpu {
+                        let name = report.encoder.map_or("沒有可用的，會用處理器", Encoder::label);
+                        self.say(format!("顯示卡編碼器：{name}"));
+                        if let Some(version) = report.driver_needed() {
+                            self.say(format!("NVENC 需要 {version} 以上的 NVIDIA 驅動，可以在「設定」裡更新"));
+                        }
+                    }
                     self.encoders = Some(report);
                 }
                 Message::Exported(path) => {
@@ -555,11 +563,16 @@ impl App {
     }
 
     fn find_encoders(&mut self) {
-        if let (Some(program), true, false) = (&self.ffmpeg, self.settings.gpu, self.probing) {
-            if self.encoders.is_none() {
-                self.probing = true;
-                tasks::find_encoders(self.outbox.clone(), program.clone());
-            }
+        if self.settings.gpu {
+            self.probe_encoders();
+        }
+    }
+
+    /// 在背景實際試編一小段，看哪個顯示卡編碼器能用。結果只留到程式結束，每次開啟都重新確認。
+    fn probe_encoders(&mut self) {
+        if let (Some(program), false, None) = (&self.ffmpeg, self.probing, &self.encoders) {
+            self.probing = true;
+            tasks::find_encoders(self.outbox.clone(), program.clone());
         }
     }
 
@@ -1575,52 +1588,6 @@ impl App {
             }
         }
     }
-
-    fn pick_ffmpeg(&mut self, frame: &eframe::Frame) {
-        let file = rfd::FileDialog::new().set_parent(frame).add_filter("ffmpeg", &["exe"]).pick_file();
-        if let Some(file) = file {
-            self.say(format!("FFmpeg：{}", file.display()));
-            self.settings.ffmpeg = Some(file.clone());
-            self.save_settings();
-            self.ffmpeg = Some(file);
-            self.sound = None;
-            self.encoders = None;
-            self.find_encoders();
-        }
-    }
-
-    fn settings_dialog(&mut self, frame: &eframe::Frame) {
-        let context = self.context.clone();
-        let mut close = false;
-        egui::Modal::new(egui::Id::unique("settings")).show(&context, |ui| {
-            ui.set_width(520.0);
-            ui.heading("設定");
-            let title = ui.label("輸出檔名格式").id;
-            ui.text_edit_singleline(&mut self.settings.name_template).labelled_by(title);
-            ui.weak(format!("例如：{}.mp4", self.settings.output_name()));
-            ui.add_space(8.0);
-            ui.label("FFmpeg");
-            match &self.ffmpeg {
-                Some(path) => ui.weak(path.display().to_string()),
-                None => ui.colored_label(ui.visuals().warn_fg_color, "找不到，請指定 ffmpeg.exe 的位置"),
-            };
-            if ui.button("指定位置…").clicked() {
-                self.pick_ffmpeg(frame);
-            }
-            ui.add_space(8.0);
-            self.yt_dlp_setting(ui, frame);
-            ui.add_space(8.0);
-            ui.checkbox(&mut self.settings.bundle, "存檔時把照片與音樂一起複製到專案旁邊")
-                .on_hover_text("原始檔案之後搬走或刪掉，專案仍然開得起來；關閉可以節省空間");
-            ui.add_space(8.0);
-            ui.weak(format!("MirrorBeat Rust 測試版 {}", env!("CARGO_PKG_VERSION")));
-            close = ui.button("完成").clicked();
-        });
-        if close {
-            self.show_settings = false;
-            self.save_settings();
-        }
-    }
 }
 
 fn hint(ui: &Ui, area: Rect, text: &str) {
@@ -1720,8 +1687,7 @@ impl eframe::App for App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 if ui.button("⚙ 設定…").clicked() {
-                    self.show_settings = true;
-                    self.find_yt_dlp();
+                    self.open_settings();
                 }
                 let undo = self.history.undo_name();
                 let button = ui.add_enabled(undo.is_some(), egui::Button::new("↶ 復原"));

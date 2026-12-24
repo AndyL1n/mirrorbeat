@@ -191,7 +191,6 @@ impl App {
 
     /// 設定視窗裡的那一段。
     pub(super) fn yt_dlp_setting(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
-        ui.label("yt-dlp（從 YouTube 匯入音樂才需要）");
         ui.weak(match &self.youtube.program {
             Some(path) => path.display().to_string(),
             None => "沒有找到；按音樂區的「從 YouTube…」可以看安裝方法".into(),

@@ -24,7 +24,7 @@ pub struct Settings {
     pub preview_height: f32,
 }
 
-const DEFAULT_NAME: &str = "yyyy_MM_dd_HH_mm";
+pub const DEFAULT_NAME: &str = "yyyy_MM_dd_HH_mm";
 
 const FILE: &str = "settings.json";
 
@@ -86,7 +86,8 @@ impl Settings {
     /// 依設定的格式產生輸出檔名（不含副檔名）。
     pub fn output_name(&self) -> String {
         let now = chrono::Local::now().naive_local();
-        let name: String = mirrorbeat::overlay::format_time(&self.name_template, now)
+        let template = if self.name_template.trim().is_empty() { DEFAULT_NAME } else { &self.name_template };
+        let name: String = mirrorbeat::overlay::format_time(template, now)
             .chars()
             .map(|letter| if letter.is_control() || r#"<>:"/\|?*"#.contains(letter) { '_' } else { letter })
             .collect();
