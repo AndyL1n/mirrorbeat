@@ -76,6 +76,7 @@ def benchmark():
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     name = "mirrorbeat.exe" if sys.platform == "win32" else "mirrorbeat"
     if sys.argv[1:] == ["--bench"]:
         benchmark()
