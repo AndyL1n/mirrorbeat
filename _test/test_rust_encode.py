@@ -80,6 +80,11 @@ def main(binary):
         ], text=True).splitlines()
         bpm, duration = map(float, analysis[0].split("\t"))
         assert bpm == 120 and abs(duration - 0.8) < 0.001 and len(analysis) == 1
+        unscheduled = mixed.copy()
+        unscheduled[5] = root / "沒有拍點.mp4"
+        unscheduled[8] = "beats"
+        assert subprocess.run(unscheduled, capture_output=True).returncode != 0
+        assert not unscheduled[5].exists()
         audio.write_bytes(b"#EXTM3U\n")
         mixed[5] = root / "bad-audio.mp4"
         assert subprocess.run(mixed, capture_output=True).returncode != 0

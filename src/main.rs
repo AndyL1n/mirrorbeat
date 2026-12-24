@@ -23,7 +23,7 @@ MirrorBeat Rust 排程工具
   mirrorbeat encode-raw <FFmpeg 絕對路徑> <BGR24 畫格檔> <輸出 MP4> <寬> <高> <fps>
   mirrorbeat align-raw <BGR24 畫格檔> <來源寬x高> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
   mirrorbeat align-photo <JPEG 或 PNG> <畫布寬x高> <圓心 X> <圓心 Y> <半徑> <black|edge>
-  mirrorbeat render-stills [--audio WAV] <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數> <照片 X Y 半徑>...
+  mirrorbeat render-stills [--audio WAV] <FFmpeg 絕對路徑> <輸出 MP4> <畫布寬x高> <fps> <每張秒數|beats> <照片 X Y 半徑>...
   mirrorbeat analyse-wave <FFmpeg 絕對路徑> <WAV>
 
 共用選項
@@ -121,10 +121,6 @@ fn render_stills(args: &[String]) -> Result<(), String> {
     }
     let canvas = size(canvas)?;
     let fps = parse(Some(fps), "影格率")?;
-    let seconds: f64 = parse(Some(seconds), "每張秒數")?;
-    if !seconds.is_finite() || seconds < 0.05 {
-        return Err("每張秒數須為有限數值，且至少為 0.05 秒".into());
-    }
     let clips = photos
         .as_chunks::<4>()
         .0
@@ -140,14 +136,34 @@ fn render_stills(args: &[String]) -> Result<(), String> {
             ))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let schedule = Schedule {
-        duration: clips.len() as f64 * seconds,
-        photos: clips.len(),
-        beats_per_photo: 1,
-        holds: &[],
-        fill_audio: false,
+    let plan = if seconds == "beats" {
+        let audio = audio.ok_or("拍點模式需要 --audio WAV")?;
+        let analysis = analyse_wave(Path::new(ffmpeg), audio)?;
+        let schedule = Schedule {
+            duration: analysis.duration,
+            photos: clips.len(),
+            beats_per_photo: 1,
+            holds: &[],
+            fill_audio: true,
+        };
+        align_to_beats(&schedule, &analysis.beats, 0, true)?
+    } else {
+        let seconds: f64 = parse(Some(seconds), "每張秒數")?;
+        if !seconds.is_finite() || seconds < 0.05 {
+            return Err("每張秒數須為有限數值，且至少為 0.05 秒".into());
+        }
+        let schedule = Schedule {
+            duration: clips.len() as f64 * seconds,
+            photos: clips.len(),
+            beats_per_photo: 1,
+            holds: &[],
+            fill_audio: false,
+        };
+        uniform(&schedule, None, Some(seconds), 0.0)?
     };
-    let plan = uniform(&schedule, None, Some(seconds), 0.0)?;
+    if let Some(notice) = &plan.notice {
+        eprintln!("{notice}");
+    }
     let timeline = Timeline::new(&plan.spans)?;
     let frame_count = timeline.frame_count(fps)?;
     let audio = audio.map(|path| (path, frame_count));
@@ -173,6 +189,23 @@ fn render_stills(args: &[String]) -> Result<(), String> {
         }
         Ok(())
     })
+}
+
+struct BeatAnalysis {
+    bpm: f64,
+    duration: f64,
+    beats: Vec<f64>,
+}
+
+fn analyse_wave(ffmpeg: &Path, input: &Path) -> Result<BeatAnalysis, String> {
+    let samples = decode_wave(ffmpeg, input)?;
+    let duration = samples.len() as f64 / f64::from(onset::SAMPLE_RATE);
+    let envelope = onset::envelope(&samples)?;
+    let rate = f64::from(onset::SAMPLE_RATE) / onset::HOP as f64;
+    let bpm = tempo::estimate(&envelope, rate)?;
+    let frames = tempo::track(&envelope, 60.0 * rate / bpm, 100.0)?;
+    let beats = frames.into_iter().map(|beat| beat as f64 / rate).collect();
+    Ok(BeatAnalysis { bpm, duration, beats })
 }
 
 fn plan(args: &[String]) -> Result<Plan, String> {
@@ -256,15 +289,10 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
         let [ffmpeg, input] = rest else {
             return Err("analyse-wave 需要 FFmpeg 絕對路徑與 WAV 檔案".into());
         };
-        let samples = decode_wave(Path::new(ffmpeg), Path::new(input))?;
-        let duration = samples.len() as f64 / f64::from(onset::SAMPLE_RATE);
-        let envelope = onset::envelope(&samples)?;
-        let rate = f64::from(onset::SAMPLE_RATE) / onset::HOP as f64;
-        let bpm = tempo::estimate(&envelope, rate)?;
-        let beats = tempo::track(&envelope, 60.0 * rate / bpm, 100.0)?;
-        writeln!(output, "{bpm}\t{duration}").map_err(|error| error.to_string())?;
-        for beat in beats {
-            writeln!(output, "{}", beat as f64 / rate).map_err(|error| error.to_string())?;
+        let analysis = analyse_wave(Path::new(ffmpeg), Path::new(input))?;
+        writeln!(output, "{}\t{}", analysis.bpm, analysis.duration).map_err(|error| error.to_string())?;
+        for beat in analysis.beats {
+            writeln!(output, "{beat}").map_err(|error| error.to_string())?;
         }
         return Ok(());
     }

@@ -355,6 +355,8 @@ Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShel
 較短時用靜音補到片尾。省略時輸出無聲影片。
 `analyse-wave` 可分析本機 WAV。第一行輸出 BPM 和音訊秒數，後續每行是一個拍點的秒數。
 靜音輸入只輸出第一行。命令不會播放音訊。
+在 `render-stills` 提供 `--audio WAV` 並把每張秒數改為 `beats`，即可用偵測的拍點安排照片。
+拍點不足時會回報錯誤，並保留原本的輸出路徑狀態。
 目前使用邊緣延展背景，適合驗證照片解碼、對齊與影片輸出的串接。
 
 `encode-raw` 將連續且尺寸相同的 BGR24 畫格編碼為無聲 H.264 MP4，色彩標記為 BT.709。
