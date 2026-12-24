@@ -1189,11 +1189,12 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 let playing = self.player.is_playing();
                 let button = egui::Button::new(if playing { "⏸ 暫停" } else { "▶ 播放" });
-                let hover = "播放目前的片段，右側會跟著音樂即時換照片（空白鍵）";
+                let hover = "播放目前的片段，右側會跟著音樂即時換照片（空白鍵）；\n在畫面上點一下就暫停，並跳到那張照片";
                 if ui.add_enabled(self.player.is_ready(), button).on_hover_text(hover).clicked() {
                     self.toggle_music();
                 }
-                if ui.add_enabled(self.player.is_open(), egui::Button::new("⏹ 停止")).clicked() {
+                let stop = ui.add_enabled(self.player.is_open(), egui::Button::new("⏹ 停止"));
+                if stop.on_hover_text("停止並回到開頭，下次播放從頭開始").clicked() {
                     self.player.stop();
                 }
                 self.beat_icon(ui, &music);
@@ -1222,43 +1223,60 @@ impl App {
                     self.analyse_again();
                 }
             });
-            if let Some(need) = self.document.need() {
-                if need.fits < need.photos {
+            // 鋪滿整首時照片一定剛好放完，不必提醒。
+            let strict = self.document.setup.uniform || !self.document.setup.fit;
+            if let Some(need) = self.document.need().filter(|_| strict) {
+                let (photos, fits, seconds) = (need.photos, need.fits, need.seconds);
+                let have = music.duration;
+                if fits < photos {
                     let text = format!(
-                        "⚠ 音樂只有 {:.2} 秒，放得下 {} 張，剩下 {} 張會用不到（需要 {:.2} 秒）。",
-                        music.duration,
-                        need.fits,
-                        need.photos - need.fits,
-                        need.seconds
+                        "⚠ 音樂只有 {have:.2} 秒，放得下 {fits} 張，剩下 {} 張會用不到（需要 {seconds:.2} 秒）。\
+                         按「重新選取片段…」勾選「固定長度」，就能用推薦的長度框選。",
+                        photos - fits
                     );
                     ui.colored_label(ui.visuals().warn_fg_color, text);
+                } else {
+                    let rest = have - seconds;
+                    let rest = if rest > 0.05 { format!("，尾巴多 {rest:.2} 秒") } else { String::new() };
+                    ui.weak(format!("✓ 音樂 {have:.2} 秒夠放完 {photos} 張（需要 {seconds:.2} 秒{rest}）"));
                 }
             }
         });
     }
 
+    /// 跟著拍子彈起再衰減的音波。沒在播放時以較小的灰色幅度示意速度，暫停就停在原地。
     fn beat_icon(&self, ui: &mut Ui, music: &Music) {
+        const BARS: [f32; 6] = [0.40, 0.72, 1.0, 0.80, 0.55, 0.34];
         let playing = self.player.is_playing();
-        let bpm = if self.document.bpm_hint > 0.0 { self.document.bpm_hint } else { music.bpm };
-        let step = 60.0 / bpm.max(1.0);
-        let time = if self.player.is_open() { self.player.position() } else { ui.input(|input| input.time) };
-        let next = music.beats.partition_point(|&beat| beat <= time);
-        let tracked = (bpm - music.bpm).abs() < 0.06 && next > 0 && next < music.beats.len() && self.player.is_open();
-        let age = if tracked {
-            (time - music.beats[next - 1]) / (music.beats[next] - music.beats[next - 1])
-        } else {
-            (time / step).fract()
-        };
-        let pulse = (-4.0 * age).exp() as f32 * if playing { 1.0 } else { 0.35 };
-        let color = if playing { CYAN } else { ui.visuals().weak_text_color() };
-        let (rect, _) = ui.allocate_exact_size(vec2(26.0, 20.0), Sense::hover());
-        for (index, share) in [0.45_f32, 0.8, 1.0, 0.7, 0.5].into_iter().enumerate() {
-            let half = 2.0 + 8.0 * share * pulse;
-            let x = rect.left() + 3.0 + index as f32 * 5.0;
-            ui.painter().vline(x, rect.center().y - half..=rect.center().y + half, Stroke::new(3.0, color));
+        let idle = !self.player.is_open();
+        let (mut beat, mut pulse) = (0, 0.0);
+        if playing || idle {
+            let time = if playing { self.player.position() } else { ui.input(|input| input.time) };
+            let bpm = if self.document.bpm_hint > 0.0 { self.document.bpm_hint } else { music.bpm };
+            let next = music.beats.partition_point(|&beat| beat <= time);
+            let tracked = playing && (bpm - music.bpm).abs() < 0.06 && (1..music.beats.len()).contains(&next);
+            let beats = if tracked {
+                let (last, next_beat) = (music.beats[next - 1], music.beats[next]);
+                (next - 1) as f64 + (time - last) / (next_beat - last)
+            } else {
+                time * bpm / 60.0
+            };
+            beat = beats as usize;
+            pulse = (-4.0 * beats.fract()).exp() as f32;
         }
-        if !self.player.is_open() {
-            ui.ctx().request_repaint_after(Duration::from_millis(50));
+        let strength = pulse * if playing { 0.78 } else { 0.34 };
+        let color = if playing { AMBER } else { ui.visuals().weak_text_color() };
+        let (area, _) = ui.allocate_exact_size(vec2(52.0, 28.0), Sense::hover());
+        let step = area.width() / BARS.len() as f32;
+        for index in 0..BARS.len() {
+            // 奇偶拍左右相反，連續的拍子看起來才有變化。
+            let share = BARS[if beat % 2 == 0 { index } else { BARS.len() - 1 - index }];
+            let height = (0.16 + (0.10 + strength) * share).min(1.0) * area.height();
+            let center = pos2(area.left() + (index as f32 + 0.5) * step, area.center().y);
+            ui.painter().rect_filled(Rect::from_center_size(center, vec2(4.8, height)), 2.4, color);
+        }
+        if idle {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
         }
     }
 
