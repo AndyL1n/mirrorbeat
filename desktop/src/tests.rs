@@ -2,10 +2,11 @@
 //!
 //! 設定 MIRRORBEAT_SHOTS 資料夾時會把畫面存成 PNG，方便檢查版面。
 
+mod photos;
 mod youtube;
 
 use crate::{app::App, settings::Settings};
-use eframe::egui::{Key, Modifiers, Pos2, ViewportCommand, ViewportEvent, ViewportId};
+use eframe::egui::{vec2, Key, Modifiers, Pos2, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::{kittest::Queryable, Harness};
 use mirrorbeat::{alignment::Size, project};
 use std::{
@@ -77,6 +78,7 @@ fn window(folder: &Folder) -> Window {
     Harness::builder()
         .with_size([1280.0, 860.0])
         .with_max_steps(4)
+        .with_step_dt(1.0 / 60.0)
         .allow_missing_glyphs()
         .with_context_setup(crate::use_system_font)
         .build_eframe(|creation| App::new(&creation.egui_ctx, settings, Vec::new()))
@@ -176,7 +178,7 @@ fn edits_previews_and_exports_a_video() {
     // 拖曳成品中的主體，復原後要回到原位。
     let before = window.state().document().setup.target;
     let center = window.state().output_center();
-    drag(&mut window, center, center + eframe::egui::vec2(30.0, 24.0));
+    drag(&mut window, center, center + vec2(30.0, 24.0));
     let after = window.state().document().setup.target;
     assert!(after.x > before.x && after.y > before.y && after.radius == before.radius, "{after:?}");
     window.key_press_modifiers(Modifiers::COMMAND, Key::Z);

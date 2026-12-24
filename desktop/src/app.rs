@@ -1,9 +1,12 @@
 //! 主視窗：左邊照片，右上釘住的雙預覽，右下可捲動的設定。
 
+mod layout;
+mod photos;
 mod project;
 mod youtube;
 
 use self::{
+    photos::List,
     project::{is_project, Next, Storage},
     youtube::Import,
 };
@@ -125,6 +128,7 @@ pub struct App {
     storage: Storage,
     current: usize,
     selected: BTreeSet<usize>,
+    list: List,
     autosort: bool,
     review_only: bool,
     picking: bool,
@@ -135,7 +139,10 @@ pub struct App {
     output_view: Option<Drawn>,
     layers: Option<(Size, Size, Layers)>,
     fonts: Option<Vec<String>>,
-    split: f32,
+    /// 雙預覽的分隔線；None 是依長寬比自動分配。
+    split: Option<f32>,
+    /// 設定區上次畫出來的高度，自動決定預覽高度時要用。
+    page_height: f32,
     player: Player,
     /// 已經送去解碼、準備播放的片段。
     sound: Option<Arc<PathBuf>>,
@@ -244,6 +251,7 @@ impl App {
             storage: Storage::default(),
             current: 0,
             selected: BTreeSet::new(),
+            list: List::default(),
             autosort: true,
             review_only: false,
             picking: false,
@@ -254,7 +262,8 @@ impl App {
             output_view: None,
             layers: None,
             fonts: None,
-            split: 0.5,
+            split: None,
+            page_height: 0.0,
             player: Player::default(),
             sound: None,
             live: None,
@@ -350,10 +359,12 @@ impl App {
                     let mut items = self.document.items.iter_mut();
                     if let Some(item) = items.find(|item| Arc::ptr_eq(&item.photo.path, &path)) {
                         item.found = Some(found);
-                        let text = format!("已定位 {}", item.photo.name);
+                        let Circle { x, y, radius } = found.circle;
+                        let text = format!("已定位 {}：圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px", item.photo.name);
                         self.say(text);
                     }
                 }
+                Message::Detected(results) => self.use_detected(results),
                 Message::Encoders(report) => {
                     self.probing = false;
                     self.encoders = Some(report);
@@ -399,13 +410,15 @@ impl App {
         self.busy = None;
         let count = photos.len();
         let first = self.document.items.len();
-        for loaded in photos {
-            let item = self.item(loaded);
-            self.document.items.push(item);
-        }
-        if self.autosort {
-            self.document.sort_by_time();
-        }
+        self.keep_selection(|app| {
+            for loaded in photos {
+                let item = app.item(loaded);
+                app.document.items.push(item);
+            }
+            if app.autosort {
+                app.document.sort_by_time();
+            }
+        });
         if first == 0 {
             self.select(0);
         }
@@ -416,7 +429,7 @@ impl App {
     fn mention_doubtful(&mut self) {
         let doubtful = self.document.items.iter().filter(|item| item.needs_review()).count();
         if doubtful > 0 {
-            self.say(format!("有 {doubtful} 張偵測信心偏低，按 F3 逐張檢查，沒問題就按 F4"));
+            self.say(format!("有 {doubtful} 張的主體需要檢查，按 F3 逐張看，沒問題就按 F4"));
         }
     }
 
@@ -459,12 +472,6 @@ impl App {
     }
 
     // ------------------------------------------------------------ 動作
-
-    fn select(&mut self, index: usize) {
-        self.current = index;
-        self.selected = BTreeSet::from([index]);
-        self.picking = false;
-    }
 
     pub fn open_files(&mut self, files: Vec<PathBuf>) {
         if self.busy.is_some() {
@@ -627,87 +634,54 @@ impl App {
     }
 
     fn undo(&mut self, forward: bool) {
-        let step = if forward {
-            self.history.redo(&mut self.document)
-        } else {
-            self.history.undo(&mut self.document)
-        };
+        let before = self.document.items.clone();
+        let step = self.keep_selection(|app| {
+            if forward {
+                app.history.redo(&mut app.document)
+            } else {
+                app.history.undo(&mut app.document)
+            }
+        });
         if let Some(name) = step {
             self.status = format!("已{}：{name}", if forward { "重做" } else { "復原" });
-            self.after_change_of_items();
-        }
-    }
-
-    fn after_change_of_items(&mut self) {
-        self.current = self.current.min(self.document.items.len().saturating_sub(1));
-        self.selected.retain(|&index| index < self.document.items.len());
-        if self.selected.is_empty() && !self.document.items.is_empty() {
-            self.selected.insert(self.current);
-        }
-    }
-
-    fn remove_selected(&mut self) {
-        let mut index = 0;
-        self.document.items.retain(|_| {
-            index += 1;
-            !self.selected.contains(&(index - 1))
-        });
-        self.current = self.selected.first().copied().unwrap_or(0);
-        self.selected.clear();
-        self.after_change_of_items();
-    }
-
-    fn next_review(&mut self) -> bool {
-        let count = self.document.items.len();
-        let next = (1..=count)
-            .map(|step| (self.current + step) % count)
-            .find(|&index| self.document.items[index].needs_review());
-        match next {
-            Some(index) => self.select(index),
-            None => {
-                self.review_only = false;
-                self.status = "沒有需檢查的照片".into();
-            }
-        }
-        next.is_some()
-    }
-
-    fn mark_ok(&mut self) {
-        if let Some(item) = self.document.items.get_mut(self.current).filter(|item| item.needs_review()) {
-            if let Some(found) = &mut item.found {
-                found.confidence = 1.0;
-            }
-            self.next_review();
+            self.show_change(&before);
         }
     }
 
     fn shortcuts(&mut self, ui: &Ui, frame: &eframe::Frame) {
+        if egui::DragAndDrop::has_any_payload(ui.ctx()) {
+            return; // 照片拖到一半時不能換掉選取的照片。
+        }
         let typing = ui.ctx().egui_wants_keyboard_input();
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+        // 正在輸入數字或文字時也一樣復原整個專案，而不是只復原那一格。
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
+            self.undo(true);
+        } else if pressed(Modifiers::COMMAND, Key::Z) {
+            self.undo(false);
+        }
         if !typing {
-            if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
-                self.undo(true);
-            } else if pressed(Modifiers::COMMAND, Key::Z) {
-                self.undo(false);
-            }
             if pressed(Modifiers::NONE, Key::Delete) {
                 self.remove_selected();
             }
             if pressed(Modifiers::NONE, Key::Space) {
                 self.toggle_music();
             }
-            if pressed(Modifiers::NONE, Key::ArrowDown) && self.current + 1 < self.document.items.len() {
-                self.select(self.current + 1);
-            }
-            if pressed(Modifiers::NONE, Key::ArrowUp) && self.current > 0 {
-                self.select(self.current - 1);
-            }
+            self.photo_shortcuts(ui);
         }
         if pressed(Modifiers::NONE, Key::F3) {
             self.next_review();
         }
         if pressed(Modifiers::NONE, Key::F4) {
             self.mark_ok();
+        }
+        if pressed(Modifiers::COMMAND, Key::B) {
+            self.toggle_library();
+        }
+        for (index, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4].into_iter().enumerate() {
+            if pressed(Modifiers::COMMAND, key) {
+                self.set_view(index);
+            }
         }
         if pressed(Modifiers::COMMAND, Key::E) {
             self.export(frame);
@@ -724,224 +698,22 @@ impl App {
         }
     }
 
-    // ------------------------------------------------------------ 照片清單
-
-    fn photo_panel(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
-        ui.horizontal(|ui| {
-            let count = self.document.items.len();
-            let skipped = count - self.document.active().count();
-            let mut title = format!("照片　{count} 張");
-            if skipped > 0 {
-                title += &format!("（{skipped} 張不輸出）");
-            }
-            ui.label(RichText::new(title).strong());
-        });
-        let doubtful = self.document.items.iter().filter(|item| item.needs_review()).count();
-        if doubtful > 0 {
-            ui.horizontal_wrapped(|ui| {
-                ui.toggle_value(&mut self.review_only, format!("⚠ 需檢查 {doubtful} 張"))
-                    .on_hover_text("只列出自動偵測信心偏低的照片");
-                if ui.button("下一張").on_hover_text("跳到下一張需檢查的照片（F3）").clicked() {
-                    self.next_review();
-                }
-                if ui.button("✓ 沒問題").on_hover_text("這張的圓沒問題，跳到下一張（F4）").clicked() {
-                    self.mark_ok();
-                }
-            });
-        } else {
-            self.review_only = false;
-        }
-        egui::Panel::bottom("photo-actions").show_separator_line(false).show(ui, |ui| {
-            self.photo_actions(ui, frame);
-        });
-        egui::CentralPanel::no_frame().show(ui, |ui| {
-            if self.document.items.is_empty() {
-                ui.centered_and_justified(|ui| ui.weak("把照片或音樂拖進視窗，\n或按「加入照片…」"));
-                return;
-            }
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.photo_rows(ui));
-        });
-    }
-
-    fn photo_rows(&mut self, ui: &mut Ui) {
-        const HEIGHT: f32 = 72.0;
-        let mut dropped = None;
-        for index in 0..self.document.items.len() {
-            let item = &self.document.items[index];
-            if self.review_only && !item.needs_review() && index != self.current {
-                continue;
-            }
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::click_and_drag());
-            if ui.is_rect_visible(rect) {
-                let visuals = ui.visuals();
-                let chosen = self.selected.contains(&index);
-                if chosen {
-                    ui.painter().rect_filled(rect, 4.0, visuals.selection.bg_fill.gamma_multiply(0.55));
-                } else if response.hovered() {
-                    ui.painter().rect_filled(rect, 4.0, visuals.widgets.hovered.weak_bg_fill);
-                }
-                let box_area = Rect::from_min_size(rect.min + vec2(4.0, 4.0), vec2(64.0, HEIGHT - 8.0));
-                let (shown, _) = fit(box_area, item.photo.size);
-                let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                let tint = if item.skip { Color32::from_gray(90) } else { Color32::WHITE };
-                ui.painter().image(item.photo.thumbnail.id(), shown, whole, tint);
-                let color = if item.skip { visuals.weak_text_color() } else { visuals.text_color() };
-                let left = rect.left() + 76.0;
-                let painter = ui.painter_at(rect);
-                let line = |row: f32, text: String, size: f32, color: Color32| {
-                    let position = pos2(left, rect.top() + 14.0 + row * 20.0);
-                    painter.text(position, Align2::LEFT_CENTER, text, FontId::proportional(size), color);
-                };
-                line(0.0, format!("{}. {}", index + 1, item.photo.name), 13.5, color);
-                let taken = item.photo.taken.map_or_else(
-                    || "時間未知".into(),
-                    |(time, source)| {
-                        let time = time.format("%Y-%m-%d %H:%M:%S");
-                        match source {
-                            photo::TimeSource::Taken => time.to_string(),
-                            other => format!("{time}（{}）", other.label()),
-                        }
-                    },
-                );
-                line(1.0, taken, 12.0, visuals.weak_text_color());
-                let (mut mark, color) = match item.found {
-                    None => ("找不到主體，請手動指定".to_owned(), visuals.error_fg_color),
-                    Some(_) if item.needs_review() => ("⚠ 請檢查".into(), visuals.warn_fg_color),
-                    Some(found) => (format!("✓ 半徑 {:.0}px", found.circle.radius), visuals.weak_text_color()),
-                };
-                if item.hold > 0 {
-                    mark += &format!("　停 {} 拍", item.hold);
-                }
-                if item.skip {
-                    mark += "　不輸出";
-                }
-                line(2.0, mark, 12.0, color);
-            }
-            if response.clicked() {
-                let modifiers = ui.input(|input| input.modifiers);
-                if modifiers.shift {
-                    let (first, last) = (self.current.min(index), self.current.max(index));
-                    self.selected = (first..=last).collect();
-                } else if modifiers.command {
-                    if !self.selected.remove(&index) {
-                        self.selected.insert(index);
-                    }
-                    self.current = index;
-                } else {
-                    self.select(index);
-                }
-                self.player.stop();
-            }
-            if !self.review_only {
-                response.dnd_set_drag_payload(index);
-                if let (Some(_), Some(pointer)) =
-                    (response.dnd_hover_payload::<usize>(), ui.input(|input| input.pointer.interact_pos()))
-                {
-                    let after = pointer.y > rect.center().y;
-                    let y = if after { rect.bottom() } else { rect.top() };
-                    ui.painter().hline(rect.x_range(), y, Stroke::new(2.5, CYAN));
-                    if let Some(from) = response.dnd_release_payload::<usize>() {
-                        dropped = Some((*from, index + usize::from(after)));
-                    }
-                }
-            }
-        }
-        if let Some((from, to)) = dropped {
-            let moving: BTreeSet<usize> =
-                if self.selected.contains(&from) { self.selected.clone() } else { BTreeSet::from([from]) };
-            let before = moving.iter().filter(|&&index| index < to).count();
-            let mut index = 0;
-            let (moved, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.document.items)
-                .into_iter()
-                .partition(|_| {
-                    index += 1;
-                    moving.contains(&(index - 1))
-                });
-            let place = to - before;
-            self.current = place;
-            self.selected = (place..place + moved.len()).collect();
-            rest.splice(place..place, moved);
-            self.document.items = rest;
-        }
-    }
-
-    fn photo_actions(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
-        ui.add_space(4.0);
-        ui.add_enabled_ui(!self.selected.is_empty() && !self.document.items.is_empty(), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let title = ui.label("選取的照片").id;
-                let first = self.selected.first().and_then(|&index| self.document.items.get(index));
-                let (mut hold, mut skip) = first.map_or((0, false), |item| (item.hold, item.skip));
-                let field = egui::DragValue::new(&mut hold)
-                    .range(0..=64)
-                    .speed(0.05)
-                    .custom_formatter(|value, _| {
-                        if value < 1.0 { "預設拍數".into() } else { format!("停 {value} 拍") }
-                    });
-                let held = ui.add(field).labelled_by(title).on_hover_text("這幾張各停幾拍；調到 0 就是跟著「每張幾拍」").changed();
-                let skipped = ui
-                    .checkbox(&mut skip, "不輸出")
-                    .on_hover_text("暫時排除，不會出現在影片裡，但照片和定位都留著")
-                    .changed();
-                for &index in &self.selected {
-                    if let Some(item) = self.document.items.get_mut(index) {
-                        if held {
-                            item.hold = hold;
-                        }
-                        if skipped {
-                            item.skip = skip;
-                        }
-                    }
-                }
-            });
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("加入照片…").clicked() {
-                let files = rfd::FileDialog::new()
-                    .set_parent(frame)
-                    .add_filter("照片", &photo::EXTENSIONS)
-                    .pick_files();
-                self.open_files(files.unwrap_or_default());
-            }
-            let some = !self.document.items.is_empty();
-            if ui.add_enabled(some, egui::Button::new("移除")).on_hover_text("移除選取的照片（Delete）").clicked() {
-                self.remove_selected();
-            }
-            if ui.add_enabled(some, egui::Button::new("清空")).clicked() {
-                self.document.items.clear();
-                self.after_change_of_items();
-            }
-            if ui.add_enabled(some, egui::Button::new("依拍照時間排序")).clicked() {
-                self.document.sort_by_time();
-            }
-            ui.checkbox(&mut self.autosort, "加入時排序");
-        });
-        ui.add_space(4.0);
-    }
-
     // ------------------------------------------------------------ 預覽
 
     fn previews(&mut self, ui: &mut Ui) {
         let area = ui.available_rect_before_wrap();
         ui.advance_cursor_after_rect(area);
-        let divider = area.left() + area.width() * self.split;
+        let divider = area.left() + area.width() * self.preview_split();
         let handle = Rect::from_center_size(pos2(divider, area.center().y), vec2(9.0, area.height()));
         let left = Rect::from_min_max(area.min, pos2(handle.left(), area.bottom()));
         let right = Rect::from_min_max(pos2(handle.right(), area.top()), area.max);
-        let grip = ui.interact(handle, ui.scope_id().with("split"), Sense::click_and_drag());
+        let grip = layout::grip(ui, handle, "兩個預覽的分隔").on_hover_text("左右拖曳可調整兩邊的大小，雙擊恢復自動分配");
         if let Some(pointer) = grip.interact_pointer_pos().filter(|_| grip.dragged()) {
-            self.split = ((pointer.x - area.left()) / area.width()).clamp(0.2, 0.8);
+            self.split = Some(((pointer.x - area.left()) / area.width()).clamp(0.2, 0.8));
         }
         if grip.double_clicked() {
-            self.split = 0.5;
+            self.split = None;
         }
-        let active = grip.hovered() || grip.dragged();
-        if active {
-            ui.set_cursor_icon(CursorIcon::ResizeHorizontal);
-        }
-        let color = if active { CYAN } else { ui.visuals().weak_text_color() };
-        ui.painter().vline(divider, area.center().y - 18.0..=area.center().y + 18.0, Stroke::new(3.0, color));
 
         let playing = self.update_live();
         let mut wanted = Vec::new();
@@ -1247,8 +1019,8 @@ impl App {
     /// 播放中就把排程準備好；回傳現在要不要顯示即時畫面。
     fn update_live(&mut self) -> bool {
         if self.player.settle() || !self.player.is_playing() {
-            if let Some(live) = self.live.take() {
-                // 停下來時選到剛才那張，方便直接調整。
+            if let Some(live) = self.live.take().filter(|_| self.player.is_open()) {
+                // 暫停時選到剛才那張，方便直接調整；按停止或播完就留在原本那張。
                 let photo = &live.items[live.photo].photo;
                 let index = self.document.items.iter().position(|item| Arc::ptr_eq(&item.photo, photo));
                 if let Some(index) = index {
@@ -1360,8 +1132,7 @@ impl App {
             ui.add_enabled_ui(self.current < self.document.items.len(), |ui| {
                 ui.horizontal(|ui| {
                     if ui.button("重新偵測這張").clicked() {
-                        let path = self.document.items[self.current].photo.path.clone();
-                        tasks::detect_one(self.outbox.clone(), path);
+                        self.detect_again(&BTreeSet::from([self.current]));
                     }
                     ui.toggle_value(&mut self.picking, "點選主體位置")
                         .on_hover_text("按下後在左側照片點一下主體中心，會自動吸附到圓形邊緣");
@@ -1755,6 +1526,19 @@ impl App {
         }
     }
 
+    fn pick_ffmpeg(&mut self, frame: &eframe::Frame) {
+        let file = rfd::FileDialog::new().set_parent(frame).add_filter("ffmpeg", &["exe"]).pick_file();
+        if let Some(file) = file {
+            self.say(format!("FFmpeg：{}", file.display()));
+            self.settings.ffmpeg = Some(file.clone());
+            self.save_settings();
+            self.ffmpeg = Some(file);
+            self.sound = None;
+            self.encoders = None;
+            self.find_encoders();
+        }
+    }
+
     fn settings_dialog(&mut self, frame: &eframe::Frame) {
         let context = self.context.clone();
         let mut close = false;
@@ -1771,14 +1555,7 @@ impl App {
                 None => ui.colored_label(ui.visuals().warn_fg_color, "找不到，請指定 ffmpeg.exe 的位置"),
             };
             if ui.button("指定位置…").clicked() {
-                let file = rfd::FileDialog::new().set_parent(frame).add_filter("ffmpeg", &["exe"]).pick_file();
-                if let Some(file) = file {
-                    self.settings.ffmpeg = Some(file.clone());
-                    self.ffmpeg = Some(file);
-                    self.sound = None;
-                    self.encoders = None;
-                    self.find_encoders();
-                }
+                self.pick_ffmpeg(frame);
             }
             ui.add_space(8.0);
             self.yt_dlp_setting(ui, frame);
@@ -1837,15 +1614,28 @@ fn style_row(ui: &mut Ui, id: &str, style: &mut overlay::Style, fonts: &mut Opti
     menu.response.labelled_by(title);
 }
 
-/// 用檔案總管或預設的播放器開啟輸出好的影片。
+/// 用預設的程式開啟檔案，或開啟所在的資料夾並選到它。
+#[cfg(windows)]
 fn open_with_system(path: &Path, folder: bool) {
-    let Some(root) = std::env::var_os("SystemRoot").filter(|_| cfg!(windows)) else {
+    use std::os::windows::process::CommandExt;
+    let Some(root) = std::env::var_os("SystemRoot") else {
         return;
     };
     let mut command = std::process::Command::new(Path::new(&root).join("explorer.exe"));
-    let target = if folder { path.parent().unwrap_or(path) } else { path };
-    let _ = command.arg(target).spawn();
+    if folder {
+        // 檔案總管只認得整段寫在一起的參數，標準的引號規則會讓它開到別的地方。
+        let mut target = std::ffi::OsString::from("/select,\"");
+        target.push(path);
+        target.push("\"");
+        command.raw_arg(target);
+    } else {
+        command.arg(path);
+    }
+    let _ = command.spawn();
 }
+
+#[cfg(not(windows))]
+fn open_with_system(_: &Path, _: bool) {}
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -1906,20 +1696,11 @@ impl eframe::App for App {
             });
             ui.add_space(4.0);
         });
-        egui::Panel::left("photos")
-            .resizable(true)
-            .default_size(320.0)
-            .size_range(200.0..=640.0)
-            .show(ui, |ui| self.photo_panel(ui, frame));
+        self.left_side(ui, frame);
         egui::CentralPanel::default().show(ui, |ui| {
-            let height = ui.available_height();
-            egui::Panel::top("previews")
-                .resizable(true)
-                .default_size((height * 0.55).max(220.0))
-                .size_range(180.0..=(height - 100.0).max(200.0))
-                .show(ui, |ui| self.previews(ui));
+            self.pinned_previews(ui);
             egui::CentralPanel::no_frame().show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                let page = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     ui.add_space(6.0);
                     self.music_section(ui, frame);
                     self.subject_section(ui);
@@ -1935,6 +1716,7 @@ impl eframe::App for App {
                         });
                     }
                 });
+                self.page_height = page.content_size.y;
             });
         });
         self.dialogs(frame);

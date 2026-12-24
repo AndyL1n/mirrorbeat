@@ -72,6 +72,8 @@ pub enum Message {
     Clip(Clip),
     Sound(Arc<PathBuf>, Result<Sound, String>),
     Found(Arc<PathBuf>, Found),
+    /// 重新偵測的結果；None 是找不到。
+    Detected(Vec<(Arc<PathBuf>, Option<Found>)>),
     Encoders(Report),
     Exported(PathBuf),
     /// 進行中的工作失敗或取消。
@@ -109,6 +111,21 @@ fn name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
+/// 一張四千八百萬像素的照片解開就要一百多 MB，同時處理太多會吃光記憶體。
+fn photo_pool() -> Result<rayon::ThreadPool, String> {
+    let workers = thread::available_parallelism().map_or(4, |count| count.get()).min(8);
+    rayon::ThreadPoolBuilder::new().num_threads(workers).build().map_err(|error| error.to_string())
+}
+
+/// 從候選中選出每張的主體。
+fn agree(outbox: &Outbox, candidates: &[Vec<detect::Candidate>]) -> Vec<Option<Found>> {
+    let (found, usual) = detect::agree(candidates);
+    if let (Some(usual), 2..) = (usual, candidates.len()) {
+        outbox.send(Message::Log(format!("整組共識：主體半徑約佔畫面短邊 {:.1}%", usual * 100.0)));
+    }
+    found
+}
+
 /// 讀取照片並做縮圖，還沒有主體圓的順便偵測。第二個是讀不出來的檔案與原因。
 fn read_photos(
     outbox: &Outbox,
@@ -134,10 +151,7 @@ fn read_photos(
         let taken = capture_time(&entry.path).ok();
         Ok((candidates, Loaded { entry, size, taken, thumbnail }))
     };
-    // 一張四千八百萬像素的照片解開就要一百多 MB，同時處理太多會吃光記憶體。
-    let workers = thread::available_parallelism().map_or(4, |count| count.get()).min(8);
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().map_err(|error| error.to_string())?;
-    let results: Vec<_> = pool.install(|| entries.into_par_iter().map(load).collect());
+    let results: Vec<_> = photo_pool()?.install(|| entries.into_par_iter().map(load).collect());
     if cancel.load(Ordering::Relaxed) {
         return Err(mirrorbeat::CANCELLED.into());
     }
@@ -152,7 +166,7 @@ fn read_photos(
         }
     }
     let unknown = photos.iter_mut().filter(|photo: &&mut Loaded| photo.entry.found.is_none());
-    for (photo, found) in unknown.zip(detect::agree(&candidates).0) {
+    for (photo, found) in unknown.zip(agree(outbox, &candidates)) {
         photo.entry.found = found;
     }
     Ok((photos, failed))
@@ -245,15 +259,30 @@ pub fn detect_near(outbox: Outbox, path: Arc<PathBuf>, point: (f64, f64), usual:
     });
 }
 
-/// 重新偵測一張照片。
-pub fn detect_one(outbox: Outbox, path: Arc<PathBuf>) {
-    thread::spawn(move || {
-        let found = open_photo(&path).map(|photo| detect::agree(&[detect::whole_photo(&photo)]).0);
-        outbox.send(match found.as_deref() {
-            Ok([Some(found)]) => Message::Found(path, *found),
-            Ok(_) => Message::Notice("找不到主體，請用「點選主體位置」指定".into()),
-            Err(error) => Message::Notice(format!("偵測失敗：{error}")),
-        });
+/// 重新偵測照片；好幾張的話以整組共同的半徑互相校正。
+pub fn detect_again(outbox: Outbox, photos: Vec<(Arc<PathBuf>, String)>, cancel: Arc<AtomicBool>) {
+    spawn(outbox, move |outbox| {
+        let total = photos.len();
+        let done = AtomicU64::new(0);
+        let search = |(path, name): &(Arc<PathBuf>, String)| {
+            if cancel.load(Ordering::Relaxed) {
+                return Vec::new();
+            }
+            let candidates = open_photo(path).map(|photo| detect::whole_photo(&photo));
+            let count = done.fetch_add(1, Ordering::Relaxed) + 1;
+            outbox.send(Message::Stage(format!("偵測 {count} / {total}：{name}")));
+            outbox.send(Message::Progress(count as f32 / total as f32));
+            candidates.unwrap_or_else(|error| {
+                outbox.send(Message::Log(format!("讀取失敗 {name}：{error}")));
+                Vec::new()
+            })
+        };
+        let candidates: Vec<_> = photo_pool()?.install(|| photos.par_iter().map(search).collect());
+        if cancel.load(Ordering::Relaxed) {
+            return Err(mirrorbeat::CANCELLED.into());
+        }
+        let found = agree(outbox, &candidates);
+        Ok(Message::Detected(photos.into_iter().map(|(path, _)| path).zip(found).collect()))
     });
 }
 

@@ -15,6 +15,13 @@ pub struct Settings {
     pub gpu: bool,
     /// 存檔時把照片與音樂一起複製到專案旁邊。
     pub bundle: bool,
+    /// 照片清單的檢視方式，是 app::photos::VIEWS 裡的代號。
+    pub photo_view: String,
+    /// 左側的素材庫面板有沒有展開。
+    pub library_open: bool,
+    pub library_width: f32,
+    /// 雙預覽的高度；0 是自動。
+    pub preview_height: f32,
 }
 
 const DEFAULT_NAME: &str = "yyyy_MM_dd_HH_mm";
@@ -39,6 +46,7 @@ impl Settings {
             .unwrap_or_default();
         let text = |key: &str| stored[key].as_str().filter(|text| !text.is_empty());
         let flag = |key: &str, standard| stored[key].as_bool().unwrap_or(standard);
+        let length = |key: &str, standard: f64| stored[key].as_f64().unwrap_or(standard).clamp(0.0, 10_000.0) as f32;
         Self {
             ffmpeg: text("ffmpeg").map(PathBuf::from),
             yt_dlp: text("yt_dlp").map(PathBuf::from),
@@ -46,6 +54,10 @@ impl Settings {
             fast: flag("fast_output", false),
             gpu: flag("gpu_output", false),
             bundle: flag("bundle_assets", true),
+            photo_view: text("library_view").unwrap_or("list").into(),
+            library_open: flag("library_open", true),
+            library_width: length("library_w", 380.0),
+            preview_height: length("preview_h", 0.0),
             folder,
         }
     }
@@ -61,6 +73,10 @@ impl Settings {
             "fast_output": self.fast,
             "gpu_output": self.gpu,
             "bundle_assets": self.bundle,
+            "library_view": self.photo_view,
+            "library_open": self.library_open,
+            "library_w": self.library_width,
+            "preview_h": self.preview_height,
         });
         fs::create_dir_all(folder)
             .and_then(|()| files::replace(&folder.join(FILE), format!("{data:#}").as_bytes()))

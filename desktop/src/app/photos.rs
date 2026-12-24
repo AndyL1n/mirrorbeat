@@ -1,0 +1,731 @@
+//! 左側的照片面板：四種檢視方式、選取、拖曳排序，與選取照片各自的設定。
+
+use super::{fit, open_with_system, App, CYAN};
+use crate::{
+    model::{Item, Photo},
+    tasks,
+};
+use eframe::egui::{
+    self, pos2, style::ScrollAnimation, vec2, Align2, Color32, DragAndDrop, FontId, Galley, Id, Key, LayerId,
+    Modifiers, Order, PointerButton, Pos2, Rect, RichText, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+};
+use mirrorbeat::{detect::Found, photo};
+use std::{
+    collections::{BTreeSet, HashMap},
+    ops::Range,
+    path::PathBuf,
+    sync::Arc,
+};
+
+/// 照片清單的一種檢視方式。
+pub(super) struct View {
+    /// 存進設定的代號。
+    code: &'static str,
+    pub name: &'static str,
+    /// 縮圖的邊長。
+    side: f32,
+    /// 由左到右排成格子，文字放在縮圖下面。
+    grid: bool,
+}
+
+/// 依序對應 Ctrl+1 到 Ctrl+4。
+pub(super) static VIEWS: [View; 4] = [
+    View { code: "list", name: "詳細清單", side: 110.0, grid: false },
+    View { code: "compact", name: "精簡清單", side: 34.0, grid: false },
+    View { code: "grid_s", name: "小縮圖", side: 84.0, grid: true },
+    View { code: "grid_l", name: "大縮圖", side: 150.0, grid: true },
+];
+
+/// 照片清單在畫面上的狀態。
+#[derive(Default)]
+pub(super) struct List {
+    /// 按住 Shift 選一整段時的起點。
+    anchor: usize,
+    /// 目前這張換了，要捲到看得見。
+    reveal: bool,
+    /// 上次畫出來時一列幾張、一頁幾列，方向鍵用。
+    columns: usize,
+    rows: usize,
+}
+
+/// 拖曳中的是照片清單選取的照片。
+struct Moving;
+
+/// 各張照片排在哪裡。座標從內容的左上角算起。
+struct Grid {
+    count: usize,
+    columns: usize,
+    cell: Vec2,
+    /// 排成格子時插入線是直的。
+    upright: bool,
+}
+
+impl Grid {
+    fn new(view: &View, width: f32, count: usize) -> Self {
+        let (columns, height) = if view.grid {
+            ((width / (view.side + 12.0)) as usize, view.side + 30.0)
+        } else {
+            (1, view.side + 8.0)
+        };
+        let columns = columns.max(1);
+        Self {
+            count,
+            columns,
+            cell: vec2(width / columns as f32, height),
+            upright: view.grid,
+        }
+    }
+
+    fn height(&self) -> f32 {
+        self.count.div_ceil(self.columns) as f32 * self.cell.y
+    }
+
+    fn cell(&self, place: usize) -> Rect {
+        let corner = vec2((place % self.columns) as f32, (place / self.columns) as f32) * self.cell;
+        Rect::from_min_size(corner.to_pos2(), self.cell)
+    }
+
+    /// 這段高度裡看得到的照片。
+    fn visible(&self, top: f32, bottom: f32) -> Range<usize> {
+        let row = |y: f32| (y.max(0.0) / self.cell.y) as usize;
+        let end = ((row(bottom) + 1) * self.columns).min(self.count);
+        (row(top) * self.columns).min(end)..end
+    }
+
+    /// 在這裡放開時會插到第幾張之前，以及指示線的兩端。
+    fn slot(&self, point: Pos2) -> (usize, [Pos2; 2]) {
+        let Vec2 { x: width, y: height } = self.cell;
+        if !self.upright {
+            let slot = ((point.y / height).round().max(0.0) as usize).min(self.count);
+            let y = slot as f32 * height;
+            return (slot, [pos2(0.0, y), pos2(width, y)]);
+        }
+        let last = self.count.saturating_sub(1) / self.columns;
+        let row = (point.y.max(0.0) / height) as usize;
+        let column = if row > last { self.columns } else { (point.x / width).round().max(0.0) as usize };
+        let row = row.min(last);
+        let slot = (row * self.columns + column.min(self.columns)).min(self.count);
+        // 同一個位置在上一列的尾端與下一列的開頭都放得到，線畫在滑鼠這一列。
+        let x = (slot - row * self.columns) as f32 * width;
+        let top = row as f32 * height;
+        (slot, [pos2(x, top + 2.0), pos2(x, top + height - 2.0)])
+    }
+}
+
+fn taken(photo: &Photo) -> String {
+    let Some((time, source)) = photo.taken else {
+        return "時間未知".into();
+    };
+    let time = time.format("%Y-%m-%d %H:%M:%S");
+    match source {
+        photo::TimeSource::Taken => time.to_string(),
+        other => format!("{time}（{}）", other.label()),
+    }
+}
+
+/// 停幾拍與不輸出；都沒有設定就是空的。
+fn extra(item: &Item) -> String {
+    let mut text = String::new();
+    if item.hold > 0 {
+        text += &format!("　停 {} 拍", item.hold);
+    }
+    if item.skip {
+        text += "　不輸出";
+    }
+    text
+}
+
+/// 偵測結果：短記號與完整的說明。
+fn state(item: &Item) -> (&'static str, String) {
+    match item.found {
+        None => ("⚠", "⚠ 找不到主體，請手動指定".into()),
+        Some(_) if !item.is_sure() => ("⚠", "⚠ 請檢查".into()),
+        Some(found) => ("✓", format!("✓ 半徑 {:.0}px", found.circle.radius)),
+    }
+}
+
+/// 排好的一行字；放不下就截斷並加上「…」。
+fn line(ui: &Ui, text: String, size: f32, color: Color32, width: f32) -> Arc<Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, FontId::proportional(size), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    ui.painter().layout_job(job)
+}
+
+fn paint_picture(painter: &egui::Painter, area: Rect, item: &Item, tint: Color32) {
+    let (shown, _) = fit(area, item.photo.size);
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    painter.image(item.photo.thumbnail.id(), shown, whole, tint);
+}
+
+fn paint_item(ui: &Ui, area: Rect, number: usize, item: &Item, view: &View) {
+    let visuals = ui.visuals();
+    let faint = visuals.weak_text_color();
+    let color = if item.skip { faint } else { visuals.text_color() };
+    let (sign, status) = state(item);
+    let hue = match item.found {
+        _ if item.skip || item.is_sure() => faint,
+        None => visuals.error_fg_color,
+        Some(_) => visuals.warn_fg_color,
+    };
+    let picture = if view.grid {
+        Rect::from_center_size(pos2(area.center().x, area.top() + 4.0 + view.side / 2.0), Vec2::splat(view.side))
+    } else {
+        Rect::from_center_size(pos2(area.left() + 4.0 + view.side / 2.0, area.center().y), Vec2::splat(view.side))
+    };
+    paint_picture(ui.painter(), picture, item, if item.skip { Color32::from_gray(90) } else { Color32::WHITE });
+
+    let put = |text: &Arc<Galley>, x: f32, y: f32| {
+        ui.painter().galley(pos2(x, y - text.size().y / 2.0), text.clone(), color);
+    };
+    let name = format!("{number}. {}", item.photo.name);
+    let gap = 6.0;
+    if view.grid {
+        // 名稱太長時先截斷名稱，記號一定看得到。
+        let mark = line(ui, format!("{sign}{}", extra(item)), 12.0, hue, area.width() - 8.0);
+        let name = if view.side < 100.0 { format!("{number}.") } else { name };
+        let name = line(ui, name, 12.0, color, area.width() - 8.0 - gap - mark.size().x);
+        let left = area.center().x - (name.size().x + gap + mark.size().x) / 2.0;
+        let middle = (picture.bottom() + area.bottom()) / 2.0;
+        put(&name, left, middle);
+        put(&mark, left + name.size().x + gap, middle);
+        return;
+    }
+    let (left, right) = (picture.right() + 10.0, area.right() - 6.0);
+    let middle = area.center().y;
+    if view.side < 100.0 {
+        let mark = line(ui, format!("{sign}{}", extra(item)), 12.0, hue, right - left);
+        let name = line(ui, name, 13.0, color, right - left - gap - mark.size().x);
+        put(&name, left, middle);
+        put(&mark, right - mark.size().x, middle);
+    } else {
+        put(&line(ui, name, 13.5, color, right - left), left, middle - 22.0);
+        put(&line(ui, taken(&item.photo), 12.0, faint, right - left), left, middle);
+        put(&line(ui, status + &extra(item), 12.0, hue, right - left), left, middle + 22.0);
+    }
+}
+
+impl App {
+    // ------------------------------------------------------------ 選取
+
+    pub(super) fn select(&mut self, index: usize) {
+        self.current = index;
+        self.selected = BTreeSet::from([index]);
+        self.picking = false;
+        self.list.anchor = index;
+        self.list.reveal = true;
+    }
+
+    /// 從起點選到這張。add 是保留原本已經選取的照片。
+    fn select_to(&mut self, index: usize, add: bool) {
+        let ends = (self.list.anchor.min(index), self.list.anchor.max(index));
+        if !add {
+            self.selected.clear();
+        }
+        self.selected.extend(self.listed().into_iter().filter(|index| (ends.0..=ends.1).contains(index)));
+        self.current = index;
+        self.list.reveal = true;
+    }
+
+    pub(super) fn select_all(&mut self) {
+        self.selected = self.listed().into_iter().collect();
+    }
+
+    pub(super) fn after_change_of_items(&mut self) {
+        self.current = self.current.min(self.document.items.len().saturating_sub(1));
+        self.selected.retain(|&index| index < self.document.items.len());
+        if self.selected.is_empty() && !self.document.items.is_empty() {
+            self.selected.insert(self.current);
+        }
+        self.list.anchor = self.current;
+        self.list.reveal = true;
+    }
+
+    /// 照片增減或換了順序之後，目前這張和選取的照片仍然是同樣那幾張。
+    pub(super) fn keep_selection<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> T {
+        let photos = |app: &Self| -> Vec<Arc<Photo>> { app.document.items.iter().map(|item| item.photo.clone()).collect() };
+        let before = photos(self);
+        let result = change(self);
+        let after = photos(self);
+        if !before.iter().map(Arc::as_ptr).eq(after.iter().map(Arc::as_ptr)) {
+            let places: HashMap<_, _> = after.iter().map(Arc::as_ptr).zip(0..).collect();
+            let place = |index: usize| places.get(&Arc::as_ptr(before.get(index)?)).copied();
+            self.selected = self.selected.iter().filter_map(|&index| place(index)).collect();
+            self.current = place(self.current).unwrap_or(self.current);
+            self.after_change_of_items();
+        }
+        result
+    }
+
+    /// 只有一張照片變了或是回來了就跳到那張，才看得到復原了什麼。
+    pub(super) fn show_change(&mut self, before: &[Item]) {
+        let old: HashMap<*const Photo, &Item> = before.iter().map(|item| (Arc::as_ptr(&item.photo), item)).collect();
+        let mut changed = (0..self.document.items.len()).filter(|&index| {
+            let item = &self.document.items[index];
+            old.get(&Arc::as_ptr(&item.photo)).is_none_or(|&old| old != item)
+        });
+        if let (Some(index), None) = (changed.next(), changed.next()) {
+            self.select(index);
+        }
+    }
+
+    // ------------------------------------------------------------ 動作
+
+    pub(super) fn remove_selected(&mut self) {
+        let mut index = 0;
+        self.document.items.retain(|_| {
+            index += 1;
+            !self.selected.contains(&(index - 1))
+        });
+        self.current = self.selected.first().copied().unwrap_or(0);
+        self.selected.clear();
+        self.after_change_of_items();
+    }
+
+    pub(super) fn next_review(&mut self) -> bool {
+        let count = self.document.items.len();
+        let next = (1..=count)
+            .map(|step| (self.current + step) % count)
+            .find(|&index| self.document.items[index].needs_review());
+        match next {
+            Some(index) => self.select(index),
+            None => self.status = "沒有需檢查的照片".into(),
+        }
+        next.is_some()
+    }
+
+    /// 目前這張需要檢查，而且已經有圓可以確認。
+    pub(super) fn can_mark_ok(&self) -> bool {
+        self.document.items.get(self.current).is_some_and(|item| item.needs_review() && item.found.is_some())
+    }
+
+    pub(super) fn mark_ok(&mut self) {
+        if !self.can_mark_ok() {
+            return;
+        }
+        if let Some(found) = &mut self.document.items[self.current].found {
+            found.confidence = 1.0;
+        }
+        self.next_review();
+    }
+
+    fn pick_photos(&mut self, frame: &eframe::Frame) {
+        let files = rfd::FileDialog::new().set_parent(frame).add_filter("照片", &photo::EXTENSIONS).pick_files();
+        self.open_files(files.unwrap_or_default());
+    }
+
+    /// 重新偵測這些照片，以它們共同的半徑互相校正。
+    pub(super) fn detect_again(&mut self, indexes: &BTreeSet<usize>) {
+        let photos = indexes.iter().filter_map(|&index| self.document.items.get(index));
+        let paths: Vec<_> = photos.map(|item| (item.photo.path.clone(), item.photo.name.clone())).collect();
+        if !paths.is_empty() {
+            let cancel = self.start("重新偵測主體");
+            tasks::detect_again(self.outbox.clone(), paths, cancel);
+        }
+    }
+
+    pub(super) fn use_detected(&mut self, results: Vec<(Arc<PathBuf>, Option<Found>)>) {
+        self.busy = None;
+        let (mut done, mut missed) = (0, 0);
+        for (path, found) in results {
+            let mut items = self.document.items.iter_mut();
+            match (items.find(|item| Arc::ptr_eq(&item.photo.path, &path)), found) {
+                (Some(item), Some(found)) => {
+                    item.found = Some(found);
+                    done += 1;
+                }
+                (Some(_), None) => missed += 1, // 找不到就留著原本的圓。
+                (None, _) => {}
+            }
+        }
+        self.say(format!("重新偵測了 {done} 張照片"));
+        self.mention_doubtful();
+        if missed > 0 {
+            self.say(format!("有 {missed} 張找不到主體，維持原樣；請用「點選主體位置」指定"));
+        }
+    }
+
+    /// 方向鍵、Home、End 與換頁鍵移動目前這張；按住 Shift 會連續選取。
+    pub(super) fn photo_shortcuts(&mut self, ui: &Ui) {
+        let listed = self.listed();
+        let Some(last) = listed.len().checked_sub(1) else {
+            return;
+        };
+        let here = listed.iter().position(|&index| index == self.current).unwrap_or(0);
+        let columns = self.list.columns.max(1);
+        let page = columns * self.list.rows.max(1);
+        // 最後一列沒有排滿時，往下可以走到最後一張。
+        let down = if here / columns < last / columns { (here + columns).min(last) } else { here };
+        let up = if here >= columns { here - columns } else { here };
+        let moves = [
+            (Key::ArrowDown, down),
+            (Key::ArrowUp, up),
+            (Key::ArrowRight, if columns > 1 { (here + 1).min(last) } else { here }),
+            (Key::ArrowLeft, if columns > 1 { here.saturating_sub(1) } else { here }),
+            (Key::PageDown, (here + page).min(last)),
+            (Key::PageUp, here.saturating_sub(page)),
+            (Key::Home, 0),
+            (Key::End, last),
+        ];
+        let shift = ui.input(|input| input.modifiers.shift);
+        for (key, place) in moves {
+            if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
+                if shift {
+                    self.select_to(listed[place], false);
+                } else {
+                    self.select(listed[place]);
+                }
+            }
+        }
+        if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A)) {
+            self.select_all();
+        }
+    }
+
+    // ------------------------------------------------------------ 檢視方式
+
+    pub(super) fn view(&self) -> usize {
+        VIEWS.iter().position(|view| view.code == self.settings.photo_view).unwrap_or(0)
+    }
+
+    pub(super) fn set_view(&mut self, index: usize) {
+        if index != self.view() {
+            self.settings.photo_view = VIEWS[index].code.into();
+            self.save_settings();
+            self.list.reveal = true;
+        }
+    }
+
+    /// 清單上列出來的照片。只看需檢查的時候也留著目前這張，免得調到一半消失。
+    fn listed(&self) -> Vec<usize> {
+        let items = &self.document.items;
+        let shown = |index: &usize| !self.review_only || *index == self.current || items[*index].needs_review();
+        (0..items.len()).filter(shown).collect()
+    }
+
+    // ------------------------------------------------------------ 面板
+
+    pub(super) fn photo_panel(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+        let count = self.document.items.len();
+        let skipped = count - self.document.active().count();
+        let mut title = format!("照片　{count} 張");
+        if skipped > 0 {
+            title += &format!("（{skipped} 張不輸出）");
+        }
+        egui::Sides::new().shrink_left().truncate().show(
+            ui,
+            |ui| ui.label(RichText::new(title).strong()).on_hover_text("在清單裡拖曳照片可以調整順序"),
+            |ui| {
+                self.close_library_button(ui);
+                self.view_choice(ui);
+            },
+        );
+        self.review_row(ui);
+        egui::Panel::bottom("photo-actions").show_separator_line(false).show(ui, |ui| {
+            self.photo_actions(ui, frame);
+        });
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            if self.document.items.is_empty() {
+                ui.centered_and_justified(|ui| ui.weak("把照片或音樂拖進視窗，\n或按「加入照片…」"));
+            } else {
+                self.photo_list(ui);
+            }
+        });
+    }
+
+    fn view_choice(&mut self, ui: &mut Ui) {
+        let mut chosen = self.view();
+        let menu = egui::ComboBox::from_id_salt("photo-view").width(96.0).selected_text(VIEWS[chosen].name);
+        let menu = menu.show_ui(ui, |ui| {
+            for (index, view) in VIEWS.iter().enumerate() {
+                ui.selectable_value(&mut chosen, index, view.name);
+            }
+        });
+        menu.response.accessible_name("檢視方式").on_hover_text("素材庫的檢視方式（Ctrl+1～Ctrl+4）");
+        self.set_view(chosen);
+    }
+
+    /// 有信心偏低的照片時才出現。
+    fn review_row(&mut self, ui: &mut Ui) {
+        let doubtful = self.document.items.iter().filter(|item| item.needs_review()).count();
+        if doubtful == 0 {
+            if std::mem::take(&mut self.review_only) && !self.document.items.is_empty() {
+                self.status = "需檢查的照片都看完了".into();
+            }
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            let only = ui.toggle_value(&mut self.review_only, format!("⚠ 需檢查 {doubtful} 張"));
+            if only.on_hover_text("只列出自動偵測信心偏低、需要看一下的照片").changed() {
+                self.list.reveal = true;
+            }
+            if ui.button("下一張").on_hover_text("跳到下一張需檢查的照片（F3）").clicked() {
+                self.next_review();
+            }
+            let sure = ui.add_enabled(self.can_mark_ok(), egui::Button::new("✓ 沒問題"));
+            if sure.on_hover_text("目前這張的圓沒問題，標記後跳到下一張（F4）").clicked() {
+                self.mark_ok();
+            }
+        });
+    }
+
+    fn photo_list(&mut self, ui: &mut Ui) {
+        let view = &VIEWS[self.view()];
+        let listed = self.listed();
+        let count = self.document.items.len();
+        egui::ScrollArea::vertical().auto_shrink(false).show_viewport(ui, |ui, viewport| {
+            let grid = Grid::new(view, ui.available_width(), listed.len());
+            let origin = ui.max_rect().min.to_vec2();
+            ui.set_height(grid.height());
+            self.list.columns = grid.columns;
+            self.list.rows = (viewport.height() / grid.cell.y) as usize;
+            // 按著滑鼠時先不捲，照片才不會從指標下面跑掉。
+            if self.list.reveal && !ui.input(|input| input.pointer.any_down()) {
+                self.list.reveal = false;
+                if let Some(place) = listed.iter().position(|&index| index == self.current) {
+                    ui.scroll_to_rect_animation(grid.cell(place).translate(origin), None, ScrollAnimation::none());
+                }
+            }
+            let moving = DragAndDrop::has_payload_of_type::<Moving>(ui.ctx());
+            // 只處理看得到的，幾百張照片也不會變慢。
+            for place in grid.visible(viewport.top(), viewport.bottom()) {
+                self.photo_cell(ui, grid.cell(place).translate(origin), listed[place], view, moving);
+                if self.document.items.len() != count {
+                    return; // 剛從右鍵選單移除了照片，編號都變了，下一格再重畫。
+                }
+            }
+            if moving {
+                self.move_photos(ui, &grid, origin);
+            }
+        });
+    }
+
+    fn photo_cell(&mut self, ui: &Ui, rect: Rect, index: usize, view: &View, moving: bool) {
+        let photo = self.document.items[index].photo.clone();
+        let id = ui.scope_id().with(Arc::as_ptr(&photo) as usize);
+        let response = ui.interact(rect, id, Sense::click_and_drag());
+        let (modifiers, pressed) = ui.input(|input| (input.modifiers, input.pointer.any_pressed()));
+        if pressed && response.is_pointer_button_down_on() {
+            if modifiers.shift {
+                self.select_to(index, modifiers.command);
+            } else if !modifiers.command {
+                if self.selected.contains(&index) {
+                    self.current = index; // 其他選到的等放開再說，才能一次拖好幾張。
+                } else {
+                    self.select(index);
+                }
+            }
+        }
+        if response.clicked() && modifiers.command && !modifiers.shift {
+            if !self.selected.remove(&index) {
+                self.selected.insert(index);
+            }
+            self.current = index;
+            self.list.anchor = index;
+        } else if response.clicked() && !modifiers.shift {
+            self.select(index);
+        }
+        // 只列出一部分時看不出真正的前後順序，不給拖。
+        if response.drag_started_by(PointerButton::Primary) && !self.review_only {
+            self.selected.insert(index);
+            DragAndDrop::set_payload(ui.ctx(), Moving);
+        }
+
+        let (chosen, item) = (self.selected.contains(&index), &self.document.items[index]);
+        response.widget_info(|| {
+            WidgetInfo::selected(Role::ListBoxOption, true, chosen, format!("{}. {}", index + 1, item.photo.name))
+        });
+        let area = rect.shrink(1.0);
+        let visuals = ui.visuals();
+        if chosen {
+            ui.painter().rect_filled(area, 4.0, visuals.selection.bg_fill.gamma_multiply(0.55));
+        } else if response.hovered() && !moving {
+            ui.painter().rect_filled(area, 4.0, visuals.widgets.hovered.weak_bg_fill);
+        }
+        if index == self.current {
+            ui.painter().rect_stroke(area, 4.0, Stroke::new(1.0, CYAN.gamma_multiply(0.6)), StrokeKind::Inside);
+        }
+        paint_item(ui, area, index + 1, item, view);
+        if moving {
+            return;
+        }
+        let about = format!("{}. {}\n{}\n{}{}", index + 1, item.photo.name, taken(&item.photo), state(item).1, extra(item));
+        response.on_hover_text_at_pointer(about).context_menu(|ui| self.photo_menu(ui));
+    }
+
+    /// 拖曳中：靠近上下緣就捲動，並標出放開後會插到哪裡。
+    fn move_photos(&mut self, ui: &Ui, grid: &Grid, origin: Vec2) {
+        const EDGE: f32 = 40.0;
+        let Some(pointer) = ui.input(|input| input.pointer.latest_pos()) else {
+            return;
+        };
+        let window = ui.clip_rect();
+        let near = window.x_range().contains(pointer.x);
+        let over = if pointer.y < window.top() + EDGE {
+            pointer.y - window.top() - EDGE
+        } else {
+            (pointer.y - window.bottom() + EDGE).max(0.0)
+        };
+        if near && over != 0.0 {
+            // 越靠近邊緣捲得越快，拖出清單外最快。
+            let pace = (over / EDGE).clamp(-2.0, 2.0) * 600.0 * ui.input(|input| input.stable_dt).min(0.1);
+            ui.scroll_with_delta_animation(vec2(0.0, -pace), ScrollAnimation::none());
+            ui.ctx().request_repaint();
+        }
+        self.paint_moving(ui, pointer);
+        if !near || !window.y_range().expand(EDGE).contains(pointer.y) {
+            return;
+        }
+        let inside = pos2(pointer.x, pointer.y.clamp(window.top(), window.bottom())) - origin;
+        let (slot, ends) = grid.slot(inside);
+        let place = slot - self.selected.range(..slot).count();
+        if self.selected.iter().copied().eq(place..place + self.selected.len()) {
+            return; // 放在這裡順序不會變，不畫線也不動作。
+        }
+        let ends = ends.map(|end| {
+            let end = end + origin;
+            pos2(end.x.clamp(window.left() + 1.5, window.right() - 1.5), end.y)
+        });
+        ui.painter().line_segment(ends, Stroke::new(3.0, CYAN));
+        if ui.input(|input| input.pointer.any_released()) {
+            self.keep_selection(|app| app.move_selected(place));
+        }
+    }
+
+    /// 把選取的照片搬到一起，放在其他照片的第 place 張之前。
+    fn move_selected(&mut self, place: usize) {
+        let mut index = 0;
+        let (moved, mut rest): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.document.items).into_iter().partition(|_| {
+                index += 1;
+                self.selected.contains(&(index - 1))
+            });
+        rest.splice(place..place, moved);
+        self.document.items = rest;
+    }
+
+    /// 跟著滑鼠的縮圖，讓人知道正在搬哪一張、一共幾張。
+    fn paint_moving(&self, ui: &Ui, pointer: Pos2) {
+        let Some(item) = self.document.items.get(self.current) else {
+            return;
+        };
+        let painter = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, Id::unique("moving-photos")));
+        let area = Rect::from_min_size(pointer + vec2(14.0, 10.0), Vec2::splat(56.0));
+        paint_picture(&painter, area, item, Color32::from_white_alpha(210));
+        if self.selected.len() > 1 {
+            let text = format!("{} 張", self.selected.len());
+            let text = painter.layout_no_wrap(text, FontId::proportional(12.0), Color32::BLACK);
+            let badge = Align2::CENTER_CENTER.anchor_size(area.right_top(), text.size() + vec2(10.0, 4.0));
+            painter.rect_filled(badge, 8.0, CYAN);
+            painter.galley(badge.min + vec2(5.0, 2.0), text, Color32::BLACK);
+        }
+    }
+
+    /// 右鍵選單，對選取的照片有效。
+    fn photo_menu(&mut self, ui: &mut Ui) {
+        let count = self.selected.len();
+        let these = if count > 1 { format!("這 {count} 張") } else { "這張".into() };
+        if ui.button(format!("重新偵測{these}")).clicked() {
+            self.detect_again(&self.selected.clone());
+        }
+        if ui.add_enabled(self.can_mark_ok(), egui::Button::new("偵測沒問題").shortcut_text("F4")).clicked() {
+            self.mark_ok();
+        }
+        let mut skip = self.first_selected().is_some_and(|item| item.skip);
+        if ui.checkbox(&mut skip, "不輸出").clicked() {
+            self.edit_selected(|item| item.skip = skip);
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("在檔案總管中顯示").clicked() {
+            if let Some(item) = self.document.items.get(self.current) {
+                open_with_system(&item.photo.path, true);
+            }
+        }
+        if ui.add(egui::Button::new("全選").shortcut_text("Ctrl+A")).clicked() {
+            self.select_all();
+        }
+        ui.separator();
+        if ui.add(egui::Button::new(format!("移除{these}")).shortcut_text("Delete")).clicked() {
+            self.remove_selected();
+        }
+    }
+
+    // ------------------------------------------------------------ 選取的照片
+
+    fn first_selected(&self) -> Option<&Item> {
+        self.document.items.get(*self.selected.first()?)
+    }
+
+    fn edit_selected(&mut self, change: impl Fn(&mut Item)) {
+        for &index in &self.selected {
+            if let Some(item) = self.document.items.get_mut(index) {
+                change(item);
+            }
+        }
+    }
+
+    fn photo_actions(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+        ui.add_space(4.0);
+        let first = self.first_selected().map(|item| (item.hold, item.skip));
+        ui.add_enabled_ui(first.is_some(), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let title = ui.label("選取的照片").id;
+                let (mut hold, mut skip) = first.unwrap_or_default();
+                let field = egui::DragValue::new(&mut hold)
+                    .range(0..=64)
+                    .speed(0.05)
+                    .custom_formatter(|value, _| if value < 1.0 { "預設拍數".into() } else { format!("停 {value} 拍") })
+                    .custom_parser(|text| text.trim_matches(|letter: char| !letter.is_ascii_digit()).parse().ok());
+                let hint = "這幾張各停幾拍；調到 0 就是跟著「每張幾拍」。\n勾選「鋪滿整首」時會依比例分配：停 4 拍是停 2 拍的兩倍長";
+                if ui.add(field).labelled_by(title).on_hover_text(hint).changed() {
+                    self.edit_selected(|item| item.hold = hold);
+                }
+                let hint = "暫時排除，不會出現在影片裡，但照片和定位都留著";
+                if ui.checkbox(&mut skip, "不輸出").on_hover_text(hint).changed() {
+                    self.edit_selected(|item| item.skip = skip);
+                }
+            });
+        });
+        let some = !self.document.items.is_empty();
+        let wide = |ui: &mut Ui, enabled: bool, text: &str, hint: &str| {
+            let button = egui::Button::new(text).truncate().min_size(vec2(ui.available_width(), 0.0));
+            ui.add_enabled(enabled, button).on_hover_text(hint).clicked()
+        };
+        ui.columns(2, |columns| {
+            let [left, right] = columns else {
+                return;
+            };
+            if wide(left, true, "加入照片…", "也可以把照片或資料夾拖進視窗") {
+                self.pick_photos(frame);
+            }
+            if wide(right, some, "全部重新偵測", "重新找每張照片的主體；手動調過的也會換成新的結果，可以復原") {
+                self.detect_again(&(0..self.document.items.len()).collect());
+            }
+            if wide(left, some && !self.selected.is_empty(), "移除", "移除選取的照片（Delete）") {
+                self.remove_selected();
+            }
+            if wide(right, some, "清空", "移除全部照片，可以復原（Ctrl+Z）") {
+                self.document.items.clear();
+                self.after_change_of_items();
+            }
+            if wide(left, some, "依拍照時間排序", "檔名沒有照順序時，依相機記錄的時間重排") {
+                self.keep_selection(|app| app.document.sort_by_time());
+                self.say("已依拍攝時間排序");
+            }
+            right.checkbox(&mut self.autosort, "加入時排序").on_hover_text("加入照片時自動依拍照時間排序");
+        });
+        ui.add_space(4.0);
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// 目前這張與所有選取的照片。
+    pub fn chosen(&self) -> (usize, Vec<usize>) {
+        (self.current, self.selected.iter().copied().collect())
+    }
+
+    pub fn undo_name(&self) -> Option<&'static str> {
+        self.history.undo_name()
+    }
+}

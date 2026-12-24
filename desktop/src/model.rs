@@ -46,8 +46,13 @@ impl PartialEq for Item {
 }
 
 impl Item {
+    /// 有主體圓，而且信心夠高或已經有人確認過。
+    pub fn is_sure(&self) -> bool {
+        self.found.is_some_and(|found| found.confidence >= CONFIDENT)
+    }
+
     pub fn needs_review(&self) -> bool {
-        !self.skip && self.found.is_some_and(|found| found.confidence < CONFIDENT)
+        !self.skip && !self.is_sure()
     }
 }
 
