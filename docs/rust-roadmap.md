@@ -1,6 +1,10 @@
 # MirrorBeat Rust 改寫計畫
 
-Rust 版同時開發 Windows 與 macOS，日常操作不需要 Python 環境。第一個正式交付是 **Windows 11 x64 的 `MirrorBeat.exe` 資料夾版**。macOS 從共用核心階段就持續建置與測試，桌面發行先驗收 Apple Silicon 的 `MirrorBeat.app`，再依 Intel Mac 實測決定支援範圍。
+Rust 版的日常操作不需要 Python 環境。第一個正式交付是 **Windows 11 x64 的 `MirrorBeat.exe` 資料夾版**。
+
+> 2026-12-24 起 macOS 暫緩：先只開發與驗證 Windows，macOS 的建置、測試與發行等維護者通知再恢復。下文的 macOS 內容是恢復後的計畫。
+
+macOS 從共用核心階段就持續建置與測試，桌面發行先驗收 Apple Silicon 的 `MirrorBeat.app`，再依 Intel Mac 實測決定支援範圍。
 
 ## 全面改寫的完成條件
 

@@ -340,7 +340,7 @@ python _test/test_rust_parity.py
 
 Windows 的排程工具位於 `target\release\mirrorbeat.exe`，可在 PowerShell 執行
 `.\target\release\mirrorbeat.exe plan --help`。每行依序輸出起始與結束秒數，以 Tab 分隔。
-正式桌面版以 Windows `MirrorBeat.exe` 資料夾版優先，並同步驗證 macOS。
+正式桌面版以 Windows `MirrorBeat.exe` 資料夾版優先，macOS 暫緩。
 工作項目見 [Rust 改寫計畫](docs/rust-roadmap.md)。
 
 ### Rust 原始畫格輸出

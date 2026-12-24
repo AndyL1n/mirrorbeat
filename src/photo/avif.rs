@@ -61,14 +61,12 @@ fn decode_picture(data: Vec<u8>) -> Result<Picture, Error> {
         Err(Error::Again) | Ok(()) => {}
         Err(error) => return Err(error),
     }
-    loop {
-        match decoder.get_picture() {
-            Err(Error::Again) => match decoder.send_pending_data() {
-                Err(Error::Again) | Ok(()) => return decoder.get_picture(),
-                Err(error) => return Err(error),
-            },
-            result => return result,
-        }
+    match decoder.get_picture() {
+        Err(Error::Again) => match decoder.send_pending_data() {
+            Err(Error::Again) | Ok(()) => decoder.get_picture(),
+            Err(error) => Err(error),
+        },
+        result => result,
     }
 }
 
@@ -121,7 +119,7 @@ fn to_rgb(picture: &Picture) -> Result<DynamicImage, String> {
             return (position, position);
         }
         let near = position / 2;
-        let far = if position % 2 == 0 {
+        let far = if position.is_multiple_of(2) {
             near.saturating_sub(1)
         } else {
             (near + 1).min(count - 1)
