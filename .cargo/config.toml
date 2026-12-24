@@ -1,3 +1,7 @@
 # Windows 11 與支援的 Mac 都有 SSE4.2；預設的 2003 年基準會讓取整等運算無法向量化。
 [target.'cfg(target_arch = "x86_64")']
 rustflags = ["-C", "target-cpu=x86-64-v2"]
+
+# C 執行階段放進執行檔，使用者不必另外安裝 Visual C++ 可轉散發套件。
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -2,6 +2,8 @@
 
 [← 回到 README](../README.md)
 
+目前發行的是 Python 版。開發中的 Rust 版用另一支腳本打包，見 [Rust 版](#rust-版)。
+
 ## 快速打包
 
 ```powershell
@@ -80,3 +82,80 @@ $env:PYINSTALLER_COMPILE_BOOTLOADER = "1"
 
 推送標籤後，[Release 流程](../.github/workflows/release.yml)會重新測試、編譯 bootloader、打包、自檢，
 產生來源證明並建立 GitHub Release。標籤、`version.py` 與更新紀錄的版本不一致時會停止。
+
+## Rust 版
+
+```powershell
+python build_rust.py
+```
+
+[`build_rust.py`](../build_rust.py) 只用到 Python 標準函式庫。需要：
+
+- [Rust](https://www.rust-lang.org/tools/install) 1.95 以上與 [Python](https://www.python.org/downloads/) 3.11 以上。
+- C 編譯器。有 [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 的「使用 C++ 的桌面開發」時用 MSVC，
+  否則用 Rust 的 GNU 工具鏈與 `PATH` 裡的 MinGW-w64，例如 [w64devkit](https://github.com/skeeto/w64devkit)。
+- `PATH` 裡有 [FFmpeg](https://ffmpeg.org/download.html)，自檢時使用，不會包進發行檔。
+
+| 檔案 | 說明 |
+|---|---|
+| `dist/MirrorBeat-rust/` | 程式本體 `MirrorBeat.exe`、使用說明、授權條款與 `licenses` 資料夾，散布時請一起保留 |
+| `dist/MirrorBeat-rust-<版本>-windows-x64.zip` | 發行用的壓縮檔 |
+| `dist/MirrorBeat-rust-<版本>-windows-x64.zip.sha256` | 壓縮檔的雜湊值 |
+
+| 選項 | 說明 |
+|---|---|
+| `--dist <資料夾>` | 指定輸出位置 |
+| `--target <編譯目標>` | 指定 [Rust 的編譯目標](https://doc.rust-lang.org/rustc/platform-support.html)，不自動選擇 |
+
+版本號碼在 [`Cargo.toml`](../Cargo.toml) 的 `[workspace.package]`，會寫進執行檔的內容資訊與壓縮檔名稱。
+
+腳本會確認執行檔只需要 Windows 內建的 DLL，再把壓縮檔解開，用裡面的程式執行一次自檢。
+任何一步沒有通過就停止，上一次的產出不會被換掉。輸出資料夾裡不是它產生的檔案也不會更動。
+
+Rust 會把原始碼的位置寫進執行檔，自己打包的版本因此可能含有使用者名稱，腳本發現時會提醒。
+
+### 授權清單
+
+增加、更換或升級套件後，執行 [`python rust_licenses.py`](../rust_licenses.py) 更新[第三方元件](../THIRD_PARTY_NOTICES.md)的清單。
+
+遇到還沒確認過的授權時，腳本會停止。先確認它能和 MIT 一起散布，再加進腳本的 `ACCEPTED`，有條件的寫進第三方元件的說明。
+套件沒有附上的聲明與標準文本放在 [`licenses/rust`](../licenses/rust)。
+
+### 自檢與結束碼
+
+`MirrorBeat.exe --selftest report.json` 用當場產生的照片與音樂，實際跑過解碼、主體偵測、拍點、專案存檔、輸出、取消、字型與顯示卡。
+過程不開視窗、不出聲，也不讀取使用者的設定。報告裡的使用者名稱會換成 `%USERNAME%` 之類的寫法。
+
+| 結束碼 | 意思 |
+|---|---|
+| 0 | 必要的項目都通過。找不到能用的顯示卡編碼器不算失敗 |
+| 1 | 有必要的項目沒有通過，原因在報告的 `error` |
+| 2 | 沒有指定報告的檔名，或報告寫不進去 |
+
+視窗程式在主控台會立刻返回，要這樣等它結束：
+
+| 環境 | 指令 |
+|---|---|
+| PowerShell | `$p = Start-Process .\MirrorBeat.exe '--selftest report.json' -Wait -PassThru; $p.ExitCode` |
+| 命令提示字元 | `start /wait MirrorBeat.exe --selftest report.json`，再執行 `echo %errorlevel%` |
+| 批次檔、Git Bash | 直接執行就會等待 |
+
+`MirrorBeat.exe --version` 會印出版本。
+
+### 在乾淨的 Windows 11 驗收
+
+用沒有裝過 Rust、Python 與 [Visual C++ 可轉散發套件](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)的 Windows 11 x64，
+例如虛擬機器或 [Windows 沙箱](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/)。
+沙箱需要專業版、企業版或教育版，第一次要用系統管理員權限開啟功能並重新開機；每次關閉都會清空，很適合重複驗收。
+
+1. 核對雜湊值，要和 `.sha256` 檔案裡的一樣：`(Get-FileHash .\MirrorBeat-rust-<版本>-windows-x64.zip).Hash`
+2. 解壓縮到名稱含中文與空白的資料夾。執行檔的圖示要正確，「內容 → 詳細資料」裡要有版本。
+3. 把 `ffmpeg.exe` 放在 `MirrorBeat.exe` 旁邊，或安裝後重開終端機。
+4. 執行上面的自檢，結束碼要是 0。沙箱與虛擬機器可能改用軟體繪圖，實際用到的顯示卡寫在報告的 `adapter`。
+5. 從檔案總管雙擊開啟。視窗與文字要清楚，移到不同縮放比例的螢幕時也一樣。
+6. 匯入 JPEG、PNG、HEIC 照片與一首音樂，確認偵測、播放、選段、文字與效果。
+7. 輸出影片並播放檢查。再輸出一次並中途取消，不能留下檔案。
+8. 存檔後關閉程式，把整個專案資料夾搬到別處，再把專案檔拖到 `MirrorBeat.exe` 上，內容要完整。
+9. 記下 Windows 版本、顯示卡、commit SHA 與自檢報告。
+
+沒有簽章的版本可能出現 SmartScreen 提示，請一併記錄，不要為了測試關閉防毒軟體。
