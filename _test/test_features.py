@@ -380,6 +380,12 @@ dlg.b_clear.click(); pump(lambda: said, 10)
 assert "1 份殘留暫存（2.9 MB）" in said[0] and not m.exists() and "沒有" in dlg.lb_cache.text(), said
 dlg.reject(); print("設定裡計算並清除殘留 OK")
 
+# ffmpeg 9.1 的預設 AAC 演算法遇到「靜音後接低音」的單聲道會無限迴圈
+hum = "aevalsrc='if(gte(t,1),0.9*sin(2*PI*50*(t-1)),0)':s=44100:d=3"
+subprocess.run([FF, "-v", "error", "-f", "lavfi", "-i", hum, *P.AAC, "-f", "null", "-"], check=True, timeout=30,
+               stdin=subprocess.DEVNULL, **P._no_window())
+print("單聲道低音不會讓輸出卡住 OK")
+
 for x in (w, w2):
     x._mark_clean(); x.close()
 HK.close_session()

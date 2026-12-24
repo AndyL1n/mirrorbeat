@@ -706,6 +706,10 @@ COLOR_TAGS = ["-color_range", "tv", "-colorspace", "bt709",
               "-color_primaries", "bt709", "-color_trc", "bt709"]
 
 
+# 指定 twoloop：ffmpeg 9.1 的新預設（nmr）遇到某些單聲道內容會無限迴圈，輸出永遠不會結束
+AAC = ["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"]
+
+
 class Cancelled(Exception):
     """使用者中途取消輸出。"""
 
@@ -759,7 +763,7 @@ def run_ffmpeg(ffmpeg, video, audio, out_path, fps=30, crf=18, on_line=None,
         "-fps_mode", "cfr", "-r", str(fps),
         *enc.args(crf, fps, fast), *COLOR_TAGS,
         *(["-af", ",".join(af)] if af else []),
-        "-c:a", "aac", "-b:a", "192k",
+        *AAC,
         # 清單的最後一格會被 ffmpeg 多留一陣子，明講總長才會準時結束
         *(["-t", f"{total_seconds:.6f}"] if total_seconds else []),
         "-shortest",

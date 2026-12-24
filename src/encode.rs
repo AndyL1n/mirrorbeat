@@ -189,7 +189,9 @@ fn start_encoder(
         command
             .args(["-protocol_whitelist", "file", "-f", "wav", "-i"])
             .arg(input)
-            .args(["-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-af"])
+            .args(["-map", "0:v:0", "-map", "1:a:0"])
+            // 指定 twoloop：FFmpeg 9.1 的新預設（nmr）遇到某些單聲道內容會無限迴圈。
+            .args(["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k", "-af"])
             .arg(format!("apad,atrim=duration={seconds:.9}"));
     } else {
         command.arg("-an");
