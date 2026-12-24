@@ -33,7 +33,7 @@ use mirrorbeat::{
     export::{Clip, Job},
     fx::{Motion, Transition, Trigger},
     overlay::{self, Kind, Layers},
-    photo::{self, is_photo},
+    photo::{self, is_photo, TimeSource},
     planner::Span,
 };
 use std::{
@@ -251,6 +251,8 @@ fn number<Num: egui::emath::Numeric>(
 impl App {
     pub fn new(context: &egui::Context, settings: Settings, files: Vec<PathBuf>) -> Self {
         let (sender, inbox) = channel();
+        // 捲軸一直看得到，才知道下面還有設定，也不會蓋住內容。
+        context.all_styles_mut(|style| style.spacing.scroll = egui::style::ScrollStyle::thin());
         let ffmpeg = settings.ffmpeg.clone().filter(|path| path.is_file()).or_else(mirrorbeat::ffmpeg::find);
         let document = Document::default();
         let mut app = Self {
@@ -435,6 +437,7 @@ impl App {
     fn add_photos(&mut self, photos: Vec<tasks::Loaded>) {
         self.busy = None;
         let count = photos.len();
+        let recorded = photos.iter().filter(|photo| matches!(photo.taken, Some((_, TimeSource::Taken)))).count();
         let first = self.document.items.len();
         self.keep_selection(|app| {
             for loaded in photos {
@@ -449,6 +452,9 @@ impl App {
             self.select(0);
         }
         self.say(format!("加入 {count} 張照片"));
+        if recorded < count {
+            self.say(format!("其中 {} 張沒有相機記錄的拍攝時間，改用檔案時間排序", count - recorded));
+        }
         self.mention_doubtful();
     }
 
