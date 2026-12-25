@@ -37,6 +37,7 @@ jobs:
           ./target/release/mirrorbeat.exe install-tools --folder "$RUNNER_TEMP/tools" ffmpeg
           echo "$RUNNER_TEMP/tools/ffmpeg" >> "$GITHUB_PATH"
       - run: cargo +stable test --workspace --release --locked
+      - run: cargo +stable test --release --locked --no-default-features --features ffi --lib
       # Compare the program with the previous version, which was written in Python. Each script is a
       # separate step, so one failure does not hide the others. A new script only needs the same two lines.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
