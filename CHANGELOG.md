@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Transitions have their own switch and no longer need 「節拍動態效果」. The project format is now version 6; older projects open
   with their transitions as they were, but earlier versions of MirrorBeat cannot open projects saved by this one.
 - 「固定節奏」 keeps the seconds that were typed for each photo. A button recalculates them from the BPM.
+- The switches for fast output and GPU encoding moved to the settings, because they belong to the computer. 「畫面」 shows their state
+  and links to them.
 
 **Fixed**
 
@@ -47,6 +49,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Two distant clips of the same song longer than 20 minutes no longer make the background analysis run forever.
 - The BPM next to the play button belongs to the song at the playhead instead of always the first one, and it follows 「指定 BPM」
   while it is being changed. The number of beats counts only the part that is used.
+- Without FFmpeg, the panel no longer claims that the computer has no usable GPU encoder.
 
 ### 繁體中文
 
@@ -57,6 +60,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Home` 與 `End` 可以跳到音樂素材庫的第一項與最後一項。
 - 轉場有自己的開關，不必再打開「節拍動態效果」。專案格式是第 6 版：舊專案打開後，轉場和原本一樣；更早的 MirrorBeat 打不開這個版本存的專案。
 - 切換到「固定節奏」時，自己輸入的每張秒數會留著，另外有按鈕可以照 BPM 重算。
+- 「快速輸出」與「使用顯示卡編碼」移到「設定」，因為它們屬於這台電腦，不屬於專案。「畫面」分頁會顯示目前的狀態並附上連結。
 
 **修正**
 
@@ -81,6 +85,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 沒有音樂或使用「固定節奏」時，時間軸的片段顯示秒數，不再寫「X 拍」。
 - 超過 20 分鐘的同一首音樂用了相距很遠的兩段時，背景不會再不停地重新分析。
 - 播放鍵旁的 BPM 是播放頭這裡的那一首，不再固定是第一首，調整「指定 BPM」時也會馬上跟著變；拍點數只計算用到的這一段。
+- 還沒有 FFmpeg 時，不會再說這台電腦沒有可用的顯示卡編碼器。
 
 ## [2.0.1] - 2026-12-25
 

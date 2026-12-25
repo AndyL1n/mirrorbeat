@@ -986,6 +986,11 @@ impl App {
         self.warn(title, "內容");
     }
 
+    /// 當作這台電腦沒有 FFmpeg。
+    pub fn forget_ffmpeg(&mut self) {
+        (self.ffmpeg, self.encoders) = (None, None);
+    }
+
     pub fn picked(&self) -> Option<Pick> {
         self.pick
     }

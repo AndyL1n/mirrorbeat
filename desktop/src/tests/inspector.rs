@@ -6,6 +6,7 @@ use super::{
     video::clip,
     wait, window, Folder, Window,
 };
+use crate::settings::Settings;
 use eframe::egui::{vec2, Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use mirrorbeat::project::Footage;
@@ -128,4 +129,32 @@ fn a_fixed_rhythm_keeps_the_seconds_that_were_typed() {
     window.get_by_label("固定節奏（每張等長）").click();
     settle(&mut window);
     assert_eq!(ends(&window), [1.0, 3.0, 4.0, 5.0]);
+}
+
+#[test]
+fn encoding_preferences_are_in_the_settings() {
+    let folder = Folder::new("encoding");
+    let mut window = window(&folder);
+    page(&mut window, "畫面");
+    assert!(window.query_by_role_and_label(Role::CheckBox, "快速輸出").is_none(), "這是電腦的設定，不是專案的");
+    assert!(window.query_by_label("快速輸出：關　顯示卡編碼：關").is_some());
+    window.get_by_label("到「設定」調整…").click();
+    settle(&mut window);
+    shot(&mut window, "inspector-settings");
+    for name in ["快速輸出", "使用顯示卡編碼"] {
+        window.get_by_role_and_label(Role::CheckBox, name).click();
+        settle(&mut window);
+    }
+    window.get_by_label("完成").click();
+    settle(&mut window);
+    let saved = Settings::in_folder(&folder.0);
+    assert!(saved.fast && saved.gpu && !window.state().is_dirty());
+    assert!(window.query_by_label("快速輸出：開　顯示卡編碼：開").is_some());
+
+    // 還沒有 FFmpeg 時根本沒有檢查過，不能說這台電腦沒有可用的。
+    window.state_mut().forget_ffmpeg();
+    settle(&mut window);
+    shot(&mut window, "inspector-encoding");
+    assert!(window.query_by_label_contains("還沒有 FFmpeg").is_some());
+    assert!(window.query_by_label_contains("會用處理器").is_none());
 }

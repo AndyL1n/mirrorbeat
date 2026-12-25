@@ -4,6 +4,7 @@ use super::{layout::fold, viewer::percent, App, Pick};
 use crate::{
     icons::Icon,
     model::{Document, Item, Song},
+    settings::Settings,
     theme,
     trim::clock,
 };
@@ -12,7 +13,6 @@ use eframe::egui::{
 };
 use mirrorbeat::{
     alignment::{Circle, Fill, Size},
-    encoders::Report,
     fx::{Transition, Trigger},
     overlay::Style,
     photo::TimeSource,
@@ -840,31 +840,17 @@ impl App {
                 number(ui, "畫質 CRF", &mut setup.crf, 0..=51, 0.1, "")
                     .on_hover_text("越小畫質越好、檔案越大；18 幾乎看不出差別");
             });
-            ui.horizontal_wrapped(|ui| {
-                let fast = ui
-                    .checkbox(&mut self.settings.fast, "快速輸出")
-                    .on_hover_text("改用較快的編碼設定，時間約省一半，畫質略低一點點");
-                let gpu = ui
-                    .checkbox(&mut self.settings.gpu, "使用顯示卡編碼")
-                    .on_hover_text("比處理器快，檔案會大一些。編不動時會自動改回處理器");
-                if gpu.changed() {
-                    self.find_encoders();
-                }
-                if fast.changed() || gpu.changed() {
-                    self.save_settings();
-                }
-                if self.settings.gpu {
-                    let encoder = self.encoders.as_ref().map(|report| report.encoder);
-                    match encoder {
-                        _ if self.probing => ui.weak("檢查中…"),
-                        Some(Some(encoder)) => ui.weak(format!("✓ {}", encoder.label())),
-                        _ => ui.weak("沒有可用的，會用處理器"),
-                    };
-                    if let Some(version) = self.encoders.as_ref().and_then(Report::driver_needed) {
-                        ui.weak(format!("（NVENC 需要 {version} 以上的 NVIDIA 驅動）"));
-                    }
-                }
-            });
+            ui.weak("快速輸出與顯示卡編碼是這台電腦的偏好，每個專案共用。");
+            let on = |on| if on { "開" } else { "關" };
+            let Settings { fast, gpu, .. } = self.settings;
+            ui.label(format!("快速輸出：{}　顯示卡編碼：{}", on(fast), on(gpu)));
+            if gpu {
+                ui.weak(self.encoder_status());
+            }
+            // 驅動太舊時，說明與下載頁的連結也在那裡。
+            if ui.link("到「設定」調整…").clicked() {
+                self.open_settings();
+            }
         });
     }
 }
