@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Gate desktop-only Rust modules, dependencies, binary, and CLI/desktop tests behind the default `desktop` feature so the pure algorithm core builds without image, font, or media-decoding crates under `--no-default-features --lib`.
 - Add the opt-in `ffi` feature with a panic-safe C ABI (`src/ffi.rs`, `ffi/include/mirrorbeat_core.h`) and a Swift wrapper (`ffi/swift/MirrorBeatCore.swift`) for native mobile apps.
 - Split raw pixel buffer circle detection (`detect_bgr`, `detect_rgba`, `whole_bgr`, `candidates_bgr`, `near_bgr`) out of `desktop`-only `photo::Photo` wrappers in `src/detect.rs`, and expose `mb_detect_circle` / `mb_free_detect_result` in the C ABI and `MirrorBeatEngine.detectCircle` in the Swift wrapper.
+- Releases also contain this core for iOS: `MirrorBeatCore-<version>.xcframework.zip` and `MirrorBeatCore.swift`, built by GitHub Actions on macOS, each with its SHA-256.
 
 **Changed**
 
@@ -162,6 +163,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 將 Rust 桌面限定模組、依賴套件、執行檔與桌面／CLI 測試改由預設啟用的 `desktop` feature 控制，讓純演算法核心可在 `--no-default-features --lib` 下不帶入影像、字型與影音解碼套件編譯。
 - 新增選用的 `ffi` feature，提供會攔截 panic 的 C ABI（`src/ffi.rs`、`ffi/include/mirrorbeat_core.h`）與 Swift 封裝（`ffi/swift/MirrorBeatCore.swift`），供原生行動端 App 呼叫純演算法核心。
 - 在 `src/detect.rs` 拆分出不依賴 `desktop` feature 與 `photo::Photo` 的原始像素圓形偵測函式（`detect_bgr`、`detect_rgba`、`whole_bgr`、`candidates_bgr`、`near_bgr`），並於 C ABI（`mb_detect_circle`、`mb_free_detect_result`）與 Swift 封裝（`MirrorBeatEngine.detectCircle`）補上自動偵測進入點。
+- 發行頁面會一併提供 iOS 用的核心：`MirrorBeatCore-<版本>.xcframework.zip` 與 `MirrorBeatCore.swift`，由 GitHub Actions 在 macOS 上建置，各附 SHA-256。
 
 **變更**
 

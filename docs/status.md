@@ -92,7 +92,7 @@ macOS 桌面版自 2026-12-24 起暫緩，維護者通知之後才恢復；[行�
 
 | 階段 | 內容 | 狀態 |
 | --- | --- | --- |
-| Core feature 拆分 | `Cargo.toml` 與 `src/lib.rs` 加入 `desktop`、`ffi` feature，桌面／CLI 測試標記 `required-features = ["desktop"]` | 已在 `feat/ios-core` 分支實作；本機已通過 24 項 Rust 純核心測試，尚未於 `macos-15` CI 實測 |
-| C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已在 `feat/ios-core` 分支實作；本機已通過 24 項 Rust 純核心測試與 4/4 iOS Simulator XCTest，待 CI 驗證 |
-| 自動建置與發布 | `.github/workflows/ios-core.yml` 於 `core-v*` tag 發布 `MirrorBeatCore.xcframework.zip`、`.sha256` 與 Swift 封裝 | 尚未加入本 PR、尚未於 `macos-15` 實測（因推送 workflow 檔受權限限制，目前先備份於本機分支） |
+| Core feature 拆分 | `Cargo.toml` 與 `src/lib.rs` 加入 `desktop`、`ffi` feature，桌面／CLI 測試標記 `required-features = ["desktop"]` | 已完成。CI 在 macOS 與 Windows 上測試純核心 |
+| C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已完成。CI 在 macOS 上建置並測試純核心，再和 Swift 封裝連結一次，沒有在模擬器或實機上執行 |
+| 自動建置與發布 | [iOS Core 流程](../.github/workflows/ios-core.yml)在 macOS 上建置 iOS 用的 `MirrorBeatCore.xcframework`，發版時由 [Release 流程](../.github/workflows/release.yml)附在 GitHub Release | 產物可以從 CI [下載](building.md#下載-ci-打包的版本)；附在 Release 的步驟要到下次發行才會第一次實際執行 |
 | 圓形偵測純緩衝介面 | `src/detect.rs` 提供原始像素偵測（`detect_bgr`、`detect_rgba`、`whole_bgr`、`candidates_bgr`、`near_bgr`），C ABI 暴露 `mb_detect_circle`／`mb_free_detect_result`，Swift 封裝提供 `MirrorBeatEngine.detectCircle` | 已實作 |
