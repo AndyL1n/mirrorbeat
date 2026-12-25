@@ -1,0 +1,4 @@
+module MirrorBeatCore {
+    header "mirrorbeat_core.h"
+    export *
+}
