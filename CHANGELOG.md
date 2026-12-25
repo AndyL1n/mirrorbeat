@@ -36,6 +36,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Muting the sound of a video and turning it on again keeps its volume. It used to go back to 100%.
 - The speaker of the main track ignores videos that are not exported.
 - A clip that stays for more than 64 beats and a volume above 200% are no longer cut back when the project is opened again.
+- The fade for the whole video fades only the music, not the sound of the videos. Where it overlaps the fade of a single song, the
+  quieter one counts; they used to be multiplied.
 
 ### 繁體中文
 
@@ -63,6 +65,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 影片的原聲關掉再打開，音量會留著，以前會回到 100%。
 - 主畫面軌道的喇叭不再把「不輸出」的影片算進去。
 - 停留超過 64 拍的片段和超過 200% 的音量，重新開啟專案後不會再被改小。
+- 整支影片的「音樂淡入淡出」只影響音樂，不會連影片的原聲一起變小；和單段音樂的淡化重疊時取比較小聲的那個，以前會疊加。
 
 ## [2.0.1] - 2026-12-25
 

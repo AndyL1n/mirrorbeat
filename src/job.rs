@@ -30,6 +30,8 @@ pub struct Part {
     pub volume: f64,
     /// 淡入與淡出的秒數。
     pub fade: (f64, f64),
+    /// 音樂軌上的，不是影片的原聲。整支影片的音樂淡入淡出只看它。
+    pub music: bool,
 }
 
 impl Setup {
@@ -75,6 +77,7 @@ impl Project {
                 length: length.min(footage.rest()),
                 volume: footage.loudness(),
                 fade: (0.0, 0.0),
+                music: false,
             })
         };
         let music = self.sounds.iter().filter(|sound| !sound.mute).map(|sound| Part {
@@ -84,6 +87,7 @@ impl Project {
             length: sound.seconds(),
             volume: sound.volume,
             fade: sound.fade,
+            music: true,
         });
         let shots = self.active().into_iter().zip(spans);
         let shots = shots.filter_map(|(shot, span)| own(&shot.path, shot.footage, span.start, span.end - span.start));
@@ -236,7 +240,15 @@ mod tests {
         (second.at, second.volume, second.fade, second.leads) = (1.0, 0.25, (0.1, 0.2), false);
         project.sounds.push(second);
         let made = job(&project).unwrap();
-        let part = |path: &str, from, at, length, volume, fade| Part { path: path.into(), from, at, length, volume, fade };
+        let part = |path: &str, from, at, length, volume, fade| Part {
+            path: path.into(),
+            from,
+            at,
+            length,
+            volume,
+            fade,
+            music: path.ends_with(".wav"),
+        };
         let none = (0.0, 0.0);
         let expected = [
             part("a.wav", 0.0, 0.0, 4.0, 1.0, none),

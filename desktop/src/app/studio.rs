@@ -126,6 +126,7 @@ impl App {
                 length: part.length,
                 volume: part.volume,
                 fade: part.fade,
+                music: part.music,
             }),
             _ => None,
         });

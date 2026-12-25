@@ -522,6 +522,7 @@ fn sample_job(bench: &Bench) -> Result<Job, String> {
             length: 2.0,
             volume: 1.0,
             fade: (0.0, 0.0),
+            music: true,
         }],
         fade: (0.3, 0.3),
         effects: Effects { on: true, flash: 20.0, transition_on: true, transition: Transition::Fade, ..Default::default() },

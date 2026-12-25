@@ -389,10 +389,12 @@ impl App {
             }
         }
         self.rhythm_section(ui);
-        section(ui, "整支影片的聲音", |ui| {
+        section(ui, "整支影片的音樂", |ui| {
             ui.horizontal_wrapped(|ui| {
                 let setup = &mut self.document.setup;
-                ui.checkbox(&mut setup.fade_on, "音樂淡入淡出");
+                ui.checkbox(&mut setup.fade_on, "音樂淡入淡出").on_hover_text(
+                    "在影片的開頭與結尾淡化音樂軌，影片原本的聲音不受影響。\n和單段音樂的淡化重疊時，取比較小聲的那個",
+                );
                 ui.add_enabled_ui(setup.fade_on, |ui| {
                     number(ui, "淡入", &mut setup.fade.0, 0.0..=20.0, 0.02, " 秒");
                     number(ui, "淡出", &mut setup.fade.1, 0.0..=20.0, 0.02, " 秒");
