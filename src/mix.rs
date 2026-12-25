@@ -279,7 +279,8 @@ impl Mix {
     fn excess(&self, window: i64) -> f32 {
         let start = window * WINDOW;
         let voices = self.voices.iter().filter(|voice| voice.heard.start < start + WINDOW && voice.heard.end > start);
-        if voices.map(|voice| voice.volume).sum::<f32>() <= 1.0 {
+        // 接在大聲的一段後面時，開頭還是前一段的音量。
+        if voices.map(|voice| voice.volume.max(voice.rise.unwrap_or_default())).sum::<f32>() <= 1.0 {
             return 0.0; // 就算全部同時最大聲也不會超過，不必真的去混。
         }
         let mut frames = [[0.0; CHANNELS]; WINDOW as usize];
@@ -527,6 +528,11 @@ mod tests {
             let ((from, one), (to, two)) = (pair[0], pair[1]);
             assert!((one - two).abs() <= 0.0005 * (to - from) as f32 + 1e-3, "{from} {one} → {to} {two}");
         }
+
+        // 從大聲的一段滑到小聲的一段，剛切過去時還是大聲的，也不能超過。
+        let sudden = wave((0..4 * SECOND * CHANNELS).map(|index| if index < 2 * SECOND * CHANNELS { 900 } else { 32_767 }).collect());
+        let [loud, quiet] = [(0.0, 1.5), (2.0, 0.5)].map(|(from, volume)| Part { volume, ..part(&sudden, from, from, 2.0) });
+        assert!(whole(&mix(&[loud, quiet], 4.0)).iter().all(|value| value.abs() <= 1.0));
 
         // 放大也一樣；只有一首、沒有放大時和原檔完全相同。
         let loud = Part { volume: 3.0, ..part(&one, 0.0, 0.0, 5.0) };
