@@ -3,6 +3,7 @@
 //! 設定 MIRRORBEAT_SHOTS 資料夾時會把畫面存成 PNG，方便檢查版面。
 
 mod photos;
+mod trim;
 mod youtube;
 
 use crate::{app::App, settings::Settings};

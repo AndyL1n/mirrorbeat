@@ -221,31 +221,35 @@ impl Document {
         }
     }
 
-    pub fn need(&self) -> Option<Need> {
-        let music = self.music.as_ref()?;
-        let step = if self.setup.uniform {
-            self.setup.step
-        } else {
-            60.0 / music.bpm * f64::from(self.setup.beats_per_photo)
-        };
+    /// 每張照片放完的時刻。拍點對齊要先有音樂才知道一拍多長，沒有就是空的。
+    pub fn photo_ends(&self) -> Vec<f64> {
         let base = f64::from(self.setup.beats_per_photo.max(1));
-        let mut need = Need {
-            photos: 0,
-            seconds: 0.0,
-            fits: 0,
+        let beat = match &self.music {
+            _ if self.setup.uniform => self.setup.step / base,
+            Some(music) => 60.0 / music.bpm,
+            None => return Vec::new(),
         };
-        for item in self.active() {
-            let beats = if item.hold == 0 { base } else { f64::from(item.hold) };
-            need.photos += 1;
-            need.seconds += step * beats / base;
-            if need.seconds <= music.duration + 1e-6 {
-                need.fits += 1;
-            }
-        }
-        if !self.setup.uniform && self.setup.fit {
-            need.fits = need.photos; // 鋪滿整首時一定每張都用得到。
-        }
-        (need.photos > 0).then_some(need)
+        let mut end = 0.0;
+        let next = |item: &Item| {
+            end += beat * if item.hold == 0 { base } else { f64::from(item.hold) };
+            end
+        };
+        self.active().map(next).collect()
+    }
+
+    pub fn need(&self) -> Option<Need> {
+        let duration = self.music.as_ref()?.duration;
+        let ends = self.photo_ends();
+        let photos = ends.len();
+        Some(Need {
+            photos,
+            seconds: *ends.last()?,
+            fits: if !self.setup.uniform && self.setup.fit {
+                photos // 鋪滿整首時一定每張都用得到。
+            } else {
+                ends.partition_point(|&end| end <= duration + 1e-6)
+            },
+        })
     }
 
     /// 每張已定位照片的縮放倍率；1.0 是原始像素。

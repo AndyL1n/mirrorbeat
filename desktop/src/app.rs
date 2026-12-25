@@ -376,7 +376,7 @@ impl App {
                 Message::Downloaded(download) => self.downloaded(download),
                 Message::Track(track) => {
                     self.busy = None;
-                    let need = self.document.need().map_or(0.0, |need| need.seconds);
+                    let need = self.document.photo_ends();
                     self.trim =
                         Some(Trim::new(track.title, track.source, &track.samples, track.stereo, track.range, need));
                 }
@@ -1859,6 +1859,10 @@ impl App {
 
     pub fn is_trimming(&self) -> bool {
         self.trim.is_some()
+    }
+
+    pub fn trim(&self) -> &Trim {
+        self.trim.as_ref().unwrap()
     }
 
     pub fn is_playable(&self) -> bool {
