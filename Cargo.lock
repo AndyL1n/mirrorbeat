@@ -1915,6 +1915,7 @@ version = "0.1.0"
 dependencies = [
  "avif-parse",
  "chrono",
+ "flate2",
  "fontdb",
  "harfrust",
  "image",
@@ -1928,6 +1929,7 @@ dependencies = [
  "tiny-skia",
  "unicode-bidi",
  "unicode-script",
+ "windows-sys 0.61.2",
  "zune-heic",
 ]
 

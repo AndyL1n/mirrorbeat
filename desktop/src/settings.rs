@@ -2,7 +2,7 @@
 
 use mirrorbeat::{files, housekeeping};
 use serde_json::{json, Value};
-use std::{env, fs, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 pub struct Settings {
     /// 這個使用者的資料夾，放設定、音樂素材庫與自動備份。None 是找不到，就只留在記憶體。
@@ -30,14 +30,9 @@ pub const DEFAULT_NAME: &str = "yyyy_MM_dd_HH_mm";
 
 const FILE: &str = "settings.json";
 
-fn user_folder() -> Option<PathBuf> {
-    let root = PathBuf::from(env::var_os("LOCALAPPDATA")?);
-    root.is_absolute().then(|| root.join("MirrorBeat"))
-}
-
 impl Settings {
     pub fn load() -> Self {
-        Self::from_folder(user_folder())
+        Self::from_folder(files::user_folder())
     }
 
     fn from_folder(folder: Option<PathBuf>) -> Self {

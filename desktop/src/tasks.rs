@@ -13,7 +13,7 @@ use mirrorbeat::{
     library::Library,
     photo::{capture_time, open_photo, TimeSource},
     project::{self, Audio, Opened, Project, Saved, Saving, Setup},
-    youtube::{self, Download, Step},
+    youtube::{self, Download, Programs, Step},
 };
 use rayon::prelude::*;
 use std::{
@@ -366,7 +366,7 @@ pub fn detect_again(outbox: Outbox, photos: Vec<(Arc<PathBuf>, String)>, cancel:
 /// 沒有素材庫或存不進去時，檔案留在 folder 裡直接使用。
 pub fn download(
     outbox: Outbox,
-    (program, ffmpeg): (PathBuf, PathBuf),
+    programs: Programs,
     link: String,
     folder: PathBuf,
     library: Option<Library>,
@@ -387,13 +387,14 @@ pub fn download(
             };
             outbox.send(Message::Stage(stage));
         };
-        let found = youtube::download(&program, &ffmpeg, &link, &folder, &cancel, &report)?;
+        let found = youtube::download(&programs, &link, &folder, &cancel, &report).map_err(|failure| failure.reason)?;
+        let ffmpeg = &programs.ffmpeg;
         let mut source = Source {
             title: found.title.clone(),
             path: found.path.clone(),
             ..Default::default()
         };
-        let failure = store(outbox, &ffmpeg, library.as_ref(), &mut source, Some(&found.id), &cancel);
+        let failure = store(outbox, ffmpeg, library.as_ref(), &mut source, Some(&found.id), &cancel);
         if failure.is_ok() && source.track.is_none() {
             outbox.send(Message::Log(format!("已下載：{}", source.title)));
             outbox.send(Message::Downloaded(found));
@@ -404,7 +405,7 @@ pub fn download(
         if source.track.is_some() {
             outbox.send(Message::Log(format!("已下載並存進音樂素材庫：{}", source.title)));
         }
-        open_source(outbox, &ffmpeg, source, failure, &cancel)
+        open_source(outbox, ffmpeg, source, failure, &cancel)
     });
 }
 

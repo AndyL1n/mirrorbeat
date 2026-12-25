@@ -1,4 +1,7 @@
-//! 準備假的 yt-dlp。函式庫與桌面版的測試共用。
+//! 準備假的 yt-dlp、FFmpeg 與 Deno。函式庫與桌面版的測試共用，每個測試只用到其中一部分。
+#![allow(dead_code)]
+
+pub mod server;
 
 use std::{
     collections::hash_map::DefaultHasher,
@@ -12,7 +15,7 @@ use std::{
 const SOURCE: &str = include_str!("yt_dlp.rs");
 
 /// 當場編譯，放在測試程式旁邊，也就是編譯目錄裡；檔名跟著原始碼變，沒改就不必重編。
-fn compiled() -> &'static Path {
+pub fn compiled() -> &'static Path {
     static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
     PROGRAM.get_or_init(|| {
         let mut hasher = DefaultHasher::new();
@@ -45,12 +48,18 @@ pub struct FakeYtDlp {
 }
 
 impl FakeYtDlp {
+    /// 已經裝在這個資料夾裡的。
+    pub fn at(folder: &Path) -> Self {
+        let program = folder.join(format!("yt-dlp{}", env::consts::EXE_SUFFIX));
+        Self { folder: folder.into(), program }
+    }
+
     /// 「安裝」到指定的資料夾。
     pub fn new(folder: &Path) -> Self {
         fs::create_dir_all(folder).unwrap();
-        let program = folder.join(format!("yt-dlp{}", env::consts::EXE_SUFFIX));
-        fs::copy(compiled(), &program).unwrap();
-        Self { folder: folder.into(), program }
+        let fake = Self::at(folder);
+        fs::copy(compiled(), &fake.program).unwrap();
+        fake
     }
 
     /// 接下來要做的事，寫法見 yt_dlp.rs。name 是 plan，或只給某種瀏覽器的 plan-chrome。

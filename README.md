@@ -407,6 +407,15 @@ Python 版的功能都已經移植，包含自動偵測、選取片段、即時�
 `library-info`、`library-add` 與 `library-clip` 可以列出音樂素材庫、存入整首音樂，以及剪出片段並分析拍點。
 [素材庫對照](_test/test_rust_library.py)讓兩個版本輪流讀寫同一個資料夾，也同時寫入，確認內容一致、不會互相覆蓋。
 
+```powershell
+.\target\release\mirrorbeat.exe install-tools ffmpeg yt-dlp deno
+```
+
+`install-tools` 從官方的發行頁安裝 FFmpeg、yt-dlp 與 Deno，一次可以只裝其中幾個。下載後先核對 SHA-256 再解開，
+確定能執行才換掉原本的版本；已經是最新的就不下載。檔案放在 `%LOCALAPPDATA%\MirrorBeat\tools`，和桌面版共用，
+也可以用 `--folder` 指定別的位置。不需要系統管理員，不改 `PATH`，電腦上其他地方的版本也不會動到。
+每行輸出名稱、版本、大小與執行檔的位置，適合寫進腳本。目前只支援 Windows。
+
 ### Rust 原始畫格輸出
 
 `align-raw` 依來源畫格的主體圓心及半徑做等比對齊，並把單格 BGR24 寫到標準輸出。

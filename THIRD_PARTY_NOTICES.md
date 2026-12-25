@@ -21,9 +21,19 @@ Rust 版依 [MIT 授權](LICENSE)散布，不含 GPL 或 LGPL 的程式碼。下
 | [Rust standard library](https://github.com/rust-lang/rust) / Rust 標準函式庫 | MIT OR Apache-2.0, and others / 及其他 | The copyright document of the toolchain is part of the package.<br>發行包附上工具鏈的著作權文件。 |
 | C runtime / C 執行階段 | MSVC build: [Microsoft Visual Studio terms](https://visualstudio.microsoft.com/license-terms/)<br>GNU build: [MinGW-w64](https://www.mingw-w64.org/) notices, and GPL-3.0 with the [GCC Runtime Library Exception](https://www.gnu.org/licenses/gcc-exception-3.1.html) | Linked statically. The exception allows any license for the finished program.<br>靜態連結；例外條款允許成品採用任何授權。 |
 
-[FFmpeg](https://ffmpeg.org/) and [yt-dlp](https://github.com/yt-dlp/yt-dlp) are **not** included. The program runs the
-copies installed on the computer.
-發行包**不含** [FFmpeg](https://ffmpeg.org/) 與 [yt-dlp](https://github.com/yt-dlp/yt-dlp)，程式使用電腦上已安裝的那一份。
+### Downloaded on request / 使用者要求時才下載
+
+FFmpeg, yt-dlp and Deno are **not** included. They are separate programs. MirrorBeat runs the copies that are already
+installed, or downloads the official releases below to the user's own folder after the user asked for it.
+
+發行包**不含** FFmpeg、yt-dlp 與 Deno，它們是各自獨立的程式。MirrorBeat 使用電腦上已安裝的版本；使用者按下安裝時，
+才從下列官方發行頁下載到使用者自己的資料夾。
+
+| Program / 程式 | License / 授權 | Official release / 官方發行檔 |
+|---|---|---|
+| [FFmpeg](https://ffmpeg.org/) | GPL-3.0. The license text and the source revision are kept next to the program.<br>授權全文與原始碼版本和程式放在一起。 | [`ffmpeg-9.1-full_build-shared.zip`](https://github.com/GyanD/codexffmpeg/releases/tag/9.1), built by gyan.dev |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | GPL-3.0-or-later. yt-dlp itself uses the Unlicense, but its Windows build contains GPL components; the list is in `_internal/THIRD_PARTY_LICENSES.txt`.<br>yt-dlp 本身是 Unlicense，但 Windows 版含有 GPL 元件，清單在 `_internal/THIRD_PARTY_LICENSES.txt`。 | [`yt-dlp_win.zip`](https://github.com/yt-dlp/yt-dlp/releases/latest) |
+| [Deno](https://deno.com/) | MIT | [`deno-x86_64-pc-windows-msvc.zip`](https://github.com/denoland/deno/releases/latest) |
 
 ### Complete list / 完整清單
 

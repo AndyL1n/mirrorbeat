@@ -33,6 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Package the Rust desktop program as a folder and zip file, with license texts and a `--selftest` option.
 - Keep DLLs next to an opened project from being loaded by the Rust version.
 - Fix exports that never finished with FFmpeg 9.1 when a mono song had bass right after silence.
+- Install FFmpeg, yt-dlp and Deno from their official releases with the Rust command `install-tools`. The SHA-256 is
+  checked before anything is unpacked or run.
 
 ### 繁體中文
 
@@ -60,6 +62,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rust 桌面程式可打包成資料夾版與壓縮檔，附上授權全文，並可用 `--selftest` 自我檢查。
 - Rust 版不會載入放在專案旁邊的 DLL。
 - 修正使用 FFmpeg 9.1 時，單聲道音樂在靜音後接低音會讓輸出永遠不結束的問題。
+- Rust 命令 `install-tools` 可以從官方發行頁安裝 FFmpeg、yt-dlp 與 Deno，核對 SHA-256 之後才解開與執行。
 
 ## [1.1.0] - 2026-12-24
 

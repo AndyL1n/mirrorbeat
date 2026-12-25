@@ -1,8 +1,8 @@
-//! 下載一支 YouTube 影片的聲音。實際的下載交給使用者自己安裝的 yt-dlp。
+//! 下載一支 YouTube 影片的聲音。實際的下載交給 yt-dlp，它需要的 Deno 與 FFmpeg 也由我們指定。
 //!
 //! 網址與標題都是外來的資料：網址只取出影片代號再重新組合，標題只當成一行純文字。
 
-use crate::{audio, ffmpeg, photo::has_extension, CANCELLED};
+use crate::{audio, ffmpeg, files::remove_folder, photo::has_extension, CANCELLED};
 use serde_json::{Map, Value};
 use std::{
     env,
@@ -28,11 +28,34 @@ const MEGABYTES: u64 = 500;
 const INFO: &str = "MIRRORBEAT-INFO ";
 const PROGRESS: &str = "MIRRORBEAT-PROGRESS ";
 
+/// 下載要用到的程式，都是絕對路徑。
+#[derive(Clone, Debug)]
+pub struct Programs {
+    pub yt_dlp: PathBuf,
+    pub ffmpeg: PathBuf,
+    /// 有些影片要先執行 YouTube 的 JavaScript 才能下載，yt-dlp 交給 Deno 執行。
+    pub deno: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Download {
     pub id: String,
     pub title: String,
     pub path: PathBuf,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Failure {
+    /// 給使用者看的說明。
+    pub reason: String,
+    /// 很可能是 yt-dlp 太舊，換成最新版也許就能下載。
+    pub outdated: bool,
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self { reason, outdated: false }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -97,18 +120,7 @@ fn clean(title: &str) -> String {
 // ---------------------------------------------------------------- 尋找程式
 
 /// 依序找程式旁邊、PATH 的絕對路徑與常見的安裝位置。和 FFmpeg 一樣不看目前目錄。
-pub fn find() -> Option<PathBuf> {
-    search("yt-dlp")
-}
-
-pub fn check(program: &Path) -> Result<(), String> {
-    if !program.is_absolute() || !program.is_file() {
-        return Err("請指定 yt-dlp 執行檔的絕對路徑".into());
-    }
-    Ok(())
-}
-
-fn search(name: &str) -> Option<PathBuf> {
+pub(crate) fn search(name: &str) -> Option<PathBuf> {
     let name = format!("{name}{}", env::consts::EXE_SUFFIX);
     let beside = env::current_exe().ok().and_then(|program| Some(program.parent()?.to_path_buf()));
     let path = env::var_os("PATH").unwrap_or_default();
@@ -152,18 +164,19 @@ fn installed() -> Vec<PathBuf> {
 
 /// 下載到新建立的 folder，成功後裡面只有一個音樂檔；失敗或取消就整個刪掉。
 pub fn download(
-    program: &Path,
-    ffmpeg: &Path,
+    programs: &Programs,
     link: &str,
     folder: &Path,
     cancel: &AtomicBool,
     report: &dyn Fn(Step),
-) -> Result<Download, String> {
+) -> Result<Download, Failure> {
     let id = video_id(link)?;
-    check(program)?;
-    ffmpeg::check(ffmpeg)?;
+    if !programs.yt_dlp.is_absolute() || !programs.yt_dlp.is_file() {
+        return Err("請指定 yt-dlp 執行檔的絕對路徑".to_owned().into());
+    }
+    ffmpeg::check(&programs.ffmpeg)?;
     create(folder)?;
-    fetch(program, ffmpeg, &id, folder, cancel, report).inspect_err(|_| remove(folder))
+    fetch(programs, &id, folder, cancel, report).inspect_err(|_| remove_folder(folder))
 }
 
 /// 已經存在就會失敗，所以裡面一定都是這次下載的東西，可以整個刪掉。
@@ -171,37 +184,25 @@ fn create(folder: &Path) -> Result<(), String> {
     fs::create_dir(folder).map_err(|error| format!("無法建立暫存資料夾：{error}"))
 }
 
-/// 剛結束的程式可能還沒放開檔案，等一下再試。
-fn remove(folder: &Path) {
-    for _ in 0..20 {
-        if fs::remove_dir_all(folder).is_ok() || !folder.exists() {
-            return;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-}
-
 fn fetch(
-    program: &Path,
-    ffmpeg: &Path,
+    programs: &Programs,
     id: &str,
     folder: &Path,
     cancel: &AtomicBool,
     report: &dyn Fn(Step),
-) -> Result<Download, String> {
+) -> Result<Download, Failure> {
     let temp = folder.join("temp");
     create(&temp)?;
     report(Step::Reading);
-    let deno = search("deno");
     let mut finished = Finished::default();
     // 請求看起來不像瀏覽器時，YouTube 常常只列出格式，真正下載卻回 403，所以先模擬瀏覽器。
     for browser in [Some("chrome"), Some("safari"), None] {
         if browser.is_some() && finished.log.contains(NO_BROWSER) {
             continue;
         }
-        let mut command = ffmpeg::command(program);
+        let mut command = ffmpeg::command(&programs.yt_dlp);
         command
-            .args(arguments(id, ffmpeg, deno.as_deref(), browser))
+            .args(arguments(id, programs, browser))
             .current_dir(folder)
             .env("YTDLP_NO_PLUGINS", "1")
             // 單一執行檔版的 yt-dlp 會先解壓縮到暫存區，中途取消時來不及清掉。
@@ -214,15 +215,15 @@ fn fetch(
             report(Step::Retrying);
         }
     }
-    remove(&temp);
+    remove_folder(&temp);
 
     let file = if finished.success { downloaded(folder, id) } else { None };
-    let file = file.ok_or_else(|| explain(&finished.log, program))?;
+    let file = file.ok_or_else(|| explain(&finished.log))?;
     let text = |key: &str| finished.info.get(key).and_then(Value::as_str).unwrap_or_default();
     let title = clean(text("title"));
     let path = if has_extension(&file, &["mp4", "webm", "mkv", "mov"]) {
         report(Step::Finishing);
-        only_sound(ffmpeg, &file, text("acodec"), cancel)?
+        only_sound(&programs.ffmpeg, &file, text("acodec"), cancel)?
     } else {
         file
     };
@@ -233,7 +234,7 @@ fn fetch(
     })
 }
 
-fn arguments(id: &str, ffmpeg: &Path, deno: Option<&Path>, browser: Option<&str>) -> Vec<OsString> {
+fn arguments(id: &str, programs: &Programs, browser: Option<&str>) -> Vec<OsString> {
     let mut arguments: Vec<OsString> = [
         // 使用者的設定檔與外掛可以要求執行別的程式；下載額外元件與快取也都不需要。
         "--ignore-config",
@@ -278,8 +279,8 @@ fn arguments(id: &str, ffmpeg: &Path, deno: Option<&Path>, browser: Option<&str>
     ]
     .map(OsString::from)
     .into();
-    arguments.push(ffmpeg.into());
-    if let Some(deno) = deno {
+    arguments.push((&programs.ffmpeg).into());
+    if let Some(deno) = &programs.deno {
         let mut runtime = OsString::from("deno:");
         runtime.push(deno);
         arguments.extend(["--js-runtimes".into(), runtime]);
@@ -445,31 +446,28 @@ fn too_large() -> String {
     format!("這支影片太大（超過 {MEGABYTES} MB），請改用比較短的影片。")
 }
 
-fn explain(log: &str, program: &Path) -> String {
+fn explain(log: &str) -> Failure {
     // 警告常常和失敗無關，有錯誤訊息時只看錯誤。
     let errors: Vec<&str> = log.lines().filter(|line| line.contains("ERROR: ")).collect();
     let main = if errors.is_empty() { log.to_owned() } else { errors.join("\n") };
     let has = |text: &str, words: &[&str]| words.iter().any(|word| text.contains(word));
-    let update = update(program);
-    let advice = if has(&main, &["no such option"]) {
-        format!("這個 yt-dlp 太舊了，請先更新：\n{update}")
+    let (advice, outdated) = if has(&main, &["no such option"]) {
+        ("這個 yt-dlp 太舊了，不能用來下載。".to_owned(), true)
     } else if has(&main, &["larger than max-filesize"]) {
-        too_large()
+        (too_large(), false)
     } else if let Some((_, advice)) = REASONS.iter().find(|(words, _)| has(&main, words)) {
-        (*advice).into()
+        ((*advice).into(), false)
     } else if has(log, &["No supported JavaScript runtime", "challenge solving failed", "Signature solving failed"]) {
-        // 官方的執行檔已經包含解題用的指令稿，用 pip 安裝的要另外裝。
-        "yt-dlp 需要 Deno 才能處理這支影片。請在「終端機」執行：\nwinget install DenoLand.Deno\n\n\
-         如果 yt-dlp 是用 pip 安裝的，還要執行：\npython -m pip install -U \"yt-dlp[default]\""
-            .into()
+        ("yt-dlp 沒有通過這支影片的驗證，通常是 yt-dlp 或 Deno 的版本太舊。".into(), true)
     } else {
-        format!("YouTube 沒有讓 yt-dlp 下載。最常見的原因是 yt-dlp 太舊，跟不上 YouTube 的改變，請先更新：\n{update}")
+        ("YouTube 沒有讓 yt-dlp 下載。最常見的原因是 yt-dlp 太舊，跟不上 YouTube 的改變。".into(), true)
     };
     let last = errors.last().copied().or_else(|| log.lines().rfind(|line| !line.trim().is_empty()));
-    match last.map(shorten) {
+    let reason = match last.map(shorten) {
         Some(message) => format!("{advice}\n\nyt-dlp 的訊息：{message}"),
         None => advice,
-    }
+    };
+    Failure { reason, outdated }
 }
 
 /// 同一件事 yt-dlp 會重複說好幾遍，後面還有請人回報問題的說明；只留下開頭。
@@ -477,17 +475,6 @@ fn shorten(line: &str) -> String {
     let line = line.split(" (caused by ").next().unwrap_or(line);
     let line = line.split("; please report this issue").next().unwrap_or(line);
     line.trim().chars().take(300).collect()
-}
-
-/// 更新的方法要看當初是怎麼安裝的。
-fn update(program: &Path) -> &'static str {
-    if program.to_string_lossy().to_lowercase().contains("winget") {
-        "winget upgrade yt-dlp.yt-dlp"
-    } else if program.parent().is_some_and(|folder| folder.ends_with("Scripts")) {
-        "python -m pip install -U \"yt-dlp[default]\""
-    } else {
-        "yt-dlp -U"
-    }
 }
 
 #[cfg(test)]
@@ -565,8 +552,12 @@ mod tests {
 
     #[test]
     fn arguments_keep_other_people_out() {
-        let ffmpeg = Path::new("C:/工具/ffmpeg.exe");
-        let arguments = arguments("-abcdefghij", ffmpeg, Some(Path::new("C:/deno.exe")), Some("chrome"));
+        let programs = Programs {
+            yt_dlp: "C:/工具/yt-dlp.exe".into(),
+            ffmpeg: "C:/工具/ffmpeg.exe".into(),
+            deno: Some("C:/deno.exe".into()),
+        };
+        let arguments = arguments("-abcdefghij", &programs, Some("chrome"));
         let has = |words: &[&str]| arguments.windows(words.len()).any(|part| part == words);
         for words in [
             &["--ignore-config"][..],
@@ -597,10 +588,8 @@ mod tests {
 
     #[test]
     fn failures_are_explained() {
-        let program = Path::new("C:/tools/yt-dlp.exe");
         let runtime = "WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled\n";
         for (log, expected) in [
-            ("yt-dlp: error: no such option: --no-remote-components", "太舊"),
             ("[download] 標題 does not pass filter (!is_live), skipping ..", "直播"),
             ("[download] File is larger than max-filesize (9 bytes > 1 bytes). Aborting.", "500 MB"),
             ("ERROR: [youtube] abcdefghijk: Sign in to confirm you’re not a bot. Use --cookies", "機器人"),
@@ -616,25 +605,28 @@ mod tests {
             ("ERROR: [youtube] abcdefghijk: Unable to download API page: HTTP Error 429: Too Many Requests", "一個小時"),
             ("ERROR: [youtube] abcdefghijk: Failed to perform, curl: (6) Could not resolve host", "網路"),
             ("ERROR: [youtube] abcdefghijk: Failed to establish a new connection: [WinError 10061]", "網路"),
-            ("ERROR: unable to download video data: HTTP Error 403: Forbidden", "yt-dlp -U"),
         ] {
-            let text = explain(log, program);
-            assert!(text.contains(expected), "{log}\n→ {text}");
             // 沒有 JavaScript 執行環境只是警告，不能蓋過真正的原因。
-            if !log.contains("403") {
-                assert!(explain(&format!("{runtime}{log}"), program).contains(expected), "{log}");
+            for log in [log.to_owned(), format!("{runtime}{log}")] {
+                let Failure { reason, outdated } = explain(&log);
+                assert!(reason.contains(expected) && !outdated, "{log}\n→ {reason}");
             }
         }
-        let text = explain(&format!("{runtime}ERROR: [youtube] abcdefghijk: Requested format is not available"), program);
-        assert!(text.contains("winget install DenoLand.Deno"), "{text}");
     }
 
     #[test]
-    fn update_instructions_match_the_installation() {
-        let advice = |program: &str| update(Path::new(program));
-        assert_eq!(advice("C:/AppData/Microsoft/WinGet/Packages/yt-dlp.yt-dlp_x/yt-dlp.exe"), "winget upgrade yt-dlp.yt-dlp");
-        assert!(advice("C:/Python313/Scripts/yt-dlp.exe").contains("pip"));
-        assert_eq!(advice("C:/tools/yt-dlp.exe"), "yt-dlp -U");
+    fn failures_that_a_new_version_may_fix_are_marked() {
+        let runtime = "WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled\n";
+        for (log, expected) in [
+            ("yt-dlp: error: no such option: --no-remote-components", "太舊了"),
+            ("ERROR: unable to download video data: HTTP Error 403: Forbidden", "跟不上 YouTube"),
+            ("ERROR: [youtube] abcdefghijk: Requested format is not available", "跟不上 YouTube"),
+            (&format!("{runtime}ERROR: [youtube] abcdefghijk: Requested format is not available"), "Deno"),
+            ("", "跟不上 YouTube"),
+        ] {
+            let Failure { reason, outdated } = explain(log);
+            assert!(reason.contains(expected) && outdated, "{log}\n→ {reason}");
+        }
     }
 
     #[test]

@@ -3,7 +3,10 @@
 use super::{open_with_system, App};
 use crate::tasks::{self, Source};
 use eframe::egui::{self, Event, Key, RichText, Ui, ViewportCommand};
-use mirrorbeat::youtube::{self, Download};
+use mirrorbeat::{
+    tools::{self, Tool},
+    youtube::{self, Download, Programs},
+};
 use std::path::{Path, PathBuf};
 
 const OFFICIAL: &str = "https://github.com/yt-dlp/yt-dlp";
@@ -36,7 +39,7 @@ impl Default for Import {
             clipboard: 0,
             missing: false,
             program: None,
-            find: youtube::find,
+            find: || tools::search(Tool::YtDlp),
             downloads: Vec::new(),
             attempts: 0,
         }
@@ -63,7 +66,7 @@ fn sentence(ui: &mut Ui, before: &str, (text, address): (&str, &'static str), af
 impl App {
     /// 要用的時候才找：剛裝好不必重新開啟程式，也不會拖慢啟動。
     pub(super) fn find_yt_dlp(&mut self) {
-        let chosen = self.settings.yt_dlp.clone().filter(|path| youtube::check(path).is_ok());
+        let chosen = self.settings.yt_dlp.clone().filter(|path| path.is_absolute() && path.is_file());
         self.youtube.program = chosen.or_else(self.youtube.find);
     }
 
@@ -216,16 +219,17 @@ impl App {
             self.say(format!("已經下載過，直接使用：{title}"));
             return self.open_track(Source { title, path, ..Default::default() }, false);
         }
-        let (Some(program), Some(ffmpeg)) = (self.youtube.program.clone(), self.need_ffmpeg()) else {
+        let (Some(yt_dlp), Some(ffmpeg)) = (self.youtube.program.clone(), self.need_ffmpeg()) else {
             return;
         };
+        let programs = Programs { yt_dlp, ffmpeg, deno: tools::search(Tool::Deno) };
         if let Err(error) = std::fs::create_dir_all(&self.session) {
             return self.warn("無法建立暫存資料夾", error.to_string());
         }
         self.youtube.attempts += 1;
         let folder = self.session.join(format!("youtube_{}", self.youtube.attempts));
         let cancel = self.start("從 YouTube 匯入");
-        tasks::download(self.outbox.clone(), (program, ffmpeg), self.youtube.link.clone(), folder, library, cancel);
+        tasks::download(self.outbox.clone(), programs, self.youtube.link.clone(), folder, library, cancel);
     }
 
     /// 下載好、但沒有存進素材庫的音樂，檔案留在這次執行的暫存資料夾裡。

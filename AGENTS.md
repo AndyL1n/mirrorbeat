@@ -67,6 +67,10 @@ English
   test encode) instead of checking a GPU model, a driver version or an installation path.
 - Always have a fallback, and tell the user when it is used.
 - Never install drivers or system software for the user. Explain, and link to the official page.
+- FFmpeg, yt-dlp and Deno are the exception the maintainer asked for: when one is missing, one click installs it.
+  Download only the official release and only after a click that says what will be downloaded. Compare the
+  SHA-256 before anything is unpacked or run, and keep the files in MirrorBeat's own folder (`src/tools.rs`).
+  Never change `PATH`, other installed copies or system settings for this, and ask before adding another program.
 - State clearly which platforms and hardware have not been tested.
 
 ## 6. Image and video quality
