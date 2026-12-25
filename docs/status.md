@@ -93,6 +93,6 @@ macOS 桌面版自 2026-12-24 起暫緩，維護者通知之後才恢復；[行�
 | 階段 | 內容 | 狀態 |
 | --- | --- | --- |
 | Core feature 拆分 | `Cargo.toml` 與 `src/lib.rs` 加入 `desktop`、`ffi` feature，桌面／CLI 測試標記 `required-features = ["desktop"]` | 已完成。CI 在 macOS 與 Windows 上測試純核心 |
-| C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已完成。CI 在 macOS 上建置並測試純核心，再編譯檢查 Swift 封裝，沒有在模擬器或實機上執行 |
+| C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已完成。CI 在 macOS 上建置並測試純核心，再和 Swift 封裝連結一次，沒有在模擬器或實機上執行 |
 | 自動建置與發布 | [iOS Core 流程](../.github/workflows/ios-core.yml)在 macOS 上建置 iOS 用的 `MirrorBeatCore.xcframework`，發版時由 [Release 流程](../.github/workflows/release.yml)附在 GitHub Release | 產物可以從 CI [下載](building.md#下載-ci-打包的版本)；附在 Release 的步驟要到下次發行才會第一次實際執行 |
 | 圓形偵測純緩衝介面 | 讓 `detect.rs` 可接收原始像素與尺寸，而不綁定 `photo::Photo` | 待辦 |

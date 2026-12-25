@@ -45,16 +45,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-ios --target aarch64-apple-ios-sim
+      - run: rustup toolchain install stable --profile minimal --component llvm-tools --target aarch64-apple-ios --target aarch64-apple-ios-sim
       - run: cargo +stable test --release --locked --no-default-features --features ffi
-      # Apple no longer accepts bitcode, and debug symbols of the standard library only add size.
+      # Apple no longer accepts bitcode, and debug symbols only add size. The standard library comes with both, and
+      # whether Apple's strip removes the bitcode depends on the version of Xcode.
       # Rust writes the location of the source code into the library, so replace the folders of this machine.
       - name: Build the static libraries
         run: |
           export RUSTFLAGS="-C embed-bitcode=no --remap-path-prefix=$HOME=home --remap-path-prefix=$GITHUB_WORKSPACE=mirrorbeat"
+          objcopy=$(echo "$(rustc +stable --print sysroot)"/lib/rustlib/*/bin/llvm-objcopy)
           for target in aarch64-apple-ios aarch64-apple-ios-sim; do
             cargo +stable build --release --locked --lib --no-default-features --features ffi --target "$target"
-            strip -S "target/$target/release/libmirrorbeat.a"
+            lib="target/$target/release/libmirrorbeat.a"
+            strip -S "$lib"
+            "$objcopy" --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline "$lib"
+            ls -l "$lib"
           done
       - name: Package the XCFramework and the Swift wrapper
         env:
@@ -71,22 +76,27 @@ jobs:
           zip -r -y -X "$zip" MirrorBeatCore.xcframework
           shasum -a 256 "$zip" > "$zip.sha256"
           shasum -a 256 MirrorBeatCore.swift > MirrorBeatCore.swift.sha256
-      # Compile the wrapper against both slices of the package, so a header that does not match is found here.
+      # Link the wrapper with both slices of the package, so a header or library that does not fit is found here.
       # Without a module name, Swift takes it from the file, and the wrapper would import itself.
       - name: Check that Swift can use the package
         run: |
           mkdir "$RUNNER_TEMP/check"
           unzip -q dist/ios/MirrorBeatCore*.xcframework.zip -d "$RUNNER_TEMP/check"
           cd "$RUNNER_TEMP/check/MirrorBeatCore.xcframework"
-          xcrun --sdk iphoneos swiftc -typecheck -module-name Wrapper -target arm64-apple-ios17.0 \
-            -I ios-arm64/Headers "$GITHUB_WORKSPACE/dist/ios/MirrorBeatCore.swift"
-          xcrun --sdk iphonesimulator swiftc -typecheck -module-name Wrapper -target arm64-apple-ios17.0-simulator \
-            -I ios-arm64-simulator/Headers "$GITHUB_WORKSPACE/dist/ios/MirrorBeatCore.swift"
-      - name: Check that the package contains no paths of this machine
+          xcrun --sdk iphoneos swiftc -emit-library -o "$RUNNER_TEMP/device.dylib" -module-name Wrapper \
+            -target arm64-apple-ios17.0 -I ios-arm64/Headers -L ios-arm64 -lmirrorbeat \
+            "$GITHUB_WORKSPACE/dist/ios/MirrorBeatCore.swift"
+          xcrun --sdk iphonesimulator swiftc -emit-library -o "$RUNNER_TEMP/simulator.dylib" -module-name Wrapper \
+            -target arm64-apple-ios17.0-simulator -I ios-arm64-simulator/Headers -L ios-arm64-simulator -lmirrorbeat \
+            "$GITHUB_WORKSPACE/dist/ios/MirrorBeatCore.swift"
+      - name: Check that the package contains no bitcode and no paths of this machine
         run: |
           for lib in "$RUNNER_TEMP"/check/MirrorBeatCore.xcframework/*/libmirrorbeat.a; do
             strings -a "$lib" > strings.txt
             test -s strings.txt
+            otool -l "$lib" > sections.txt
+            grep -q __text sections.txt
+            if grep __bitcode sections.txt; then exit 1; fi
             if grep -E '/Users/|/home/|/private/' strings.txt; then exit 1; fi
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
