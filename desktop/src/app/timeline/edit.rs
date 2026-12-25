@@ -9,14 +9,14 @@ use crate::{
         photos::Moving,
         App, Pick,
     },
-    model::{Cover, Document, Item, Media, Origin, Plan, Song},
+    model::{Cover, Document, Item, Media, Plan, Song},
     tasks, theme,
 };
 use eframe::egui::{self, pos2, vec2, Align2, Color32, DragAndDrop, FontId, Key, Modifiers, Rect, Stroke, StrokeKind, Ui};
 use mirrorbeat::{
     audio::fade_lengths,
     overlay::Title,
-    project::{Footage, Layer, Shot, Sound},
+    project::{Footage, Layer, Origin, Shot, Sound},
     score::SHORTEST,
 };
 use std::{ops::Range, sync::Arc};
@@ -158,6 +158,7 @@ fn new_layer(document: &Document, media: &Media, footage: Option<Footage>, at: f
         x: 0.5,
         y: 0.5,
         width: 0.6 * (shape / frame).min(1.0),
+        origin: None,
     }
 }
 
@@ -549,9 +550,10 @@ impl App {
         let mut last = None;
         for (index, at, length, track) in self.cover_places(at, track, &plan) {
             let item = &self.document.items[index];
-            let layer = Layer { track, ..new_layer(&self.document, &item.media, item.shot.footage, at, length) };
-            let origin = Some(Arc::new(Origin { shot: item.shot.clone(), length }));
-            let cover = Cover { origin, ..Cover::new(item.media.clone(), layer) };
+            let Shot { found, whole, hold, seconds, footage, .. } = item.shot;
+            let origin = Some(Origin { found, whole, hold, seconds, length });
+            let layer = Layer { track, origin, ..new_layer(&self.document, &item.media, footage, at, length) };
+            let cover = Cover::new(item.media.clone(), layer);
             last = Some(cover.id);
             self.document.covers.push(cover);
         }
@@ -581,13 +583,13 @@ impl App {
         let slot = slot.unwrap_or(self.current + 1).min(self.document.items.len());
         // 主體圓與長度照它原本在主畫面上的樣子；一開始就是子畫面的，借用同一個素材的主體圓。
         let same = self.document.items.iter().find(|item| Arc::ptr_eq(&item.media, &cover.media)).map(|item| &item.shot);
-        let known = cover.origin.as_ref().map(|origin| &origin.shot);
-        let (found, whole) = known.or(same).map_or((None, false), |shot| (shot.found, shot.whole));
-        let (hold, seconds) = known.map_or((0, None), |shot| (shot.hold, shot.seconds));
-        let Layer { path, name, footage, length, .. } = cover.layer;
+        let Layer { path, name, footage, length, origin, .. } = cover.layer;
+        let known = origin.map(|origin| (origin.found, origin.whole));
+        let (found, whole) = known.or(same.map(|shot| (shot.found, shot.whole))).unwrap_or_default();
+        let (hold, seconds) = origin.map_or((0, None), |origin| (origin.hold, origin.seconds));
         let mut shot = Shot { name, footage, found, whole, hold, seconds, ..Shot::new(path) };
         // 影片裁成多長就放多長。照片在子畫面放幾秒和主畫面的節奏無關，仍然照原本的拍數。
-        let untouched = cover.origin.is_some_and(|origin| (origin.length - length).abs() < 1e-3);
+        let untouched = origin.is_some_and(|origin| (origin.length - length).abs() < 1e-3);
         if let Some(footage) = footage.filter(|footage| !untouched && length < footage.rest() - 1e-3) {
             (shot.hold, shot.seconds) = (0, Some(length.min(footage.rest())));
         }
@@ -673,7 +675,7 @@ impl App {
                 let Some(cover) = self.document.cover_mut(id) else {
                     return;
                 };
-                let mut second = Cover { origin: cover.origin.clone(), ..Cover::new(cover.media.clone(), cover.layer.clone()) };
+                let mut second = Cover::new(cover.media.clone(), cover.layer.clone());
                 let first = time - cover.layer.at;
                 cover.layer.length = first;
                 second.layer.at = time;

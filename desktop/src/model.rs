@@ -54,15 +54,6 @@ pub struct Cover {
     pub id: u64,
     pub media: Arc<Media>,
     pub layer: Layer,
-    /// 從主畫面疊上來的，記著原本的樣子，放回去時主體圓與長度才不會不見。只在這次執行有用，不存進專案檔。
-    pub origin: Option<Arc<Origin>>,
-}
-
-/// 子畫面原本在主畫面上的樣子。
-pub struct Origin {
-    pub shot: Shot,
-    /// 疊上來時放幾秒。
-    pub length: f64,
 }
 
 /// 音樂軌上的一段。
@@ -109,7 +100,7 @@ impl Item {
 
 impl Cover {
     pub fn new(media: Arc<Media>, layer: Layer) -> Self {
-        Self { id: new_id(), media, layer, origin: None }
+        Self { id: new_id(), media, layer }
     }
 
     pub fn end(&self) -> f64 {

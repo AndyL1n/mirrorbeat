@@ -23,7 +23,7 @@ fn picture(name: &str, size: (u32, u32), color: [u8; 3]) -> PathBuf {
 }
 
 fn layer(path: PathBuf, track: u32, (at, length): (f64, f64), (x, width): (f64, f64)) -> Layer {
-    Layer { path, name: String::new(), footage: None, track, at, length, x, y: 0.5, width }
+    Layer { path, name: String::new(), footage: None, track, at, length, x, y: 0.5, width, origin: None }
 }
 
 #[test]

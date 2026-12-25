@@ -193,7 +193,7 @@ for _ in range(300):
     compare(write(broken))
 print("舊版本與 300 份異常內容，兩邊檢查後的結果相同")
 
-for text in ("[]", "{}", "", "null", '{"format":"mirror-beat-edit","version":8}', "[" * 100000, '{"format":"other"}',
+for text in ("[]", "{}", "", "null", '{"format":"mirror-beat-edit","version":9}', "[" * 100000, '{"format":"other"}',
              '{"format":"mirror-beat-edit"', "\ufeff" + json.dumps(document)):
     target.write_text(text, encoding="utf-8")
     result = run("project-info", target)

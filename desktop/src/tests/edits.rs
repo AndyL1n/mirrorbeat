@@ -1,10 +1,14 @@
 //! 照片清單與時間軸上容易改錯資料的操作。
 
-use super::{drag, import, press, settle, shot, title, wait, window, Folder, Window};
+use super::{drag, import, photo, press, settle, shot, title, video::clip, wait, window, Folder, Window};
 use crate::{app::Pick, player::advance};
 use eframe::egui::{pos2, vec2, Event, Key, Modifiers, Pos2, Role};
 use egui_kittest::kittest::Queryable;
-use mirrorbeat::project::{Footage, Pulse};
+use mirrorbeat::{
+    alignment::Circle,
+    detect::{Found, Method},
+    project::{Footage, Pulse},
+};
 use std::sync::Arc;
 
 /// 四張照片與 8 秒、120 BPM 的音樂；每張停 2 拍，也就是 1 秒。intro 是前面幾拍沒有拍點。
@@ -211,6 +215,52 @@ fn a_clip_keeps_its_settings_on_the_way_to_covers_and_back() {
     drag(&mut window, from, to);
     let shot = &window.state().document().items[1].shot;
     assert!(shot.seconds == Some(0.8) && shot.found == before.found && shot.whole);
+}
+
+#[test]
+fn a_cover_returns_to_the_main_track_unchanged_after_reopening() {
+    if mirrorbeat::ffmpeg::find().is_none() {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    }
+    let folder = Folder::new("cover_reopened");
+    let mut window = window(&folder);
+    window.state_mut().open_files(vec![photo(&folder.0, 0), clip(&folder)]);
+    wait(&mut window, "匯入", |app| !app.is_busy());
+    window.state_mut().document_mut().setup.uniform = true; // 沒有音樂也排得出時間。
+    let place = window.state().document().items.iter().position(|item| item.media.video.is_some()).unwrap();
+    {
+        let shot = &mut window.state_mut().document_mut().items[place].shot;
+        let circle = Circle { x: 150.0, y: 80.0, radius: 41.0 };
+        shot.found = Some(Found { circle, method: Method::Manual, confidence: 1.0 });
+        (shot.whole, shot.seconds) = (true, Some(1.5));
+        shot.footage.as_mut().unwrap().start = 1.0;
+    }
+    settle(&mut window);
+    let before = window.state().document().items[place].shot.clone();
+    let from = window.state().spot("主畫面", ends(&window)[place] - 0.7);
+    let to = window.state().spot("新的子畫面", 1.0);
+    drag(&mut window, from, to);
+    let document = window.state().document();
+    assert_eq!((document.items.len(), document.covers.len()), (1, 1));
+
+    let path = folder.0.join("作品.mbproj");
+    window.state_mut().save_to(path.clone());
+    wait(&mut window, "存檔", |app| !app.is_busy());
+    window.state_mut().open_files(vec![path]);
+    wait(&mut window, "開啟專案", |app| !app.is_busy());
+    settle(&mut window);
+    assert!(!window.state().is_dirty(), "剛開啟的專案沒有變動");
+    let middle = window.state().document().covers[0].layer.at + 0.75;
+    click(&mut window, "子畫面", middle);
+    window.get_by_label("移到主畫面").click();
+    settle(&mut window);
+    let document = window.state().document();
+    assert!(document.covers.is_empty());
+    let shot = &document.items.iter().find(|item| item.media.video.is_some()).unwrap().shot;
+    assert_eq!((shot.found, shot.whole, shot.hold), (before.found, before.whole, before.hold));
+    assert_eq!((shot.seconds, shot.footage), (before.seconds, before.footage));
+    assert!(!window.state().is_busy(), "手動的圓還在，不必重新偵測");
 }
 
 #[test]
