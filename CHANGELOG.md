@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### English
+
+**Fixed**
+
+- 「固定節奏」 now makes every clip on the main track equally long, videos included. Lengths that were set before no longer
+  stay different.
+
+### 繁體中文
+
+**修正**
+
+- 「固定節奏」現在會讓主畫面的每個片段等長，包括影片。先前調整過的長度不會再留著不一樣。
+
 ## [2.0.0] - 2026-12-25
 
 ### English

@@ -157,7 +157,7 @@ impl Rhythm {
 /// 一個片段要放多久。
 #[derive(Clone, Copy, Debug)]
 struct Slot {
-    /// 拍數；None 是影片播完為止。
+    /// 拍數；None 是影片播完為止，固定節奏時不會這樣。
     hold: Option<u32>,
     /// 直接指定的秒數，不對拍。
     seconds: Option<f64>,
@@ -166,10 +166,10 @@ struct Slot {
 }
 
 impl Slot {
-    fn new(shot: &Shot, base: u32) -> Self {
+    fn new(shot: &Shot, setup: &Setup) -> Self {
         let own = Some(shot.hold).filter(|&hold| hold > 0);
         Self {
-            hold: if shot.footage.is_some() { own } else { own.or(Some(base)) },
+            hold: if shot.footage.is_some() && !setup.uniform { own } else { own.or(Some(setup.beats_per_photo.max(1))) },
             seconds: shot.seconds,
             longest: shot.footage.map(|footage| footage.rest()),
         }
@@ -266,7 +266,7 @@ impl Setup {
         }
         let base = self.beats_per_photo.max(1);
         let step = self.step / f64::from(base);
-        let slots: Vec<Slot> = shots.iter().map(|shot| Slot::new(shot, base)).collect();
+        let slots: Vec<Slot> = shots.iter().map(|shot| Slot::new(shot, self)).collect();
         let only_photos = slots.iter().all(Slot::is_flexible);
         let mut notice = None;
         let mut spans = match rhythm {
@@ -318,7 +318,7 @@ impl Setup {
     /// 排不出來的時候（例如略過太多拍），照一般的長度一個接一個，只給時間軸畫出來看。
     pub fn unplaced(&self, shots: &[&Shot], rhythm: Option<&Rhythm>) -> Score {
         let base = self.beats_per_photo.max(1);
-        let slots: Vec<Slot> = shots.iter().map(|shot| Slot::new(shot, base)).collect();
+        let slots: Vec<Slot> = shots.iter().map(|shot| Slot::new(shot, self)).collect();
         let (beat, beats) = match rhythm.filter(|_| !self.uniform) {
             Some(rhythm) => (usual(&rhythm.beats), rhythm.beats.clone()),
             None => (self.step / f64::from(base), Vec::new()),
@@ -411,6 +411,15 @@ mod tests {
         let setup = Setup { uniform: true, step: 0.8, ..plain() };
         let score = arrange(&setup, &[photo(0), photo(0), photo(0), photo(0), photo(0)], &[song(0.0, 2.0)]);
         assert_eq!((ends(&score), score.rest.len()), (vec![0.8, 1.6, 2.0], 2));
+    }
+
+    #[test]
+    fn a_fixed_rhythm_gives_photos_and_videos_the_same_length() {
+        let setup = Setup { uniform: true, step: 0.8, ..plain() };
+        let shots = [photo(0), video(2.5), photo(0), video(0.3), photo(0)];
+        // 影片不夠長時只能放到播完。
+        assert_eq!(ends(&arrange(&setup, &shots, &[song(0.0, 9.0)])), [0.8, 1.6, 2.4, 2.7, 3.5]);
+        assert_eq!(ends(&arrange(&setup, &shots, &[])), [0.8, 1.6, 2.4, 2.7, 3.5]);
     }
 
     #[test]
