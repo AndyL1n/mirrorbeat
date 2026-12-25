@@ -132,7 +132,8 @@ fn downloads_only_the_sound_of_one_video() {
     let calls = fake.calls();
     assert_eq!(calls.len(), 1);
     let temp = folder.target().join("temp").display().to_string();
-    for line in ["--ignore-config", "YTDLP_NO_PLUGINS=1", &format!("TEMP={temp}")] {
+    let deno = format!("DENO_DIR={}", Path::new(&temp).join("deno").display());
+    for line in ["--ignore-config", "YTDLP_NO_PLUGINS=1", &format!("TEMP={temp}"), &deno] {
         assert!(calls[0].lines().any(|other| other == line), "{line}\n{}", calls[0]);
     }
     // 目前目錄是剛建立的資料夾，網址是重新組合的。

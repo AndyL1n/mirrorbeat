@@ -37,7 +37,7 @@ fn main() {
 
     let mut calls = fs::OpenOptions::new().create(true).append(true).open(folder.join("calls.txt")).unwrap();
     let mut call = arguments.clone();
-    for name in ["YTDLP_NO_PLUGINS", "TEMP", "TMP"] {
+    for name in ["YTDLP_NO_PLUGINS", "TEMP", "TMP", "DENO_DIR"] {
         call.push(format!("{name}={}", env::var(name).unwrap_or_default()));
     }
     call.push(format!("folder={}", env::current_dir().unwrap().display()));

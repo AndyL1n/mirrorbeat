@@ -206,7 +206,9 @@ fn fetch(
             .current_dir(folder)
             .env("YTDLP_NO_PLUGINS", "1")
             // 單一執行檔版的 yt-dlp 會先解壓縮到暫存區，中途取消時來不及清掉。
-            .envs(["TEMP", "TMP", "TMPDIR"].map(|name| (name, &temp)));
+            .envs(["TEMP", "TMP", "TMPDIR"].map(|name| (name, &temp)))
+            // Deno 一定會寫快取，預設在使用者的資料夾；放在一起，下載完就刪掉。
+            .env("DENO_DIR", temp.join("deno"));
         finished = run(&mut command, cancel, report)?;
         if finished.success || !WORTH_RETRYING.iter().any(|reason| finished.log.contains(reason)) {
             break;
