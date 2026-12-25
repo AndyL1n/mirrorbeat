@@ -42,8 +42,21 @@ typedef struct MbPlacementResult {
     char *error;
 } MbPlacementResult;
 
+/**
+ * 回傳核心版本字串（UTF-8、以 NUL 結尾，靜態生命週期）。
+ * 呼叫端不可對回傳指標呼叫 free() 或任何釋放函式。
+ */
 const char *mb_core_version(void);
 
+/**
+ * 分析單聲道 float 波形的速度（BPM）與拍點時間（秒）。
+ *
+ * - 取樣率固定為 22,050 Hz（單聲道 f32 PCM）。
+ * - out 可指向未初始化記憶體；若重複使用同一個 MbBeatsResult，再次呼叫前必須先呼叫
+ *   mb_free_beats_result()，否則會造成記憶體洩漏。
+ * - 使用完畢後（無論成功或失敗，只要 out 非 NULL）須呼叫 mb_free_beats_result() 釋放
+ *   beats 與 error；不可直接對內部欄位呼叫系統 free()。
+ */
 int32_t mb_analyze_beats(
     const float *samples,
     size_t len,
@@ -52,6 +65,14 @@ int32_t mb_analyze_beats(
     MbBeatsResult *out
 );
 
+/**
+ * 依拍點時間表（秒）計算每張照片的起訖時間。
+ *
+ * - out 可指向未初始化記憶體；若重複使用同一個 MbPlanResult，再次呼叫前必須先呼叫
+ *   mb_free_plan_result()，否則會造成記憶體洩漏。
+ * - 使用完畢後須呼叫 mb_free_plan_result() 釋放 spans、notice 與 error；
+ *   不可直接對內部欄位呼叫系統 free()。
+ */
 int32_t mb_plan_beats(
     double duration,
     size_t photos,
@@ -66,6 +87,14 @@ int32_t mb_plan_beats(
     MbPlanResult *out
 );
 
+/**
+ * 依固定節奏（BPM 或每張秒數）計算每張照片的起訖時間。
+ *
+ * - out 可指向未初始化記憶體；若重複使用同一個 MbPlanResult，再次呼叫前必須先呼叫
+ *   mb_free_plan_result()，否則會造成記憶體洩漏。
+ * - 使用完畢後須呼叫 mb_free_plan_result() 釋放 spans、notice 與 error；
+ *   不可直接對內部欄位呼叫系統 free()。
+ */
 int32_t mb_plan_uniform(
     double duration,
     size_t photos,
@@ -81,6 +110,14 @@ int32_t mb_plan_uniform(
     MbPlanResult *out
 );
 
+/**
+ * 計算主體等比對齊後的整數像素放置位置與縮放尺寸。
+ *
+ * - out 可指向未初始化記憶體；若重複使用同一個 MbPlacementResult，再次呼叫前必須先呼叫
+ *   mb_free_placement_result()，否則會造成記憶體洩漏。
+ * - 使用完畢後須呼叫 mb_free_placement_result() 釋放 error；
+ *   不可直接對內部欄位呼叫系統 free()。
+ */
 int32_t mb_compute_placement(
     uint32_t source_width,
     uint32_t source_height,
@@ -96,8 +133,11 @@ int32_t mb_compute_placement(
     MbPlacementResult *out
 );
 
+/** 釋放 MbBeatsResult 內部由核心配置的記憶體並將欄位歸零；傳入 NULL 或重複呼叫皆安全。 */
 void mb_free_beats_result(MbBeatsResult *result);
+/** 釋放 MbPlanResult 內部由核心配置的記憶體並將欄位歸零；傳入 NULL 或重複呼叫皆安全。 */
 void mb_free_plan_result(MbPlanResult *result);
+/** 釋放 MbPlacementResult 內部由核心配置的記憶體並將欄位歸零；傳入 NULL 或重複呼叫皆安全。 */
 void mb_free_placement_result(MbPlacementResult *result);
 
 #ifdef __cplusplus

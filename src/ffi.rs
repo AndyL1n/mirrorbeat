@@ -99,13 +99,28 @@ fn to_c_string(message: impl AsRef<str>) -> *mut c_char {
         .unwrap_or(ptr::null_mut())
 }
 
-fn slice_from_raw<'a, T>(ptr: *const T, len: usize) -> Result<&'a [T], &'static str> {
+/// 將外部傳入的指標與長度轉為 Rust slice，並驗證非空、對齊與總位元組長度上限。
+///
+/// # Safety
+/// 若 `len > 0`，`ptr` 必須指向至少 `len` 個已初始化、生命週期涵蓋 `'a` 且期間不會被修改的 `T`。
+unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: usize) -> Result<&'a [T], &'static str> {
     if len == 0 {
         return Ok(&[]);
     }
     if ptr.is_null() {
         return Err("傳入的陣列指標為空");
     }
+    if !ptr.is_aligned() {
+        return Err("傳入的陣列指標未對齊");
+    }
+    if !len
+        .checked_mul(std::mem::size_of::<T>())
+        .is_some_and(|bytes| bytes <= isize::MAX as usize)
+    {
+        return Err("傳入的陣列長度超出範圍");
+    }
+    // SAFETY: 已確認 len > 0、ptr 非空且對齊、總位元組數不超過 isize::MAX，
+    // 其餘記憶體有效性由呼叫端依 Safety 契約保證。
     Ok(unsafe { slice::from_raw_parts(ptr, len) })
 }
 
@@ -120,7 +135,7 @@ fn boxed_slice_into_raw<T>(values: Vec<T>) -> (*mut T, usize) {
 
 unsafe fn free_boxed_slice<T>(ptr: *mut T, len: usize) {
     if !ptr.is_null() && len > 0 {
-        drop(Box::from_raw(slice::from_raw_parts_mut(ptr, len)));
+        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(ptr, len)));
     }
 }
 
@@ -167,7 +182,8 @@ pub extern "C" fn mb_core_version() -> *const c_char {
 /// 分析 22,050 Hz 單聲道 f32 波形的速度與拍點時間（秒）。
 ///
 /// # Safety
-/// 若 `len > 0`，`samples` 必須指向至少 `len` 個有效的 `f32`。`out` 必須是可寫的有效指標。
+/// 若 `len > 0`，`samples` 必須指向至少 `len` 個已初始化且對齊的 `f32`。
+/// `out` 必須是可寫且對齊的有效指標（可指向未初始化記憶體；重複使用前須先呼叫 `mb_free_beats_result`）。
 #[no_mangle]
 pub unsafe extern "C" fn mb_analyze_beats(
     samples: *const f32,
@@ -176,13 +192,15 @@ pub unsafe extern "C" fn mb_analyze_beats(
     bpm_override: f64,
     out: *mut MbBeatsResult,
 ) -> i32 {
-    if out.is_null() {
+    if out.is_null() || !out.is_aligned() {
         return MB_ERR_INPUT;
     }
+    // 先以 ptr::write 初始化，避免對呼叫端未初始化的 out 建立 &mut 引用。
+    out.write(MbBeatsResult::default());
     let out = &mut *out;
-    *out = MbBeatsResult::default();
     let status = catch_unwind(AssertUnwindSafe(|| {
-        let waveform = slice_from_raw(samples, len)?;
+        // SAFETY: 呼叫端依 mb_analyze_beats 的 Safety 契約保證 samples 有效。
+        let waveform = unsafe { slice_from_raw(samples, len) }?;
         if has_bpm_override && (!bpm_override.is_finite() || !(1.0..=1000.0).contains(&bpm_override))
         {
             return Err("BPM 須介於 1 到 1000");
@@ -225,8 +243,10 @@ pub unsafe extern "C" fn mb_analyze_beats(
 /// 依拍點時間表計算照片的起訖時間。
 ///
 /// # Safety
-/// `holds` 與 `beats` 若長度大於零，必須指向有效的陣列；`out` 必須可寫。
+/// `holds` 與 `beats` 若長度大於零，必須指向已初始化且對齊的陣列；
+/// `out` 必須是可寫且對齊的有效指標（可指向未初始化記憶體；重複使用前須先呼叫 `mb_free_plan_result`）。
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn mb_plan_beats(
     duration: f64,
     photos: usize,
@@ -240,14 +260,16 @@ pub unsafe extern "C" fn mb_plan_beats(
     fit: bool,
     out: *mut MbPlanResult,
 ) -> i32 {
-    if out.is_null() {
+    if out.is_null() || !out.is_aligned() {
         return MB_ERR_INPUT;
     }
+    // 先以 ptr::write 初始化，避免對呼叫端未初始化的 out 建立 &mut 引用。
+    out.write(MbPlanResult::default());
     let out = &mut *out;
-    *out = MbPlanResult::default();
     let status = catch_unwind(AssertUnwindSafe(|| {
-        let holds = slice_from_raw(holds, holds_len)?;
-        let beats = slice_from_raw(beats, beats_len)?;
+        // SAFETY: 呼叫端依 mb_plan_beats 的 Safety 契約保證 holds 與 beats 有效。
+        let holds = unsafe { slice_from_raw(holds, holds_len) }?;
+        let beats = unsafe { slice_from_raw(beats, beats_len) }?;
         let schedule = Schedule {
             duration,
             photos,
@@ -269,8 +291,10 @@ pub unsafe extern "C" fn mb_plan_beats(
 /// 依固定節奏（BPM 或每張秒數）計算照片的起訖時間。
 ///
 /// # Safety
-/// `holds` 若長度大於零，必須指向有效的陣列；`out` 必須可寫。
+/// `holds` 若長度大於零，必須指向已初始化且對齊的陣列；
+/// `out` 必須是可寫且對齊的有效指標（可指向未初始化記憶體；重複使用前須先呼叫 `mb_free_plan_result`）。
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn mb_plan_uniform(
     duration: f64,
     photos: usize,
@@ -285,13 +309,15 @@ pub unsafe extern "C" fn mb_plan_uniform(
     offset_seconds: f64,
     out: *mut MbPlanResult,
 ) -> i32 {
-    if out.is_null() {
+    if out.is_null() || !out.is_aligned() {
         return MB_ERR_INPUT;
     }
+    // 先以 ptr::write 初始化，避免對呼叫端未初始化的 out 建立 &mut 引用。
+    out.write(MbPlanResult::default());
     let out = &mut *out;
-    *out = MbPlanResult::default();
     let status = catch_unwind(AssertUnwindSafe(|| {
-        let holds = slice_from_raw(holds, holds_len)?;
+        // SAFETY: 呼叫端依 mb_plan_uniform 的 Safety 契約保證 holds 有效。
+        let holds = unsafe { slice_from_raw(holds, holds_len) }?;
         let schedule = Schedule {
             duration,
             photos,
@@ -318,7 +344,7 @@ pub unsafe extern "C" fn mb_plan_uniform(
 /// 計算主體等比對齊後的整數像素放置位置與縮放尺寸。
 ///
 /// # Safety
-/// `out` 必須是可寫的有效指標。
+/// `out` 必須是可寫且對齊的有效指標（可指向未初始化記憶體；重複使用前須先呼叫 `mb_free_placement_result`）。
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn mb_compute_placement(
@@ -335,11 +361,12 @@ pub unsafe extern "C" fn mb_compute_placement(
     target_radius: f64,
     out: *mut MbPlacementResult,
 ) -> i32 {
-    if out.is_null() {
+    if out.is_null() || !out.is_aligned() {
         return MB_ERR_INPUT;
     }
+    // 先以 ptr::write 初始化，避免對呼叫端未初始化的 out 建立 &mut 引用。
+    out.write(MbPlacementResult::default());
     let out = &mut *out;
-    *out = MbPlacementResult::default();
     let status = catch_unwind(AssertUnwindSafe(|| {
         let source = Size {
             width: source_width,
@@ -562,5 +589,160 @@ mod tests {
         assert_eq!(code, MB_ERR_INPUT);
         assert!(!result.error.is_null());
         unsafe { mb_free_placement_result(&mut result) };
+    }
+
+    #[test]
+    fn rejects_unaligned_and_oversized_raw_slices() {
+        let mut raw_bytes = [0_u8; 32];
+        let unaligned_f32 = unsafe { raw_bytes.as_ptr().add(1) }.cast::<f32>();
+        assert!(!unaligned_f32.is_aligned());
+        assert!(unsafe { slice_from_raw(unaligned_f32, 1) }.is_err());
+
+        let mut beats_result = MbBeatsResult::default();
+        let code = unsafe { mb_analyze_beats(unaligned_f32, 1, false, 0.0, &mut beats_result) };
+        assert_eq!(code, MB_ERR_INPUT);
+        assert!(!beats_result.error.is_null());
+        unsafe { mb_free_beats_result(&mut beats_result) };
+
+        let valid_sample = 0.0_f32;
+        let oversized_len = (isize::MAX as usize / std::mem::size_of::<f32>()) + 1;
+        assert!(unsafe { slice_from_raw(&valid_sample, oversized_len) }.is_err());
+        assert!(unsafe { slice_from_raw(&valid_sample, usize::MAX) }.is_err());
+
+        let code = unsafe {
+            mb_analyze_beats(&valid_sample, oversized_len, false, 0.0, &mut beats_result)
+        };
+        assert_eq!(code, MB_ERR_INPUT);
+        assert!(!beats_result.error.is_null());
+        unsafe { mb_free_beats_result(&mut beats_result) };
+
+        let unaligned_f64 = unsafe { raw_bytes.as_ptr().add(1) }.cast::<f64>();
+        assert!(!unaligned_f64.is_aligned());
+        let mut plan_result = MbPlanResult::default();
+        let code = unsafe {
+            mb_plan_beats(
+                4.0,
+                2,
+                2,
+                ptr::null(),
+                0,
+                true,
+                unaligned_f64,
+                2,
+                0,
+                true,
+                &mut plan_result,
+            )
+        };
+        assert_eq!(code, MB_ERR_INPUT);
+        assert!(!plan_result.error.is_null());
+        unsafe { mb_free_plan_result(&mut plan_result) };
+
+        let unaligned_out = unsafe { raw_bytes.as_mut_ptr().add(1) }.cast::<MbPlacementResult>();
+        assert!(!unaligned_out.is_aligned());
+        let code = unsafe {
+            mb_compute_placement(
+                1000,
+                1000,
+                1080,
+                1920,
+                500.0,
+                500.0,
+                250.0,
+                false,
+                0.0,
+                0.0,
+                0.0,
+                unaligned_out,
+            )
+        };
+        assert_eq!(code, MB_ERR_INPUT);
+    }
+
+    #[test]
+    fn initializes_uninitialized_out_structs_safely() {
+        use std::mem::MaybeUninit;
+
+        let silence = vec![0.0_f32; onset::SAMPLE_RATE as usize];
+        let mut beats_out = MaybeUninit::<MbBeatsResult>::uninit();
+        let code = unsafe {
+            mb_analyze_beats(
+                silence.as_ptr(),
+                silence.len(),
+                false,
+                0.0,
+                beats_out.as_mut_ptr(),
+            )
+        };
+        assert_eq!(code, MB_OK);
+        let mut beats_result = unsafe { beats_out.assume_init() };
+        assert_eq!(beats_result.bpm, 120.0);
+        unsafe { mb_free_beats_result(&mut beats_result) };
+
+        let beats = [0.5, 1.0, 1.5, 2.0];
+        let mut plan_out = MaybeUninit::<MbPlanResult>::uninit();
+        let code = unsafe {
+            mb_plan_beats(
+                3.0,
+                2,
+                1,
+                ptr::null(),
+                0,
+                false,
+                beats.as_ptr(),
+                beats.len(),
+                0,
+                false,
+                plan_out.as_mut_ptr(),
+            )
+        };
+        assert_eq!(code, MB_OK);
+        let mut plan_result = unsafe { plan_out.assume_init() };
+        assert_eq!(plan_result.len, 2);
+        unsafe { mb_free_plan_result(&mut plan_result) };
+
+        let mut uniform_out = MaybeUninit::<MbPlanResult>::uninit();
+        let code = unsafe {
+            mb_plan_uniform(
+                3.0,
+                2,
+                1,
+                ptr::null(),
+                0,
+                false,
+                false,
+                0.0,
+                true,
+                1.0,
+                0.0,
+                uniform_out.as_mut_ptr(),
+            )
+        };
+        assert_eq!(code, MB_OK);
+        let mut uniform_result = unsafe { uniform_out.assume_init() };
+        assert_eq!(uniform_result.len, 2);
+        unsafe { mb_free_plan_result(&mut uniform_result) };
+
+        let mut placement_out = MaybeUninit::<MbPlacementResult>::uninit();
+        let code = unsafe {
+            mb_compute_placement(
+                1000,
+                1000,
+                1080,
+                1920,
+                500.0,
+                500.0,
+                250.0,
+                false,
+                0.0,
+                0.0,
+                0.0,
+                placement_out.as_mut_ptr(),
+            )
+        };
+        assert_eq!(code, MB_OK);
+        let mut placement_result = unsafe { placement_out.assume_init() };
+        assert_eq!(placement_result.sampling, 2);
+        unsafe { mb_free_placement_result(&mut placement_result) };
     }
 }
