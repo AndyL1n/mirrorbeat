@@ -103,7 +103,7 @@ pub fn kill(child: &mut Child) {
     let _ = child.kill();
 }
 
-/// 執行到結束並回傳標準輸出。取消或逾時會結束整個程序樹。
+/// 執行到結束並回傳標準輸出。取消或逾時會結束整個程序樹。不只 FFmpeg，其他外部程式也用它執行。
 pub fn capture(
     command: &mut Command,
     cancel: &AtomicBool,
@@ -114,7 +114,10 @@ pub fn capture(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("無法啟動 FFmpeg：{error}"))?;
+        .map_err(|error| {
+            let program = Path::new(command.get_program()).file_name().unwrap_or_default();
+            format!("無法啟動 {}：{error}", program.display())
+        })?;
     let mut stdout = child.stdout.take().expect("已設為 pipe");
     let mut stderr = child.stderr.take().expect("已設為 pipe");
     thread::scope(|scope| {

@@ -13,7 +13,7 @@
 
 ## 目錄
 
-- [安裝](#安裝)
+- [安裝](#安裝)：[影音元件](#影音元件一鍵安裝)・[更新](#更新)
 - [操作教學](#操作教學)：[加入照片](#1-加入照片並檢查偵測結果)・[調整主體](#2-調整主體位置)・[音樂](#3-選擇音樂片段)・[YouTube](#從-youtube-匯入)・[音樂素材庫](#音樂素材庫重複使用音樂)・[即時預覽](#4-邊聽邊看)・[文字](#5-加上文字)・[輸出](#6-輸出影片)
 - [功能細節](#功能細節)：[節奏](#節奏模式)・[個別照片](#個別照片停幾拍暫時不輸出)・[效果](#節拍效果與音樂淡化)・[清晰度](#解析度與清晰度)・[快速輸出](#快速輸出與顯示卡編碼)・[專案檔](#專案檔)・[設定](#設定)
 - [快捷鍵](#快捷鍵)
@@ -28,22 +28,28 @@
 
 需要 64 位元的 Windows，目前只在 Windows 11 上測試過。macOS 與 Linux 暫時沒有提供。
 
-1. 安裝 [FFmpeg](https://ffmpeg.org/download.html)，讀取音樂和輸出影片都靠它。在終端機執行：
+1. 到 [Releases](../../releases/latest) 下載 `MirrorBeat-<版本>-windows-x64.zip`，把整個資料夾解壓縮到喜歡的位置。
+2. 執行 `MirrorBeat.exe`。不必安裝，也不需要另外準備執行環境。Windows 跳出警告時，見[防毒軟體跳出警告](#防毒軟體跳出警告)。
+3. 程式第一次開啟時會詢問要不要安裝 FFmpeg，按「一鍵安裝」就可以開始使用。電腦上已經有 FFmpeg 就不會詢問。
 
-   ```powershell
-   winget install Gyan.FFmpeg
-   ```
+### 影音元件一鍵安裝
 
-2. 到 [Releases](../../releases/latest) 下載 `MirrorBeat-<版本>-windows-x64.zip`，把整個資料夾解壓縮到喜歡的位置，執行 `MirrorBeat.exe`。
-   不必安裝，也不需要另外準備執行環境。
+讀取音樂和輸出影片要靠 FFmpeg，從 YouTube 匯入音樂還需要 yt-dlp 與 Deno。它們是各自獨立的免費開放原始碼程式，沒有包在 MirrorBeat 裡，
+但**不必自己安裝**：FFmpeg 在第一次開啟時裝好，其餘兩個在第一次從 YouTube 下載時一起裝好，都不必重新開啟程式。
 
-找不到 FFmpeg 時，用選單「工具 → 設定 FFmpeg 路徑…」指定，設定會記住。也可以直接把 `ffmpeg.exe` 放在 `MirrorBeat.exe` 旁邊。
+| 元件 | 下載大小 | 裝好後 | 官方的發行頁 | 授權 |
+|---|---|---|---|---|
+| [FFmpeg](https://ffmpeg.org/) | 約 100 MB | 約 235 MB | [gyan.dev 的 9.1 版](https://github.com/GyanD/codexffmpeg/releases/tag/9.1)，列在 [FFmpeg 官網](https://ffmpeg.org/download.html#build-windows) | GPL-3.0 |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 約 23 MB | 約 40 MB | [最新版](https://github.com/yt-dlp/yt-dlp/releases/latest) | GPL-3.0 |
+| [Deno](https://deno.com/) | 約 42 MB | 約 97 MB | [最新版](https://github.com/denoland/deno/releases/latest) | MIT |
 
-想從 YouTube 匯入音樂，再另外安裝免費的 [yt-dlp](https://github.com/yt-dlp/yt-dlp)（2025.11.12 以上），用不到就不必裝：
-
-```powershell
-winget install yt-dlp.yt-dlp
-```
+- 檔案放在 `%LOCALAPPDATA%\MirrorBeat\tools`，不需要系統管理員，不改 `PATH`，電腦上其他地方的版本也不會動到。
+  不想留著時，關閉程式後刪掉這個資料夾就好；清除快取不會刪掉它們。
+- 電腦上已經有的會直接使用。[設定](#設定)的「影音元件」可以看到目前用的是哪一個，也能安裝、更新或換成自己的。
+- YouTube 常常改版，過一陣子舊的 yt-dlp 就不能用。由 MirrorBeat 安裝的會自動更新並再試一次；
+  是電腦上原有的，會先詢問要不要改用最新版。自己安裝的 yt-dlp 要 2025.11.12 以上。
+- 沒有裝好時會說明原因。這台電腦連不上 GitHub 的話，可以在別的電腦從上面的發行頁下載，把整個壓縮檔解開後，
+  按「指定位置…」選裡面的執行檔。Deno 不必指定，把 `deno.exe` 放在 `MirrorBeat.exe` 旁邊就會找到。
 
 ### 更新
 
@@ -53,6 +59,7 @@ winget install yt-dlp.yt-dlp
 
 - 專案檔、音樂素材庫與當機備份都直接沿用，1.1 版也打得開新版存的專案。
 - 「設定」裡的偏好會回到預設值，需要重新設定一次。
+- 原本安裝的 FFmpeg 會自動找到。yt-dlp 不再包在程式裡，第一次從 YouTube 下載時會詢問要不要安裝。
 - 新版沒有 `_internal` 資料夾，舊資料夾可以整個刪除。
 
 ---
@@ -95,10 +102,10 @@ winget install yt-dlp.yt-dlp
 #### 從 YouTube 匯入
 
 先複製影片的連結，再按「從 YouTube…」，連結會自動填好。按「下載」後會取回這支影片的聲音，接著一樣選取片段。
+第一次使用時，還缺少的[元件](#影音元件一鍵安裝)會列在下面，按鈕是「安裝並下載」，按一次就全部完成。
 
 - 只接受 YouTube 的連結，每次下載一支影片。播放清單、直播與超過 500 MB 的影片會被拒絕。
 - 聲音保留原本的編碼，不會再壓縮一次。下載過的影片會直接使用素材庫裡的檔案，不再下載。
-- 需要先安裝 [yt-dlp](#安裝)。
 
 > 請自行確認你有權使用該音樂，並遵守 [YouTube 服務條款](https://www.youtube.com/t/terms)。
 
@@ -234,7 +241,7 @@ my-video_assets/
 - **輸出檔名**：`yyyy MM dd HH mm ss` 會換成時間，其他文字原樣保留。預設是 `yyyy_MM_dd_HH_mm`，儲存專案時的預設檔名也用同一個格式。
 - **專案存檔**：是否把照片與音樂一起複製到專案旁邊，預設開啟。
 - **顯示卡編碼**：查看檢查結果或重新檢查。
-- **FFmpeg、yt-dlp**：查看目前使用哪一個，或指定位置。
+- **影音元件**：查看 [FFmpeg、yt-dlp 與 Deno](#影音元件一鍵安裝) 目前使用哪一個，安裝或更新，用「指定位置…」換成自己的，或按「改回自動」交給程式決定。
 - **暫存與快取**：顯示可以清除多少，以及音樂素材庫占用的空間。清除時不會動到目前的作品、其他開著的視窗、專案與音樂素材庫。
   程式每次啟動也會自動清掉當機留下的暫存。
 
@@ -266,8 +273,11 @@ my-video_assets/
 `mirrorbeat.exe` 可以不開視窗就完成同樣的工作，適合放進批次檔。它沒有放在發行的壓縮檔裡，需要[從原始碼建置](#從原始碼建置)。
 
 ```powershell
+# 安裝 FFmpeg，已經在視窗裡裝好就不會再下載
+mirrorbeat.exe install-tools ffmpeg
+
 # 把存好的專案輸出成影片，規則和視窗裡的「產生影片…」相同，不會覆寫已經存在的檔案
-mirrorbeat.exe render-project C:\Tools\ffmpeg.exe my-video.mbproj my-video.mp4
+mirrorbeat.exe render-project "$env:LOCALAPPDATA\MirrorBeat\tools\ffmpeg\ffmpeg.exe" my-video.mbproj my-video.mp4
 
 # 列出專案內容，包含找不到的素材
 mirrorbeat.exe project-info my-video.mbproj
@@ -276,11 +286,12 @@ mirrorbeat.exe project-info my-video.mbproj
 mirrorbeat.exe project-copy my-video.mbproj D:\Backup\my-video.mbproj
 ```
 
-FFmpeg 要寫完整路徑，用 `(Get-Command ffmpeg).Source` 可以查到。`render-project` 加上 `--fast` 就是快速輸出，加上 `--encoder auto` 會使用這台電腦能用的顯示卡編碼，不能用時改用處理器。
+FFmpeg 要寫完整路徑，使用電腦上原有的時，用 `(Get-Command ffmpeg).Source` 可以查到。`render-project` 加上 `--fast` 就是快速輸出，加上 `--encoder auto` 會使用這台電腦能用的顯示卡編碼，不能用時改用處理器。
 
 | 命令 | 用途 |
 |---|---|
 | `render-project`、`project-info`、`project-copy` | 輸出、檢查與複製專案 |
+| `install-tools` | 安裝或更新 `ffmpeg`、`yt-dlp` 與 `deno`，可以一次寫好幾個。放在和桌面程式相同的位置，或用 `--folder` 指定。只支援 Windows |
 | `library-info`、`library-add`、`library-clip` | 列出音樂素材庫、存入整首音樂、剪出片段並分析拍點 |
 | `photo-info`、`detect`、`detect-near` | 照片的尺寸與拍攝時間、自動找出圓形主體、在指定的位置附近尋找 |
 | `analyse-wave` | 分析 WAV 的速度與每一個拍點 |
@@ -298,8 +309,13 @@ FFmpeg 要寫完整路徑，用 `(Get-Command ffmpeg).Source` 可以查到。`re
 
 ## 隱私與安全
 
-- 照片、音樂和專案都只在你的電腦上處理。只有按下「從 YouTube…」裡的「下載」時，才會由 yt-dlp 連線到 YouTube，
-  不使用你的 YouTube 帳號、瀏覽器 Cookie 或 yt-dlp 設定檔。
+- 照片、音樂和專案都只在你的電腦上處理。只有下面的按鈕，以及它們失敗後的「再試一次」會連線到網路，而且要按下去才開始：
+
+  | 按鈕 | 連到哪裡 | 說明 |
+  |---|---|---|
+  | 「從 YouTube…」的「下載」 | YouTube | 由 yt-dlp 取回這支影片的聲音，不使用你的 YouTube 帳號、瀏覽器 Cookie 或 yt-dlp 設定檔。下載失敗而且可能是 MirrorBeat 安裝的 yt-dlp 太舊時，會先到 GitHub 更新再試一次 |
+  | 「一鍵安裝」「更新」「安裝並下載」 | GitHub | 從[官方的發行頁](#影音元件一鍵安裝)下載 FFmpeg、yt-dlp 或 Deno，只告訴網站程式的名稱是 `MirrorBeat`，不附上你或作品的任何資料。「安裝並下載」裝好後會接著連到 YouTube |
+
 - 開啟「從 YouTube…」視窗時會看一次剪貼簿，不是影片連結就丟掉。
 - **分享專案前請留意**：`.mbproj` 會記錄素材的原始完整路徑，其中可能包含你的使用者名稱；
   `_assets` 裡的照片是原檔，保留了拍攝時間與地點等資訊。
@@ -309,9 +325,10 @@ FFmpeg 要寫完整路徑，用 `(Get-Command ffmpeg).Source` 可以查到。`re
     專案本身就放在同一台伺服器上時不受影響。
   - 清理素材時，只刪除檔名符合本程式命名規則的檔案。
   - 放在專案旁邊的 DLL 和同名程式不會被載入或執行。
-- FFmpeg 只從程式旁邊、`PATH` 與 WinGet 的安裝位置尋找，不會執行目前資料夾裡的同名程式。它只能讀取本機檔案。
+- 一鍵安裝的檔案先核對 SHA-256，和官方公布的相同才會解開與執行。FFmpeg 固定使用測試過的版本，檢查碼寫在程式裡。
+- FFmpeg 只從 MirrorBeat 自己的資料夾、程式旁邊、`PATH` 與 WinGet 的安裝位置尋找，不會執行目前資料夾裡的同名程式。它只能讀取本機檔案。
 
-設定、音樂素材庫與還沒存檔的備份放在 `%LOCALAPPDATA%\MirrorBeat`。要完全移除 MirrorBeat，刪掉程式的資料夾和這個資料夾就好；
+設定、音樂素材庫、還沒存檔的備份與一鍵安裝的程式都放在 `%LOCALAPPDATA%\MirrorBeat`。要完全移除 MirrorBeat，刪掉程式的資料夾和這個資料夾就好；
 音樂素材庫也會一起刪除，專案檔則不受影響。
 
 發現安全問題時，請用 [GitHub 的私下回報功能](../../security/advisories/new)，不要公開細節。
@@ -339,6 +356,9 @@ FFmpeg 要寫完整路徑，用 `(Get-Command ffmpeg).Source` 可以查到。`re
 Get-FileHash MirrorBeat-<版本>-windows-x64.zip          # 與 .sha256 檔的內容比對
 gh attestation verify MirrorBeat-<版本>-windows-x64.zip --repo AndyL1n/mirrorbeat
 ```
+
+有些防毒軟體會保護文件或特定的資料夾，不讓還不認識的程式寫入。輸出影片等了很久才失敗時，先看防毒軟體的通知，
+確認是它擋下剛安裝的 FFmpeg 或 MirrorBeat，再從它的設定允許，或把影片存到別的資料夾。
 
 確定是誤判時，可以向廠商回報，作法見[打包說明](docs/building.md#回報誤判)。**不建議關閉防毒軟體。**
 
@@ -377,7 +397,7 @@ cargo build --workspace --release --locked
 | ├ [`planner`](src/planner.rs)、[`timeline`](src/timeline.rs)、[`job`](src/job.rs) | 每張照片的起訖時間、逐格的內容、輸出的規則 |
 | ├ [`fx`](src/fx.rs)、[`overlay`](src/overlay.rs)、[`text`](src/text.rs) | 節拍效果與轉場、標題與日期、文字排版 |
 | ├ [`export`](src/export.rs)、[`encode`](src/encode.rs)、[`encoders`](src/encoders.rs) | 輸出影片、編碼、顯示卡編碼器 |
-| ├ [`ffmpeg`](src/ffmpeg.rs)、[`youtube`](src/youtube.rs) | 執行 FFmpeg 與 yt-dlp |
+| ├ [`tools`](src/tools.rs)、[`ffmpeg`](src/ffmpeg.rs)、[`youtube`](src/youtube.rs) | 一鍵安裝影音元件、執行 FFmpeg 與 yt-dlp |
 | ├ [`project`](src/project.rs)、[`library`](src/library.rs)、[`housekeeping`](src/housekeeping.rs) | 專案檔、音樂素材庫、當機備份與暫存清理 |
 | ├ [`files`](src/files.rs)、[`lock`](src/lock.rs) | 安全地寫入與鎖定檔案 |
 | └ [`main`](src/main.rs) | 命令列 |
@@ -405,9 +425,11 @@ MirrorBeat 原本用 Python 寫成，最後的發行版是 [v1.1.0](../../releas
 
 ### 使用的專案
 
-[egui](https://github.com/emilk/egui)・[wgpu](https://wgpu.rs/)・[image](https://github.com/image-rs/image)・[zune-image](https://github.com/etemesi254/zune-image)・[rav1d](https://github.com/memorysafety/rav1d)・[Little CMS](https://www.littlecms.com/)・[Rayon](https://github.com/rayon-rs/rayon)・[tiny-skia](https://github.com/linebender/tiny-skia)・[rodio](https://github.com/RustAudio/rodio)・[FFmpeg](https://ffmpeg.org/)・[yt-dlp](https://github.com/yt-dlp/yt-dlp)
+[egui](https://github.com/emilk/egui)・[wgpu](https://wgpu.rs/)・[image](https://github.com/image-rs/image)・[zune-image](https://github.com/etemesi254/zune-image)・[rav1d](https://github.com/memorysafety/rav1d)・[Little CMS](https://www.littlecms.com/)・[Rayon](https://github.com/rayon-rs/rayon)・[tiny-skia](https://github.com/linebender/tiny-skia)・[rodio](https://github.com/RustAudio/rodio)・[FFmpeg](https://ffmpeg.org/)・[yt-dlp](https://github.com/yt-dlp/yt-dlp)・[Deno](https://deno.com/)
 
 ### 授權
 
 原始碼與發行的執行檔都採用 [MIT 授權](LICENSE)，不含 GPL 或 LGPL 的元件。使用到的套件與各自的授權見[第三方元件](THIRD_PARTY_NOTICES.md)，
 授權全文附在壓縮檔的 `licenses` 資料夾。
+
+[一鍵安裝](#影音元件一鍵安裝)的 FFmpeg、yt-dlp 與 Deno 不在發行檔裡，是按下按鈕才從官方下載的獨立程式，各自有自己的授權，其中 FFmpeg 與 yt-dlp 的 Windows 版是 GPL-3.0。

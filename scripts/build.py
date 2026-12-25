@@ -42,9 +42,10 @@ README = """MirrorBeat {version}
 把多張照片裡的圓形主體對齊，依音樂的拍點剪成影片。
 
 【開始使用】
-1. 安裝 FFmpeg：在終端機執行　winget install Gyan.FFmpeg
-2. 執行 MirrorBeat.exe。整個資料夾可以放在任何位置，不必安裝。
-3. 要從 YouTube 匯入音樂時，再執行　winget install yt-dlp.yt-dlp
+1. 執行 MirrorBeat.exe。整個資料夾可以放在任何位置，不必安裝。
+2. 第一次開啟時會詢問要不要安裝 FFmpeg，按「一鍵安裝」就好。讀取音樂和輸出影片都靠它。
+3. 從 YouTube 匯入音樂需要的 yt-dlp 與 Deno，會在第一次下載時一起裝好。
+這些免費程式都從官方的發行頁下載，沒有包在這個資料夾裡。
 
 需要 64 位元的 Windows；目前只在 Windows 11 測試過。
 
@@ -55,6 +56,7 @@ report.json 開頭的 ok 是 true 就代表通過。過程中不會開視窗，�
 
 【資料放在哪裡】
 設定、音樂素材庫與還沒存檔的備份放在 %LOCALAPPDATA%\\MirrorBeat，更新或移除程式都不會動到。
+一鍵安裝的程式在裡面的 tools 資料夾，可以單獨刪掉，需要時再安裝一次。
 更新時把新版解壓縮到新的資料夾，再刪掉舊的那個資料夾就好。
 
 說明與原始碼：https://github.com/AndyL1n/mirrorbeat

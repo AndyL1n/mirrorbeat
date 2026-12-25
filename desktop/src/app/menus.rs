@@ -54,13 +54,10 @@ impl App {
         });
     }
 
-    pub(super) fn tools_menu(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+    pub(super) fn tools_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("工具", |ui| {
             if ui.button("設定…").clicked() {
                 self.open_settings();
-            }
-            if ui.button("設定 FFmpeg 路徑…").clicked() {
-                self.pick_ffmpeg(frame);
             }
         });
     }

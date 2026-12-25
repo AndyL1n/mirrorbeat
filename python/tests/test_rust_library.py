@@ -108,7 +108,7 @@ tid = call("library-add", "--title", "  新  曲名 ", "--youtube", "zzzzzzzzzzz
 t = lib.find_youtube("zzzzzzzzzzz")
 assert t["id"] == tid and (t["title"], t["file"], t["yt"]) == ("新 曲名", "source.m4a", "zzzzzzzzzzz")
 assert lib.source_path(t).read_bytes() == m4a.read_bytes(), "要保存完整的原始檔"
-assert abs(t["duration"] - A.probe_duration(m4a, FF)) < .1
+assert abs(t["duration"] - A.waveform(m4a, FF)[1]) < .1
 mp4 = TMP / "影片.mp4"
 subprocess.run([FF, "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=64x64:d=3", "-i", str(two), "-t", "3",
                 "-c:a", "aac", str(mp4)], check=True, **P._no_window())
@@ -129,7 +129,7 @@ assert abs(c["bpm"] - 120) < 3 and abs(c["duration"] - 6.5) < .02 and len(c["bea
 assert lib.save_clip(t1["id"], 3, 9.5, f)["id"] == cid, "同一段不重複存"
 f.unlink()
 f = lib.clip_file(t1["id"], cid, FF)
-assert abs(A.probe_duration(f, FF) - 6.5) < .05, "Python 也能重剪 Rust 存的片段"
+assert abs(A.waveform(f, FF)[1] - 6.5) < .05, "Python 也能重剪 Rust 存的片段"
 again = call("library-clip", "--replace", cid, FF, lib.root, t1["id"], 4, 10)
 c = lib.clip(t1["id"], cid)
 assert again == cid and (c["name"], c["start"], c["end"]) == ("主歌", 4, 10) and not f.exists()

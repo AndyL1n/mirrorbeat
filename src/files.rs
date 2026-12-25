@@ -1,13 +1,33 @@
 //! 寫檔與複製的共同做法。中途當機、取消或磁碟滿了，都不能弄壞原本的檔案或留下半個檔案。
 
 use std::{
+    env,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::Duration,
 };
 
 const BLOCK: usize = 1 << 20;
+
+/// 這個使用者的資料夾，放設定、音樂素材庫、自動備份與安裝的工具。
+/// 只收絕對路徑，才不會跟著目前目錄跑到別人的資料夾裡。
+pub fn user_folder() -> Option<PathBuf> {
+    let root = PathBuf::from(env::var_os("LOCALAPPDATA")?);
+    root.is_absolute().then(|| root.join("MirrorBeat"))
+}
+
+/// 刪掉自己建立的資料夾。剛結束的程式和防毒軟體可能還沒放開檔案，等一下再試。
+pub fn remove_folder(folder: &Path) {
+    for _ in 0..20 {
+        if fs::remove_dir_all(folder).is_ok() || !folder.exists() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
 
 /// 先寫到旁邊再換名，取代原本的檔案。
 pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
@@ -115,7 +135,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn shortened_names_are_expanded() {
-        use std::{env, os::windows::process::CommandExt, process::Command};
+        use std::{os::windows::process::CommandExt, process::Command};
         let folder = full_path(&env::temp_dir()).join(format!("mirrorbeat full path {}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let shell = Path::new(&env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");

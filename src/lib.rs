@@ -20,6 +20,7 @@ mod resample;
 pub mod tempo;
 pub mod text;
 pub mod timeline;
+pub mod tools;
 mod vision;
 pub mod youtube;
 

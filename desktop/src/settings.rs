@@ -1,16 +1,23 @@
 //! 這台電腦的偏好設定。和作品無關，所以不存進專案檔。
 
-use mirrorbeat::{files, housekeeping};
+use mirrorbeat::{
+    files, housekeeping,
+    tools::{self, Tool, Toolbox},
+};
 use serde_json::{json, Value};
-use std::{env, fs, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 pub struct Settings {
     /// 這個使用者的資料夾，放設定、音樂素材庫與自動備份。None 是找不到，就只留在記憶體。
     pub folder: Option<PathBuf>,
     /// 系統的暫存資料夾，工作用的檔案放在裡面。
     pub temporary: PathBuf,
+    /// 一鍵安裝的程式放在這裡。None 是找不到使用者的資料夾，沒有地方可以安裝。
+    pub toolbox: Option<Toolbox>,
+    /// 電腦上原有的程式怎麼找。測試會換掉它，結果才不會跟著每台電腦裝了什麼而變。
+    pub search: Box<dyn Fn(Tool) -> Option<PathBuf>>,
+    /// 使用者自己指定的 FFmpeg 與 yt-dlp；None 是由程式決定。
     pub ffmpeg: Option<PathBuf>,
-    /// 使用者指定的 yt-dlp；沒有指定就自己找。
     pub yt_dlp: Option<PathBuf>,
     pub name_template: String,
     pub fast: bool,
@@ -30,14 +37,9 @@ pub const DEFAULT_NAME: &str = "yyyy_MM_dd_HH_mm";
 
 const FILE: &str = "settings.json";
 
-fn user_folder() -> Option<PathBuf> {
-    let root = PathBuf::from(env::var_os("LOCALAPPDATA")?);
-    root.is_absolute().then(|| root.join("MirrorBeat"))
-}
-
 impl Settings {
     pub fn load() -> Self {
-        Self::from_folder(user_folder())
+        Self::from_folder(files::user_folder())
     }
 
     fn from_folder(folder: Option<PathBuf>) -> Self {
@@ -61,6 +63,8 @@ impl Settings {
             library_width: length("library_w", 380.0),
             preview_height: length("preview_h", 0.0),
             temporary: housekeeping::temporary(),
+            toolbox: folder.as_ref().map(|folder| Toolbox::new(folder.join("tools"))),
+            search: Box::new(tools::search),
             folder,
         }
     }
@@ -105,11 +109,15 @@ impl Settings {
 
 #[cfg(test)]
 impl Settings {
-    /// 測試用：不碰使用者的設定、素材庫、備份與暫存。
+    /// 測試用：不碰使用者的設定、素材庫、備份與暫存，也不會連上下載網站。
     pub fn in_folder(folder: &std::path::Path) -> Self {
+        let user = folder.join("使用者資料");
+        let nowhere = || tools::Source { archive: String::new(), checksum: tools::Checksum::Fixed(String::new()) };
+        let toolbox = Toolbox::with_sources(user.join("tools"), [nowhere(), nowhere(), nowhere()]);
         Self {
             temporary: folder.join("暫存"),
-            ..Self::from_folder(Some(folder.join("使用者資料")))
+            toolbox: Some(toolbox),
+            ..Self::from_folder(Some(user))
         }
     }
 }

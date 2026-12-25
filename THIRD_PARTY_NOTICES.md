@@ -7,9 +7,20 @@ below may be used this way as long as its copyright and license notice stays wit
 MirrorBeat 依 [MIT 授權](LICENSE)散布，不含 GPL 或 LGPL 的程式碼。下列元件都允許這樣使用，條件是保留各自的著作權與授權聲明，
 因此每個發行包的 `licenses` 資料夾都附有全文。
 
-[FFmpeg](https://ffmpeg.org/) and [yt-dlp](https://github.com/yt-dlp/yt-dlp) are **not** included. The program runs the
-copies installed on the computer.
-發行包**不含** [FFmpeg](https://ffmpeg.org/) 與 [yt-dlp](https://github.com/yt-dlp/yt-dlp)，程式使用電腦上已安裝的那一份。
+## Downloaded on request / 使用者要求時才下載
+
+FFmpeg, yt-dlp and Deno are **not** part of the package. They are separate programs. MirrorBeat runs the copies that are
+already installed. If one is missing, it downloads the official release below to the user's own folder, but only after the
+user clicked the button for it.
+
+發行包**不含** FFmpeg、yt-dlp 與 Deno，它們是各自獨立的程式。MirrorBeat 使用電腦上已安裝的版本；缺少時，
+要等使用者按下安裝，才從下列官方發行頁下載到使用者自己的資料夾。
+
+| Program / 程式 | License / 授權 | Official release / 官方發行檔 |
+|---|---|---|
+| [FFmpeg](https://ffmpeg.org/) | GPL-3.0. The license text and the source revision are kept next to the program.<br>授權全文與原始碼版本和程式放在一起。 | [`ffmpeg-9.1-full_build-shared.zip`](https://github.com/GyanD/codexffmpeg/releases/tag/9.1), built by gyan.dev |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | GPL-3.0-or-later. yt-dlp itself uses the Unlicense, but its Windows build contains GPL components; the list is in `_internal/THIRD_PARTY_LICENSES.txt`.<br>yt-dlp 本身是 Unlicense，但 Windows 版含有 GPL 元件，清單在 `_internal/THIRD_PARTY_LICENSES.txt`。 | [`yt-dlp_win.zip`](https://github.com/yt-dlp/yt-dlp/releases/latest) |
+| [Deno](https://deno.com/) | MIT | [`deno-x86_64-pc-windows-msvc.zip`](https://github.com/denoland/deno/releases/latest) |
 
 ## Conditions to keep in mind / 需要留意的條件
 

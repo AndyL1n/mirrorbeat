@@ -1,6 +1,9 @@
 //! 背景工作。每件事都在自己的執行緒完成，用訊息把進度與結果送回介面。
 
-use crate::app::library::Event as LibraryEvent;
+use crate::app::{
+    library::Event as LibraryEvent,
+    setup::{Event as SetupEvent, Supplies},
+};
 use eframe::egui;
 use mirrorbeat::{
     alignment::Size,
@@ -13,7 +16,7 @@ use mirrorbeat::{
     library::Library,
     photo::{capture_time, open_photo, TimeSource},
     project::{self, Audio, Opened, Project, Saved, Saving, Setup},
-    youtube::{self, Download, Step},
+    youtube::{Download, Step},
 };
 use rayon::prelude::*;
 use std::{
@@ -119,6 +122,7 @@ pub enum Message {
     Track(Track),
     Clip(Clip),
     Library(LibraryEvent),
+    Setup(SetupEvent),
     Sound(Arc<PathBuf>, Result<Sound, String>),
     Found(Arc<PathBuf>, Found),
     /// 重新偵測的結果；None 是找不到。
@@ -363,10 +367,10 @@ pub fn detect_again(outbox: Outbox, photos: Vec<(Arc<PathBuf>, String)>, cancel:
 }
 
 /// 下載一支 YouTube 影片的聲音，整首存進素材庫後準備選取片段。folder 是下載時用的新資料夾，存好就刪掉。
-/// 沒有素材庫或存不進去時，檔案留在 folder 裡直接使用。
+/// 沒有素材庫或存不進去時，檔案留在 folder 裡直接使用。還沒有的程式會先裝好。
 pub fn download(
     outbox: Outbox,
-    (program, ffmpeg): (PathBuf, PathBuf),
+    supplies: Supplies,
     link: String,
     folder: PathBuf,
     library: Option<Library>,
@@ -374,11 +378,12 @@ pub fn download(
 ) {
     spawn(outbox, move |outbox| {
         let megabytes = |bytes: u64| bytes as f64 / f64::from(1 << 20);
+        let start = supplies.share();
         let report = |step| {
             let stage = match step {
                 Step::Reading => "讀取影片資料".into(),
                 Step::Downloading(done, Some(total)) => {
-                    outbox.send(Message::Progress(done as f32 / total as f32));
+                    outbox.send(Message::Progress(start + (1.0 - start) * done as f32 / total as f32));
                     format!("下載聲音　{:.1} / {:.1} MB", megabytes(done), megabytes(total))
                 }
                 Step::Downloading(done, None) => format!("下載聲音　{:.1} MB", megabytes(done)),
@@ -387,7 +392,10 @@ pub fn download(
             };
             outbox.send(Message::Stage(stage));
         };
-        let found = youtube::download(&program, &ffmpeg, &link, &folder, &cancel, &report)?;
+        let (ffmpeg, found) = match supplies.download(outbox, &link, &folder, &cancel, &report) {
+            Ok(found) => found,
+            Err(event) => return Ok(Message::Setup(event)),
+        };
         let mut source = Source {
             title: found.title.clone(),
             path: found.path.clone(),

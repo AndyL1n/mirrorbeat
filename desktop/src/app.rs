@@ -7,6 +7,7 @@ mod photos;
 mod preferences;
 mod project;
 mod recovery;
+pub mod setup;
 mod youtube;
 
 use self::{
@@ -14,6 +15,7 @@ use self::{
     photos::List,
     project::{is_project, Next, Storage},
     recovery::Recovery,
+    setup::Setup,
     youtube::Import,
 };
 use crate::{
@@ -128,6 +130,7 @@ pub struct App {
     outbox: Outbox,
     inbox: Receiver<Message>,
     settings: Settings,
+    setup: Setup,
     ffmpeg: Option<PathBuf>,
     encoders: Option<Report>,
     probing: bool,
@@ -259,7 +262,6 @@ impl App {
         let (sender, inbox) = channel();
         // 捲軸一直看得到，才知道下面還有設定，也不會蓋住內容。
         context.all_styles_mut(|style| style.spacing.scroll = egui::style::ScrollStyle::thin());
-        let ffmpeg = settings.ffmpeg.clone().filter(|path| path.is_file()).or_else(mirrorbeat::ffmpeg::find);
         let document = Document::default();
         let outbox = Outbox {
             sender,
@@ -271,8 +273,9 @@ impl App {
             context: context.clone(),
             outbox,
             inbox,
-            ffmpeg,
             settings,
+            setup: Setup::default(),
+            ffmpeg: None,
             encoders: None,
             probing: false,
             history: History::new(&document),
@@ -311,11 +314,7 @@ impl App {
             #[cfg(test)]
             output_center: Pos2::ZERO,
         };
-        app.status = match &app.ffmpeg {
-            Some(path) => format!("FFmpeg：{}", path.display()),
-            None => "找不到 FFmpeg，請到「設定」指定".into(),
-        };
-        app.find_encoders();
+        app.start_setup();
         app.start_up(files);
         app
     }
@@ -353,13 +352,6 @@ impl App {
         cancel
     }
 
-    fn need_ffmpeg(&mut self) -> Option<PathBuf> {
-        if self.ffmpeg.is_none() {
-            self.warn("缺少 FFmpeg", "找不到 FFmpeg。請到「設定」指定 ffmpeg.exe 的位置。");
-        }
-        self.ffmpeg.clone()
-    }
-
     // ------------------------------------------------------------ 訊息
 
     fn receive(&mut self) {
@@ -391,6 +383,7 @@ impl App {
                 }
                 Message::Clip(clip) => self.use_clip(clip),
                 Message::Library(event) => self.library_event(event),
+                Message::Setup(event) => self.setup_event(event),
                 Message::Sound(clip, sound) if self.sound.as_ref() == Some(&clip) => match sound {
                     Ok(sound) => self.player.load(Some(sound)),
                     Err(error) => self.say(format!("這段音樂不能播放：{error}")),
@@ -1539,7 +1532,7 @@ impl App {
         self.remove_dialog();
         self.leave_dialog(frame);
         self.recovery_dialog();
-        self.youtube_dialog(frame);
+        self.youtube_dialog();
         let wait = Duration::from_millis(250);
         let mut on_top = false;
         if let Some(busy) = self.busy.as_ref().filter(|busy| busy.started.elapsed() < wait) {
@@ -1604,6 +1597,7 @@ impl App {
         if self.show_settings {
             self.settings_dialog(frame);
         }
+        self.setup_dialogs(frame);
         if let Some((title, text)) = &self.notice {
             let mut close = false;
             let modal = egui::Modal::new(egui::Id::unique("notice")).show(&context, |ui| {
@@ -1717,6 +1711,7 @@ impl eframe::App for App {
             || self.recovery.is_asking()
             || self.shelf.asking.is_some()
             || self.youtube.open
+            || self.setup.is_asking()
             || self.show_settings;
         if !dropped.is_empty() && !modal {
             self.open_files(dropped);
@@ -1730,7 +1725,7 @@ impl eframe::App for App {
                 self.project_menu(ui, frame);
                 self.edit_menu(ui);
                 self.view_menu(ui);
-                self.tools_menu(ui, frame);
+                self.tools_menu(ui);
             });
         });
         egui::Panel::bottom("actions").show(ui, |ui| {

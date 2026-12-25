@@ -23,6 +23,7 @@ use mirrorbeat::{
     planner::Span,
     project::{self, Audio, Photo, Project, Saving, Setup},
     text,
+    tools::{Tool, Toolbox},
 };
 use serde_json::{json, Value};
 use std::{
@@ -74,7 +75,7 @@ struct Bench {
 
 impl Bench {
     fn ffmpeg(&self) -> Result<&Path, String> {
-        self.ffmpeg.as_deref().ok_or_else(|| "找不到 FFmpeg，請先安裝，或把 ffmpeg.exe 放在程式旁邊".into())
+        self.ffmpeg.as_deref().ok_or_else(|| "找不到 FFmpeg，請先開啟 MirrorBeat 按「一鍵安裝」，或把 ffmpeg.exe 放在程式旁邊".into())
     }
 
     fn write(&self, name: &str, data: &[u8]) -> Result<PathBuf, String> {
@@ -94,7 +95,8 @@ impl Bench {
 pub fn run(report: &Path) -> i32 {
     let started = Instant::now();
     let folder = env::temp_dir().join(format!("mirrorbeat_selftest_{}", std::process::id()));
-    let ffmpeg = ffmpeg::find();
+    let ours = Toolbox::of_user().and_then(|toolbox| toolbox.program(Tool::Ffmpeg));
+    let ffmpeg = ours.or_else(ffmpeg::find);
     let mut steps = Vec::new();
     let mut ok = true;
     let write = |ok: bool, running: Option<&str>, steps: &[Value]| {

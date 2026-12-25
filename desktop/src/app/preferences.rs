@@ -11,21 +11,8 @@ const NVIDIA_DRIVERS: &str = "https://www.nvidia.com/Download/index.aspx";
 impl App {
     pub(super) fn open_settings(&mut self) {
         self.show_settings = true;
-        self.find_yt_dlp();
+        self.find_tools();
         self.probe_encoders();
-    }
-
-    pub(super) fn pick_ffmpeg(&mut self, frame: &eframe::Frame) {
-        let file = rfd::FileDialog::new().set_parent(frame).add_filter("ffmpeg", &["exe"]).pick_file();
-        if let Some(file) = file {
-            self.say(format!("FFmpeg：{}", file.display()));
-            self.settings.ffmpeg = Some(file.clone());
-            self.save_settings();
-            self.ffmpeg = Some(file);
-            self.sound = None;
-            self.encoders = None;
-            self.find_encoders();
-        }
     }
 
     pub(super) fn settings_dialog(&mut self, frame: &eframe::Frame) {
@@ -43,16 +30,7 @@ impl App {
                     ui.weak("打開（建議）：原始檔案之後搬走、改名或刪掉，專案照樣開得起來。\n關閉：只記下檔案的位置，不佔空間，但檔案一動就開不回來。");
                 });
                 section(ui, "顯示卡編碼", |ui| self.gpu_setting(ui));
-                section(ui, "FFmpeg", |ui| {
-                    match &self.ffmpeg {
-                        Some(path) => ui.weak(path.display().to_string()),
-                        None => ui.colored_label(ui.visuals().warn_fg_color, "找不到，請指定 ffmpeg.exe 的位置"),
-                    };
-                    if ui.button("指定位置…").clicked() {
-                        self.pick_ffmpeg(frame);
-                    }
-                });
-                section(ui, "yt-dlp（從 YouTube 匯入音樂才需要）", |ui| self.yt_dlp_setting(ui, frame));
+                self.setup_section(ui, frame);
                 section(ui, "暫存與快取", |ui| self.cache_section(ui));
             });
             egui::Sides::new().show(
@@ -92,7 +70,7 @@ impl App {
                     ui.weak("檢查中…");
                 }
                 None => {
-                    ui.weak("找不到 FFmpeg，無法檢查");
+                    ui.weak("還沒有 FFmpeg，不能檢查");
                 }
                 Some(report) => {
                     let text = match report.encoder {

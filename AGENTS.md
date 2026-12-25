@@ -9,7 +9,8 @@ the beat of a song. It is written in Rust and meant to be used by the public.
 - The core crate in [`src/`](src) contains everything that needs no window and builds the command line
   tool `mirrorbeat.exe`. The crate in [`desktop/`](desktop) contains the interface (egui) and builds
   `MirrorBeat.exe`.
-- FFmpeg and yt-dlp are separate programs on the user's computer. They are not part of the package.
+- FFmpeg, yt-dlp and Deno are separate programs. They are not part of the package; the program installs them
+  when they are missing and the user agrees (section 5).
 - [`python/`](python) contains the previous version, 1.1.0. It gets no further updates. It stays as the
   reference for `python/tests/test_rust_*.py`, so do not change what it produces.
 - [`scripts/`](scripts) packages the program and generates the license list, the icon and the pictures.
@@ -76,6 +77,10 @@ English
   test encode) instead of checking a GPU model, a driver version or an installation path.
 - Always have a fallback, and tell the user when it is used.
 - Never install drivers or system software for the user. Explain, and link to the official page.
+- FFmpeg, yt-dlp and Deno are the exception the maintainer asked for: when one is missing, one click installs it.
+  Download only the official release and only after a click that says what will be downloaded. Compare the
+  SHA-256 before anything is unpacked or run, and keep the files in MirrorBeat's own folder (`src/tools.rs`).
+  Never change `PATH`, other installed copies or system settings for this, and ask before adding another program.
 - State clearly which platforms and hardware have not been tested.
 
 ## 6. Image and video quality

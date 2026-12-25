@@ -13,19 +13,22 @@ MirrorBeat has been rewritten in Rust. The window, the projects and the music li
 
 **New**
 
+- FFmpeg is installed with one click. The program asks at the first start; no terminal commands and no restart are needed.
+  yt-dlp and Deno follow together with the first YouTube download. Copies that are already on the computer keep being
+  used. The programs come from their official releases, and nothing is unpacked before its SHA-256 matches.
 - The download is much smaller (about 9 MB instead of 108 MB) and consists of a single program file. The `_internal`
   folder is gone.
 - 「▶ 預覽」 plays at once. It no longer renders a trial video first.
 - Large photos need about half the memory during the export.
 - Right-click a photo to detect it again, mark it as fine, leave it out of the video, show it in Explorer or remove it.
 - `Space` plays and pauses, `Ctrl+E` exports the video.
-- The new command line tool `mirrorbeat.exe` exports, checks and copies projects without opening the window. For now it
-  has to be built from the source code.
+- The new command line tool `mirrorbeat.exe` exports, checks and copies projects without opening the window, and installs
+  the three programs with `install-tools`. For now it has to be built from the source code.
 
 **Changed**
 
-- Importing from YouTube uses the [yt-dlp](https://github.com/yt-dlp/yt-dlp) installed on your computer, so it can be
-  updated at any time: `winget install yt-dlp.yt-dlp`
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) is no longer built into the program, so it can be updated on its own. When a
+  YouTube download fails because it is too old, the program updates its own copy and tries once more.
 - The preferences in 「設定」 start with their default values and have to be set once more.
 - The program runs on 64-bit Windows only. The previous version can still be started from its
   [source code](https://github.com/AndyL1n/mirrorbeat/tree/v1.1.0) on other systems.
@@ -39,8 +42,8 @@ MirrorBeat has been rewritten in Rust. The window, the projects and the music li
 
 **Installing and upgrading**
 
-- [FFmpeg](https://ffmpeg.org/download.html) is required: `winget install Gyan.FFmpeg`
 - Unzip into a new folder and run `MirrorBeat.exe`. The folder of 1.1.0 can be deleted afterwards.
+- If FFmpeg is missing, choose 「一鍵安裝」 when the program asks. An installed FFmpeg is found by itself.
 - Projects, the music library and the crash backups are used as they are. 1.1.0 can also open projects saved by 2.0.0.
 - The program is not code-signed yet, so Windows SmartScreen or antivirus software may show a warning. The
   [README](https://github.com/AndyL1n/mirrorbeat#防毒軟體跳出警告) explains why and how to verify the download.
@@ -51,16 +54,19 @@ MirrorBeat 改以 Rust 寫成。視窗、專案和音樂素材庫的用法都和
 
 **新增**
 
+- 一鍵安裝 FFmpeg：第一次開啟時會詢問，不必打指令，也不必重新開啟程式。yt-dlp 與 Deno 在第一次從 YouTube 下載時一起裝好。
+  電腦上已經有的會直接沿用。這些程式都來自官方的發行頁，SHA-256 相符才會解開。
 - 下載檔案小了很多（約 9 MB，原本 108 MB），程式只有一個檔案，不再有 `_internal` 資料夾。
 - 「▶ 預覽」按下去就開始播放，不必先試算整支影片。
 - 使用大尺寸照片時，輸出需要的記憶體約是原本的一半。
 - 在照片上按右鍵，可以重新偵測、標記沒問題、設為不輸出、在檔案總管中顯示或移除。
 - 按 `Space` 播放與暫停，按 `Ctrl+E` 產生影片。
-- 新的命令列工具 `mirrorbeat.exe` 不開視窗就能輸出、檢查與複製專案，目前需要從原始碼建置。
+- 新的命令列工具 `mirrorbeat.exe` 不開視窗就能輸出、檢查與複製專案，也能用 `install-tools` 安裝上面三個程式。目前需要從原始碼建置。
 
 **變更**
 
-- 從 YouTube 匯入時，改用電腦上安裝的 [yt-dlp](https://github.com/yt-dlp/yt-dlp)，之後可以隨時自行更新：`winget install yt-dlp.yt-dlp`
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) 不再包在程式裡，可以單獨更新。從 YouTube 下載失敗、而且是 yt-dlp 太舊時，
+  程式會更新自己安裝的那一份，再試一次。
 - 「設定」裡的偏好會回到預設值，需要重新設定一次。
 - 只能在 64 位元的 Windows 上執行。其他系統仍然可以從[原始碼](https://github.com/AndyL1n/mirrorbeat/tree/v1.1.0)執行前一版。
 - Python 版的命令列（`mirror_beat.py`）不再更新。
@@ -73,8 +79,8 @@ MirrorBeat 改以 Rust 寫成。視窗、專案和音樂素材庫的用法都和
 
 **安裝與更新**
 
-- 需要 [FFmpeg](https://ffmpeg.org/download.html)：`winget install Gyan.FFmpeg`
 - 解壓縮到新的資料夾，執行 `MirrorBeat.exe`。之後就可以刪除 1.1.0 的資料夾。
+- 沒有 FFmpeg 時，在程式詢問時按「一鍵安裝」。已經安裝的會自動找到。
 - 專案、音樂素材庫與當機備份都直接沿用，1.1.0 也打得開 2.0.0 存的專案。
 - 程式還沒有數位簽章，Windows SmartScreen 或防毒軟體可能會跳出警告。原因與驗證下載檔案的方法見
   [README](https://github.com/AndyL1n/mirrorbeat#防毒軟體跳出警告)。
