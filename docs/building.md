@@ -150,6 +150,7 @@ CI 用 `--check` 檢查清單有沒有過期。
 [一鍵安裝](../README.md#影音元件一鍵安裝)從哪裡下載，寫在 [`src/tools.rs`](../src/tools.rs) 的 `Tool::source`。
 yt-dlp 與 Deno 永遠下載最新版；FFmpeg 固定在測試過的版本，要換新版時一起改網址、SHA-256、大小與 `Tool::page`，
 再更新 README 與[第三方元件](../THIRD_PARTY_NOTICES.md#downloaded-on-request--使用者要求時才下載)的說明。
+CI 也用 `install-tools` 安裝 FFmpeg，固定的網址或檢查碼失效時會馬上發現。
 
 自動測試用本機的伺服器和假的程式，不連網路。發行前可以指定一支有權使用的影片，真的走一遍第一次使用的流程：
 從官方網站安裝三個元件、檢查顯示卡編碼、更新，再匯入這支影片。不開視窗，只使用暫存資料夾，會下載約 165 MB：

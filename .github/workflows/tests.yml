@@ -84,12 +84,16 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
-      # Without FFmpeg the Rust tests skip everything that writes or reads a video, so it comes first.
-      - name: Install FFmpeg (Windows)
-        if: runner.os == 'Windows'
-        run: choco install ffmpeg --no-progress -y
-      - run: cargo +stable test --workspace --release --locked
       - run: cargo +stable build --workspace --release --locked
+      # Without FFmpeg the Rust tests skip everything that writes or reads a video, so it comes before them.
+      # Our own command installs it, which also checks the pinned address and checksum in every run.
+      - name: Install FFmpeg the way the program does (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          ./target/release/mirrorbeat.exe install-tools --folder "$RUNNER_TEMP/tools" ffmpeg
+          echo "$RUNNER_TEMP/tools/ffmpeg" >> "$GITHUB_PATH"
+      - run: cargo +stable test --workspace --release --locked
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"

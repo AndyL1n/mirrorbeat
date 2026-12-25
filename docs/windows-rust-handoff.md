@@ -50,7 +50,7 @@ Get-Content docs/windows-rust-handoff.md
 
 第一次 checkout 可用 `git clone --branch refactor/rust-rewrite https://github.com/AndyL1n/mirrorbeat.git`。
 
-確認 Windows 有 Rust 1.90 以上、MSVC C 編譯工具、FFmpeg（含 libx264）、FFprobe，以及裝有 NumPy／Pillow 的 Python 測試環境。Python 僅供對照測試。
+確認 Windows 有 Rust 1.90 以上、MSVC C 編譯工具、FFmpeg（含 libx264），以及裝有 NumPy／Pillow 的 Python 測試環境。Python 僅供對照測試。
 
 ```powershell
 cargo test --release --locked

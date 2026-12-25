@@ -1,6 +1,5 @@
 """驗證 Rust 命令列可用合成的原始畫格輸出無聲 MP4。"""
 
-import json
 import shutil
 import struct
 import subprocess
@@ -8,6 +7,7 @@ import sys
 import tempfile
 import wave
 import zlib
+from fractions import Fraction
 from pathlib import Path
 from PIL import ImageCms
 
@@ -19,11 +19,32 @@ def png_chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
+def streams(ffmpeg, path):
+    """影片的說明文字，以及每條軌的編碼、尺寸、格數與結束的秒數。
+
+    一鍵安裝的只有 ffmpeg，所以不用 ffprobe。
+    """
+    result = subprocess.run([ffmpeg, "-i", path, "-map", "0", "-c", "copy", "-f", "framecrc", "-"],
+                            check=True, capture_output=True, encoding="utf-8")
+    found = {}
+    for line in result.stdout.splitlines():
+        if line.startswith("#"):  # 例如「#codec_id 0: h264」
+            name, value = line[1:].split(":", 1)
+            name, _, index = name.rpartition(" ")
+            if name:
+                found.setdefault(int(index), {"frames": 0, "seconds": 0})[name] = value.strip()
+        else:  # 第幾條軌, dts, pts, 長度, …
+            index, _, start, length = map(int, line.split(",")[:4])
+            stream = found[index]
+            stream["frames"] += 1
+            stream["seconds"] = max(stream["seconds"], (start + length) * Fraction(stream["tb"]))
+    return result.stderr, *found.values()
+
+
 def main(binary):
     ffmpeg = shutil.which("ffmpeg")
-    ffprobe = shutil.which("ffprobe")
-    if not ffmpeg or not ffprobe:
-        raise SystemExit("需要 FFmpeg 與 FFprobe")
+    if not ffmpeg:
+        raise SystemExit("需要 FFmpeg")
     with tempfile.TemporaryDirectory(prefix="mirrorbeat-rust-encode-") as tmp:
         root = Path(tmp)
         raw = root / "測試 畫格.bgr"
@@ -56,10 +77,8 @@ def main(binary):
             "64x48", "10", "0.2", photo, "16", "12", "9.6", jpeg, "16", "12", "9.6",
         ]
         subprocess.run(slideshow, check=True)
-        slide_info = json.loads(subprocess.check_output([
-            ffprobe, "-v", "error", "-show_streams", "-of", "json", slide_output,
-        ]))
-        assert slide_info["streams"][0]["nb_frames"] == "4"
+        _, slides = streams(ffmpeg, slide_output)
+        assert slides["frames"] == 4
         audio = root / "音訊 測試.wav"
         mixed = [*slideshow[:2], "--audio", audio, *slideshow[2:]]
         for samples in (4800, 38400):
@@ -69,12 +88,14 @@ def main(binary):
             with_audio = root / f"音軌 {samples}.mp4"
             mixed[5] = with_audio
             subprocess.run(mixed, check=True)
-            video_stream, audio_stream = json.loads(subprocess.check_output([
-                ffprobe, "-v", "error", "-show_streams", "-of", "json", with_audio,
-            ]))["streams"]
-            assert video_stream["nb_frames"] == "4"
-            assert audio_stream["codec_name"] == "aac"
-            assert abs(float(audio_stream["duration"]) - 0.4) < 0.002
+            _, video_stream, audio_stream = streams(ffmpeg, with_audio)
+            assert video_stream["frames"] == 4
+            assert audio_stream["codec_id"] == "aac"
+            # 編碼器會把最後一格補滿，解碼之後才是真正的長度。
+            sound = subprocess.check_output([
+                ffmpeg, "-v", "error", "-i", with_audio, "-map", "0:a", "-f", "s16le", "-",
+            ])
+            assert abs(len(sound) / 2 / 48000 - 0.4) < 0.002
         analysis = subprocess.check_output([
             binary, "analyse-wave", Path(ffmpeg).absolute(), audio,
         ], text=True).splitlines()
@@ -116,16 +137,11 @@ def main(binary):
         raw.write_bytes(aligned * 15)
         command = [binary, "encode-raw", Path(ffmpeg).absolute(), raw, output, "64", "48", "30"]
         subprocess.run(command, check=True)
-        result = subprocess.check_output([
-            ffprobe, "-v", "error", "-show_streams", "-of", "json", output,
-        ])
-        video, = json.loads(result)["streams"]
-        assert video["codec_name"] == "h264"
-        assert (video["width"], video["height"]) == (64, 48)
-        assert video["avg_frame_rate"] == "30/1"
-        assert video["nb_frames"] == "15" and float(video["duration"]) == 0.5
-        assert video["color_range"] == "tv"
-        assert video["color_space"] == video["color_transfer"] == video["color_primaries"] == "bt709", video
+        about, video = streams(ffmpeg, output)
+        assert (video["codec_id"], video["dimensions"]) == ("h264", "64x48")
+        assert video["frames"] == 15 and video["seconds"] == 0.5
+        # 色彩空間、原色與轉換曲線都是 bt709 時才只寫一個。
+        assert " 30 fps," in about and "yuv420p(tv, bt709, " in about, about
 
         original = output.read_bytes()
         assert subprocess.run(command, capture_output=True).returncode != 0

@@ -102,9 +102,10 @@ def check_video(binary, ffmpeg, root, audio, bpm=None):
     pipeline.run_ffmpeg(ffmpeg, (numpy.frombuffer(frames[i], numpy.uint8) for i in want), audio, reference,
                         FPS, total_seconds=duration, size=SIZE)
     assert photos_in(ffmpeg, reference) == want, audio.name
-    # 影片要在音樂結束時結束，誤差不超過一格。
-    seconds = float(subprocess.check_output(
-        [shutil.which("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", output]))
+    # 影片裡的聲音要在音樂結束時結束，誤差不超過一格。
+    sound = subprocess.check_output([ffmpeg, "-v", "error", "-i", output, "-map", "0:a", "-ac", "1",
+                                     "-ar", str(RATE), "-f", "s16le", "-"])
+    seconds = len(sound) / 2 / RATE
     assert abs(seconds - duration) <= 1 / FPS, (audio.name, seconds, duration)
 
 
