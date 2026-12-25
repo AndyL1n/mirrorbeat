@@ -196,7 +196,10 @@ impl Reader {
             };
             match received {
                 Ok(raw) => {
-                    buffer.resize(self.size.width as usize * self.size.height as usize * 3, 0);
+                    let bytes = self.size.width as usize * self.size.height as usize * 3;
+                    if buffer.len() != bytes {
+                        *buffer = vec![0; bytes]; // 系統給的記憶體本來就是零，不必像 resize 再寫一遍。
+                    }
                     self.converter.run(&raw, buffer);
                     let _ = self.spare.send(raw);
                     return Ok(true);

@@ -4,6 +4,8 @@ mod app;
 mod frames;
 mod model;
 mod player;
+#[allow(dead_code)] // 時間軸接上影片之前還沒有人用。
+mod reels;
 mod selftest;
 mod settings;
 mod startup;
