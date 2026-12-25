@@ -19,7 +19,7 @@ use std::{
     sync::Arc,
 };
 
-const REVIEWED: &str = "需檢查的照片都看完了";
+const REVIEWED: &str = "需檢查的片段都看完了";
 
 /// 照片清單的一種檢視方式。
 pub(super) struct View {
@@ -366,7 +366,7 @@ impl App {
                 self.select(index);
                 self.follow_pick();
             }
-            None => self.status = "沒有需檢查的照片".into(),
+            None => self.status = "沒有需要檢查的片段".into(),
         }
         next.is_some()
     }
@@ -450,10 +450,10 @@ impl App {
                 (None, _) => {}
             }
         }
-        self.say(format!("重新偵測了 {done} 張照片"));
+        self.say(format!("重新偵測了 {done} 個片段"));
         self.mention_doubtful();
         if missed > 0 {
-            self.say(format!("有 {missed} 張找不到主體，維持原樣；請用「點選主體位置」指定"));
+            self.say_more(format!("有 {missed} 個找不到主體，維持原樣；請用「點選主體位置」指定"));
         }
     }
 
@@ -558,19 +558,19 @@ impl App {
                 ui.selectable_value(&mut chosen, index, view.name);
             }
         });
-        menu.response.accessible_name("檢視方式").on_hover_text("素材庫的檢視方式（Ctrl+1～Ctrl+4）");
+        menu.response.accessible_name("檢視方式").on_hover_text("清單的檢視方式（Ctrl+1～Ctrl+4）");
         self.set_view(chosen);
     }
 
     fn sort_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("排序", |ui| {
             let some = !self.document.items.is_empty();
-            let sort = ui.add_enabled(some, egui::Button::new("依拍照時間排序"));
+            let sort = ui.add_enabled(some, egui::Button::new("依拍攝時間排序"));
             if sort.on_hover_text("檔名沒有照順序時，依相機記錄的時間重排").clicked() {
                 self.keep_selection(|app| app.document.sort_by_time());
                 self.say("已依拍攝時間排序");
             }
-            ui.checkbox(&mut self.autosort, "加入時自動排序").on_hover_text("加入照片時依拍照時間排好");
+            ui.checkbox(&mut self.autosort, "加入時自動排序").on_hover_text("加入照片與影片時依拍攝時間排好");
         });
     }
 
@@ -584,15 +584,15 @@ impl App {
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            let only = ui.toggle_value(&mut self.review_only, format!("⚠ 需檢查 {doubtful} 張"));
-            if only.on_hover_text("只列出自動偵測信心偏低、需要看一下的照片").changed() {
+            let only = ui.toggle_value(&mut self.review_only, format!("⚠ 需檢查 {doubtful} 個"));
+            if only.on_hover_text("只列出自動偵測信心偏低、需要看一下的片段").changed() {
                 self.list.reveal = true;
             }
-            if ui.button("下一張").on_hover_text("跳到下一張需檢查的照片（F3）").clicked() {
+            if ui.button("下一個").on_hover_text("跳到下一個需檢查的片段（F3）").clicked() {
                 self.next_review();
             }
-            let sure = ui.add_enabled(self.can_mark_ok(), egui::Button::new("✓ 沒問題"));
-            if sure.on_hover_text("目前這張的圓沒問題，標記後跳到下一張（F4）").clicked() {
+            let sure = ui.add_enabled(self.can_mark_ok(), egui::Button::new("偵測沒問題"));
+            if sure.on_hover_text("目前這個片段的圓沒問題，標記後跳到下一個（F4）").clicked() {
                 self.mark_ok();
             }
         });
@@ -812,7 +812,7 @@ impl App {
             if wide(left, true, "加入照片與影片…", "也可以把檔案或整個資料夾拖進視窗") {
                 self.pick_photos(frame);
             }
-            if wide(right, some, "全部重新偵測", "重新找每張照片的主體；手動調過的也會換成新的結果，可以復原") {
+            if wide(right, some, "全部重新偵測", "重新找每個片段的主體；手動調過的也會換成新的結果，可以復原") {
                 self.detect_again(&(0..self.document.items.len()).collect());
             }
         });

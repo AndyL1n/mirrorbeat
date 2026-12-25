@@ -233,6 +233,10 @@ impl Trim {
         });
     }
 
+    pub fn stop(&mut self) {
+        self.player.stop();
+    }
+
     /// 整首的長度。
     pub fn duration(&self) -> f64 {
         self.duration

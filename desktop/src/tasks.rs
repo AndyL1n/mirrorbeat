@@ -694,7 +694,7 @@ fn with_pulse(
         Ok(pulse) => sound.pulse = Some(pulse),
         Err(error) if error == mirrorbeat::CANCELLED => return Err(error),
         Err(error) => {
-            outbox.send(Message::Log(format!("{} 找不到拍點，照片不會跟著它換：{error}", sound.title)));
+            outbox.send(Message::Log(format!("{} 找不到拍點，畫面不會跟著它換：{error}", sound.title)));
             sound.leads = false;
         }
     }

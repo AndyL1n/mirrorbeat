@@ -18,6 +18,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `Delete` go.
 - When the photos are listed in one column, `←` and `→` move the playhead. They did nothing before.
 - `Home` and `End` go to the first and the last entry of the music library.
+- The panel on the left is called “素材面板”. “音樂素材庫” now only means the music library in it.
+- The same action has the same name everywhere: “移到主畫面”, “偵測沒問題” and “依拍攝時間排序”. Texts that are also about videos say
+  “片段” or “個” instead of “照片” or “張”.
+- “取消” or “關閉” is on the left and the main button on the right in every dialog changed here, including the ones after
+  rendering and before deleting music.
 - Imported music is always added to the timeline as another song: from a file, by dropping, from YouTube, and with a double-click,
   `Enter` or "new clip" in the music library. It used to replace the main song without asking and take over its volume and fade.
   The first song starts at the beginning, later ones at the playhead.
@@ -41,7 +46,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Dragging the playhead pauses playback until it is released, snaps to the clips on every track and shows a yellow line. The
   playhead can also be placed after the end of the video, where music or titles go on.
 - Tracks that do not fit get a scroll bar, and the wheel, the buttons and the slider zoom within the same limits.
-- "No problem", "Do not export" and "Show in Explorer" in the photo menu act on every selected photo.
+- "No problem", "Do not export" and "Show in Explorer" in the photo menu act on every selected clip.
 
 **Fixed**
 
@@ -75,6 +80,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Saving the same part of a song under another name adds a clip. It used to rename the existing one, even with "overwrite the
   original clip" switched off.
 - `Enter` after typing the start or the end of a clip confirms the number. It used to accept the clip and close the window.
+- A project that is opened while some of its files are missing is no longer saved over the original project file. It counts as
+  unsaved and is stored under a new name. The same goes for a backup with missing files.
+- Opening a project shows everything there is to say. Notes about files outside its folder, other backups or missing files
+  used to be replaced by the next message at once.
+- Edits made after a video was rendered are asked about like any other unsaved work. They used to be written to the project
+  file, or to a new project beside the video, without a question.
+- Closing the window while Settings is open keeps the changed settings.
+- The question about unsaved work appears alone. When the window was closed with another dialog open, both were shown on top of
+  each other. The other dialog comes back after “取消”.
+- When several backups are left after a crash, the question shows which one it is about, such as “1 / 3”, and “稍後再說” goes on to
+  the next one. It used to skip all of them.
+- The question about a backup can also be closed by clicking beside it, which means “稍後再說”.
+- Files dropped together with a project are added after it has been opened, and a notice names a second project that was not.
+- A video dropped on a music track or on the music library is used as music.
+- Songs in a dropped folder are imported together with its photos and videos.
+- Dropping files says which ones were not used: files that are already there, unsupported files, empty folders, and everything
+  dropped while a dialog is open.
+- “再試一次” finds a program that has just been put in place by hand, and does not download it again.
+- Choosing a program with “指定位置…” after a download had stopped for lack of it continues that download.
+- Settings no longer offers “一鍵安裝” for components that already work. The button installs only what is missing, is called
+  “另外安裝” when a copy exists, and never replaces a program you chose. The size and the license are always visible.
+- Settings says when a chosen program no longer exists, and the button to choose yt-dlp says that it is only about yt-dlp.
+- The question about an outdated yt-dlp says whether it is one you chose or one found on the computer.
+- The dialogs about installing components can be closed with `Esc` or a click beside them, and leave `Esc` to a dialog above them.
+- “從 YouTube…” recognises a video that was downloaded before: the button is “直接使用”, and only FFmpeg is installed if it is
+  missing. The song opens right after that.
+- Text that you paste into the “從 YouTube…” window is kept even if you paste at once, and unrelated clipboard text no longer
+  shows up there when the clipboard answers late.
+- Settings no longer claims that only the location is stored when copying is off. Music from the music library is always copied
+  into the project.
 - 「時機」 is disabled while both the beat zoom and the flash are 0, because it has nothing to act on.
 - Muting the sound of a video and turning it on again keeps its volume. It used to go back to 100%.
 - The speaker of the main track ignores videos that are not exported.
@@ -101,8 +136,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Picking the subject can be cancelled with `Esc`, ignores the black bars, and ends when the clip is fitted whole or others are
   selected. For videos, picking and detecting again use the frame on screen.
 - The original picture follows playback, and a clip chosen during playback stays chosen after pausing.
-- Dragging a clip to the filtered list of photos to check no longer moves it to a wrong place, "Clear the main track" removes all
-  clips and not only the listed ones, and `F4` on the last photo says that all have been checked.
+- Dragging a clip to the filtered list of clips to check no longer moves it to a wrong place, "Clear the main track" removes all
+  clips and not only the listed ones, and `F4` on the last clip says that all have been checked.
 - `Ctrl`+dragging a clip that was not selected copies that clip, not the earlier selection.
 - Moving a clip between the main track and the picture-in-picture track keeps its trimming, its circle and whether it is fitted
   whole, and `Ctrl` keeps both in either direction. The outline shown while dragging is where the clip lands.
@@ -128,6 +163,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 左側清單或時間軸的上緣會有一條黃線，標出方向鍵、`Home`、`End`、`Ctrl+A` 和 `Delete` 現在用在哪一邊。
 - 照片排成一欄時，`←` `→` 會移動播放頭，以前按了沒有反應。
 - `Home` 與 `End` 可以跳到音樂素材庫的第一項與最後一項。
+- 左側的面板叫做「素材面板」，「音樂素材庫」只指裡面放音樂的那一頁。
+- 同一個動作只用一個名稱：「移到主畫面」「偵測沒問題」「依拍攝時間排序」。也包含影片的地方改說「片段」或「個」，不再說「照片」或「張」。
+- 對話框的「取消」或「關閉」在左邊，主要的按鈕在右邊，輸出完成與刪除音樂的對話框也一樣。
 - 匯入的音樂一律在時間軸上新增一段，不論是選擇檔案、拖進視窗、從 YouTube，或在音樂素材庫雙擊、按 `Enter`、按「新增片段…」。
   以前會直接換掉主音樂，還沿用它的音量與淡化。第一首從頭放，之後的從播放頭開始。
 - 要換掉主音樂，在音樂素材庫按「更多 → 替換主音樂…」，確認後才會換。
@@ -144,7 +182,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 關掉吸附時，按 `S` 會把照片或影片切在播放頭上，不再強制切在最近的拍點。
 - 拉動播放頭時會先暫停，放開後接著播；會吸住每條軌道上的片段，並顯示黃線。音樂或標題比影片長時，播放頭也能移到影片結束之後。
 - 軌道放不下時有捲軸；滾輪、按鈕與滑桿縮放的上下限一致。
-- 照片右鍵選單的「偵測沒問題」、「不輸出」與「在檔案總管中顯示」會套用到選取的每一張。
+- 照片右鍵選單的「偵測沒問題」、「不輸出」與「在檔案總管中顯示」會套用到選取的每一個片段。
 
 **修正**
 
@@ -173,6 +211,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 重新開啟專案後，認得出已經在音樂素材庫裡的音樂：不會再一直顯示「收藏目前專案的音樂」，「重新選取片段…」也能覆蓋原本的片段。
 - 用別的名稱存同一段音樂會多一個片段。以前就算取消勾選「覆蓋原本的片段」，也會改掉原本的名稱。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
+- 開啟專案時少了素材，存檔不會再蓋掉原本的專案檔，素材就不會永遠不見。這時算是還沒存檔，會另存成新的檔案；還原少了素材的備份也一樣。
+- 開啟或還原專案時，該說的會一起顯示。以前「素材不在專案旁邊」「另外還有備份」「有素材找不到」等說明一出現就被下一句蓋掉。
+- 輸出影片之後又改過，關閉、開新專案或開啟別的專案時會照一般情況詢問。以前會默默蓋掉專案檔，或在影片旁邊建立新的專案。
+- 開著「設定」直接關閉視窗時，改過的設定會留下來。
+- 詢問要不要存檔時只會出現這一個視窗。以前開著其他對話框關閉程式時，兩個會疊在一起；現在按「取消」就回到原本的對話框。
+- 當機後留有好幾份備份時，會標出現在是第幾份，例如「1 / 3」；按「稍後再說」接著問下一份。以前會連其他幾份一起跳過。
+- 詢問要不要還原時，點視窗外面也算「稍後再說」。
+- 和專案檔一起拖進來的其他檔案，會在專案開好之後接著加入；有第二個專案時會說明它沒有開啟。
+- 把影片拖到音樂軌或音樂素材庫，會當成音樂，只取聲音。
+- 拖進來的資料夾裡有音樂時，會和照片、影片一起匯入。
+- 拖放檔案時會說明哪些沒有用到：已經加入過的、不支援的、空的資料夾，以及對話框開著時拖進來的。
+- 自己把缺少的程式放好之後，按「再試一次」會先找到它，不必再下載。
+- 下載停在缺少某個程式時，用「指定位置…」選好就會接著下載。
+- 「設定」裡已經能用的元件不再顯示「一鍵安裝」：按鈕只安裝缺少的，已經有的寫成「另外安裝」，自己指定的不會被換掉；下載大小與授權直接看得到。
+- 自己指定的檔案不見時，「設定」會說明；指定 yt-dlp 的按鈕也寫明只和 yt-dlp 有關。
+- 詢問要不要換掉太舊的 yt-dlp 時，會分清楚是自己指定的，還是電腦上原有的。
+- 安裝元件的對話框可以按 `Esc` 或點外面關閉，上面還有別的視窗時不會搶走 `Esc`。
+- 「從 YouTube…」認得已經下載過的影片：按鈕是「直接使用」，缺少 FFmpeg 時也只安裝它，裝好就接著開啟這首歌。
+- 在「從 YouTube…」視窗一打開就自己貼上的內容不會不見；剪貼簿回應得比較慢時，也不會把無關的文字貼進去。
+- 「設定」說明關閉複製時哪些仍然會複製：音樂素材庫裡的音樂一律整首存進專案。以前寫成只記下位置。
 - 「拍點放大」與「閃光」都是 0 時，「時機」會停用，因為沒有效果可以觸發。
 - 影片的原聲關掉再打開，音量會留著，以前會回到 100%。
 - 主畫面軌道的喇叭不再把「不輸出」的影片算進去。
@@ -191,15 +249,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 在成品預覽上點標題、日期或子畫面，以及用方向鍵、F3、F4 或 Ctrl+A 選取照片時，屬性面板也會換到對應的分頁。
 - 只有音樂和子畫面影片時，點預覽可以暫停，影片也會順暢播放。
 - 主體的圓沒有顯示時不會再被拖動或縮放，圓心也不會跑出畫面。按住 `Alt` 時不再吸住原始大小。
-- 「點選主體位置」可以按 `Esc` 取消，點到黑邊不算，改成整張放進畫面或選取別張時會結束。影片的點選和重新偵測都使用目前看到的那一格。
-- 原圖會跟著播放換；播放中挑了別張來看，暫停後會留在那一張。
-- 把片段拖到「需檢查」的清單，不會再移到錯的位置；「清空主畫面」會清掉全部，不是只有列出來的；看完最後一張按 `F4` 會說明都看完了。
+- 「點選主體位置」可以按 `Esc` 取消，點到黑邊不算，改成整張放進畫面或選取別的片段時會結束。影片的點選和重新偵測都使用目前看到的那一格。
+- 原圖會跟著播放換；播放中挑了別的片段來看，暫停後會留在那裡。
+- 把片段拖到「需檢查」的清單，不會再移到錯的位置；「清空主畫面」會清掉全部，不是只有列出來的；看完最後一個按 `F4` 會說明都看完了。
 - 按住 `Ctrl` 拖曳沒有選取的片段時，複製的是那一段，不是原本選取的。
 - 片段在主畫面和子畫面之間搬動時，會保留裁切、主體的圓和「整張放進畫面」，兩個方向按住 `Ctrl` 都會兩邊保留。拖曳時的外框就是放下的位置。
 - 裁切不會再超過影片的結尾，前奏中的影片也會照拍子裁切。
 - 沒有結束時間的標題，不會再吸到不存在的終點。
 - 修剪或分割音樂之後，淡入淡出不會比剩下的還長，圓點也不會再蓋住名稱。
-- 選取的片段不輸出時，按 `S` 不會再切到別張。
+- 選取的片段不輸出時，按 `S` 不會再切到別的片段。
 - 點靜音的音樂或隱藏的標題也會移動播放頭；雙擊標題會展開右側的設定。
 - 視窗很窄時，播放的按鈕不會再蓋住縮放按鈕。
 - 每秒格數很低時，按 `End` 再按 `Space` 也會從頭播放。

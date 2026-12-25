@@ -249,7 +249,7 @@ fn doubtful_photos_are_checked_one_by_one() {
         items[9].shot.skip = true; // 不輸出的不必檢查。
     }
     settle(&mut window);
-    window.get_by_label("⚠ 需檢查 2 張").click();
+    window.get_by_label("⚠ 需檢查 2 個").click();
     window.run_steps(3);
     shot(&mut window, "review");
     let shown = |window: &Window| (0..12).filter(|&place| seen(window, place).is_some()).collect::<Vec<_>>();
@@ -287,9 +287,9 @@ fn panels_collapse_and_keep_their_size() {
     let top = |window: &Window| window.get_by_label("時間軸的高度").rect().center().y;
 
     // 素材庫拖寬拖窄，收起再展開還是一樣寬，也存進設定。
-    let from = grip(&window, "素材庫的寬度");
+    let from = grip(&window, "素材面板的寬度");
     drag(&mut window, from, from - vec2(90.0, 0.0));
-    let width = grip(&window, "素材庫的寬度").x;
+    let width = grip(&window, "素材面板的寬度").x;
     assert!((width - from.x + 90.0).abs() < 2.0, "{from} → {width}");
     assert!((stored().library_width - width).abs() < 2.0);
     let split = grip(&window, "兩個預覽的分隔").x;
@@ -304,10 +304,10 @@ fn panels_collapse_and_keep_their_size() {
     shot(&mut window, "collapsed-both");
     press(&mut window, Key::I);
     settle(&mut window);
-    window.get_by_label("展開素材庫").click();
+    window.get_by_label("展開素材面板").click();
     settle(&mut window);
-    assert!(stored().library_open && grip(&window, "素材庫的寬度").x == width);
-    window.get_by_label("收起素材庫").click();
+    assert!(stored().library_open && grip(&window, "素材面板的寬度").x == width);
+    window.get_by_label("收起素材面板").click();
     settle(&mut window);
     assert!(!stored().library_open);
     press(&mut window, Key::B);
@@ -329,12 +329,12 @@ fn panels_collapse_and_keep_their_size() {
     // 視窗縮小時暫時讓出空間，放大就恢復。
     window.set_size(vec2(960.0, 600.0));
     settle(&mut window);
-    let (left, right) = (grip(&window, "素材庫的寬度").x, grip(&window, "屬性面板的寬度").x);
+    let (left, right) = (grip(&window, "素材面板的寬度").x, grip(&window, "屬性面板的寬度").x);
     assert!(right - left >= 270.0 && top(&window) >= 200.0, "{left} {right}");
     shot(&mut window, "small");
     window.set_size(vec2(1440.0, 900.0));
     settle(&mut window);
-    assert_eq!((top(&window), grip(&window, "素材庫的寬度").x, grip(&window, "屬性面板的寬度").x), (high, width, inspector));
+    assert_eq!((top(&window), grip(&window, "素材面板的寬度").x, grip(&window, "屬性面板的寬度").x), (high, width, inspector));
 
     // 下次開啟還是一樣。
     drop(window);
@@ -342,7 +342,7 @@ fn panels_collapse_and_keep_their_size() {
     settle(&mut window);
     window.get_by_label("捨棄").click(); // 上一個視窗沒有正常關閉，會先問要不要還原。
     settle(&mut window);
-    assert_eq!((top(&window), grip(&window, "素材庫的寬度").x, grip(&window, "屬性面板的寬度").x), (high, width, inspector));
+    assert_eq!((top(&window), grip(&window, "素材面板的寬度").x, grip(&window, "屬性面板的寬度").x), (high, width, inspector));
 }
 
 #[test]
@@ -359,9 +359,9 @@ fn menus_share_the_same_actions() {
     };
     choose(&mut window, "檢視", "大縮圖");
     assert_eq!(window.state().settings().photo_view, "grid_l");
-    choose(&mut window, "檢視", "顯示素材庫");
+    choose(&mut window, "檢視", "顯示素材面板");
     assert!(!window.state().settings().library_open);
-    choose(&mut window, "檢視", "顯示素材庫");
+    choose(&mut window, "檢視", "顯示素材面板");
     choose(&mut window, "編輯", "選取主畫面全部片段");
     assert_eq!(window.state().chosen().1.len(), 5);
     window.get_by_label("2. 照片 001.png").click();

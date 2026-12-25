@@ -277,7 +277,7 @@ impl App {
             }
             Err(error) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                (None, format!("{name} 找不到拍點，照片不會跟著它換：{error}"))
+                (None, format!("{name} 找不到拍點，畫面不會跟著它換：{error}"))
             }
         };
         self.say(text);

@@ -26,8 +26,8 @@ impl App {
             egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
                 section(ui, "輸出檔名", |ui| self.name_setting(ui));
                 section(ui, "專案存檔", |ui| {
-                    ui.checkbox(&mut self.settings.bundle, "存檔時把照片與音樂一起複製到專案旁邊");
-                    ui.weak("打開（建議）：原始檔案之後搬走、改名或刪掉，專案照樣開得起來。\n關閉：只記下檔案的位置，不佔空間，但檔案一動就開不回來。");
+                    ui.checkbox(&mut self.settings.bundle, "存檔時把照片、影片與音樂一起複製到專案旁邊");
+                    ui.weak("打開（建議）：原始檔案之後搬走、改名或刪掉，專案照樣開得起來。\n關閉：照片與影片只記下位置，不佔空間，但檔案一動就開不回來。音樂素材庫裡的音樂仍然會整首複製。");
                 });
                 section(ui, "輸出速度", |ui| self.gpu_setting(ui));
                 self.setup_section(ui, frame);

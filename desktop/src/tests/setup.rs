@@ -1,7 +1,7 @@
 //! 一鍵安裝的操作流程。發行頁換成本機的伺服器，程式換成假的，不連網路，也不管這台電腦裝了什麼。
 
 use super::{
-    import, launch, photo, settle, shot, song,
+    drag, import, launch, photo, settle, shot, song,
     support::{
         compiled,
         server::{zip, Reply, Server},
@@ -12,7 +12,7 @@ use super::{
     Folder, Window,
 };
 use crate::{app::App, settings::Settings};
-use eframe::egui::{accesskit::Role, vec2, Key};
+use eframe::egui::{accesskit::Role, pos2, vec2, Key};
 use egui_kittest::kittest::{NodeT, Queryable};
 use mirrorbeat::tools::{Tool, Toolbox};
 use std::{
@@ -275,7 +275,7 @@ fn settings_install_update_and_choose_the_components() {
     assert_eq!(places(&window), before);
 
     bench.server.publish("/deno.zip", Bench::deno("2.9.10"));
-    press(&mut window, "一鍵安裝 yt-dlp 和 Deno");
+    press(&mut window, "一鍵安裝 Deno"); // 裝好的 yt-dlp 不必再來一次。
     idle(&mut window);
     window.get_by_label_contains("✓ Deno 2.9.10　");
     press(&mut window, "更新 yt-dlp 和 Deno");
@@ -297,12 +297,25 @@ fn settings_install_update_and_choose_the_components() {
     assert!(window.state().tool(Tool::YtDlp) == Some(&*chosen) && saved().as_ref() == Some(&chosen));
     shot(&mut window, "setup-7-chosen");
     assert_eq!(places(&window), before);
+    window.get_by_label("更新 Deno"); // 自己指定的不會被換掉。
+    // 指定的檔案不見了就改用裝好的，說明原因；已經是自動了，不必再「改回自動」。
+    let away = chosen.with_extension("bak");
+    fs::rename(&chosen, &away).unwrap();
+    press(&mut window, "完成");
+    press(&mut window, "設定");
+    settle(&mut window);
+    window.get_by_label_contains("yt-dlp（自己指定的檔案不見了） 2026.03.04　");
+    assert!(window.query_by_label("yt-dlp 改回自動").is_none());
+    fs::rename(&away, &chosen).unwrap();
+    press(&mut window, "完成");
+    press(&mut window, "設定");
+    settle(&mut window);
     press(&mut window, "yt-dlp 改回自動");
     assert!(window.state().tool(Tool::YtDlp) == Some(&*bench.ours(Tool::YtDlp)) && saved().is_none());
 
     // 裝了我們的就改用我們的，並且用它重新檢查編碼器。
     bench.publish_ffmpeg();
-    press(&mut window, "一鍵安裝 FFmpeg");
+    press(&mut window, "另外安裝 FFmpeg");
     idle(&mut window);
     window.get_by_label_contains("✓ FFmpeg 9.1　");
     wait(&mut window, "重新檢查", App::has_checked_encoders);
@@ -383,7 +396,7 @@ fn an_old_yt_dlp_is_updated_and_tried_once_more() {
     // 更新不了的話，要說原本是為什麼失敗。
     bench.publish_yt_dlp("2026.05.06", &REFUSED);
     press(&mut window, "設定");
-    press(&mut window, "一鍵安裝 yt-dlp 和 Deno");
+    press(&mut window, "另外安裝 yt-dlp 和 Deno");
     idle(&mut window);
     window.get_by_label("沒有裝好 Deno"); // 沒有發行 Deno；先裝好的 yt-dlp 還是換成新的了。
     press(&mut window, "關閉");
@@ -414,6 +427,7 @@ fn an_old_copy_on_the_computer_gives_way_only_when_asked() {
         press(&mut window, "下載");
         idle(&mut window);
         window.get_by_label("改用最新的 yt-dlp 再試一次？");
+        window.get_by_label_contains("現在用的是你自己指定的 yt-dlp。");
         assert!(bench.server.asked().is_empty());
         shots(&mut window, "setup-11-outdated");
         press(&mut window, "關閉");
@@ -436,4 +450,161 @@ fn an_old_copy_on_the_computer_gives_way_only_when_asked() {
         assert_eq!(window.state().tool(tool), Some(&*bench.ours(tool)));
     }
     assert!(Settings::in_folder(&bench.folder.0).yt_dlp.is_none(), "之後也用新的");
+}
+
+/// 放在「電腦上」這個位置的程式；檔案出現之後才找得到。
+fn settings_with(bench: &Bench, places: Vec<(Tool, PathBuf)>) -> Settings {
+    let search = move |wanted| Some(places.iter().find(|(tool, path)| *tool == wanted && path.is_file())?.1.clone());
+    Settings { search: Box::new(search), ..bench.settings(&[]) }
+}
+
+#[test]
+fn a_program_put_in_place_by_hand_is_found_when_trying_again() {
+    let Some(bench) = Bench::new("setup_by_hand") else {
+        return;
+    };
+    let fake = FakeYtDlp::new(&bench.folder.0.join("原有的"));
+    song(&bench.folder.0.join("原有的"), 8);
+    fake.plan("plan", &[r#"info {"title": "節拍"}"#, "copy 節拍.wav"]);
+    let deno = bench.folder.0.join("deno.exe");
+    let places = vec![(Tool::Ffmpeg, bench.ffmpeg.clone()), (Tool::YtDlp, fake.program.clone()), (Tool::Deno, deno.clone())];
+    let mut window = launch(settings_with(&bench, places), Vec::new());
+    settle(&mut window);
+
+    // 從設定安裝：放好之後再試一次，不必再下載。
+    press(&mut window, "設定");
+    press(&mut window, "一鍵安裝 Deno");
+    idle(&mut window);
+    window.get_by_label("沒有裝好 Deno");
+    fs::copy(compiled(), &deno).unwrap();
+    bench.server.asked();
+    press(&mut window, "再試一次");
+    idle(&mut window);
+    assert!(window.query_by_label("沒有裝好 Deno").is_none() && bench.server.asked().is_empty());
+    assert_eq!(window.state().tool(Tool::Deno), Some(&*deno));
+    press(&mut window, "完成");
+
+    // 從 YouTube 下載：接著下載剛才的那一首。
+    fs::remove_file(&deno).unwrap();
+    open(&mut window, LINK);
+    press(&mut window, "安裝並下載");
+    idle(&mut window);
+    window.get_by_label("沒有裝好 Deno");
+    fs::copy(compiled(), &deno).unwrap();
+    bench.server.asked();
+    press(&mut window, "再試一次");
+    wait(&mut window, "波形", App::is_trimming);
+    assert!(bench.server.asked().is_empty() && fake.calls().len() == 1);
+}
+
+#[test]
+fn choosing_the_missing_program_continues_the_download() {
+    let Some(bench) = Bench::new("setup_continue") else {
+        return;
+    };
+    let own = FakeYtDlp::new(&bench.folder.0.join("自己的"));
+    song(&bench.folder.0.join("自己的"), 8);
+    own.plan("plan", &[r#"info {"title": "節拍"}"#, "copy 節拍.wav"]);
+    let mut window = launch(bench.settings(&[(Tool::Ffmpeg, &bench.ffmpeg), (Tool::Deno, compiled())]), Vec::new());
+    settle(&mut window);
+    open(&mut window, LINK);
+    press(&mut window, "安裝並下載");
+    idle(&mut window);
+    window.get_by_label("沒有裝好 yt-dlp");
+    window.state_mut().use_tool(Tool::YtDlp, own.program.clone());
+    wait(&mut window, "波形", App::is_trimming);
+    assert_eq!(own.calls().len(), 1);
+}
+
+#[test]
+fn installing_never_replaces_a_chosen_program() {
+    let Some(bench) = Bench::new("setup_own") else {
+        return;
+    };
+    let mut settings = bench.settings(&[(Tool::Deno, compiled())]);
+    settings.ffmpeg = Some(bench.ffmpeg.clone());
+    let mut window = launch(settings, Vec::new());
+    settle(&mut window);
+    press(&mut window, "設定");
+    wait(&mut window, "檢查編碼器", App::has_checked_encoders);
+    settle(&mut window);
+    shots(&mut window, "setup-12-own");
+    window.get_by_label_contains("✓ FFmpeg　自己指定的：");
+    assert!(window.get_by_label("另外安裝 FFmpeg").accesskit_node().is_disabled());
+    press(&mut window, "FFmpeg 改回自動");
+    settle(&mut window);
+    assert!(!window.get_by_label("一鍵安裝 FFmpeg").accesskit_node().is_disabled());
+    // 大小與授權不必把滑鼠移上去才看得到。
+    assert!(is_shown(&window, "由 MirrorBeat 安裝時下載約 100 MB") && is_shown(&window, "（GPL-3.0 授權）"));
+}
+
+#[test]
+fn setup_dialogs_close_like_the_others() {
+    let Some(bench) = Bench::new("setup_dialogs") else {
+        return;
+    };
+    let mut window = launch(bench.settings(&[]), Vec::new());
+    settle(&mut window);
+    let outside = pos2(20.0, 450.0);
+    // 主要的按鈕在最右邊。
+    let left = |window: &Window, label: &str| window.get_by_label(label).rect().left();
+    assert!(left(&window, "稍後") < left(&window, "一鍵安裝"));
+    drag(&mut window, outside, outside);
+    assert!(!is_shown(&window, QUESTION));
+
+    for close in [Key::Escape, Key::Enter] {
+        window.state_mut().open_files(vec![song(&bench.folder.0, 8)]);
+        settle(&mut window);
+        press(&mut window, "一鍵安裝");
+        idle(&mut window);
+        assert!(left(&window, "關閉") < left(&window, "再試一次"));
+        // 上面還有訊息時，Esc 只關掉訊息。
+        window.state_mut().tell("上面的訊息");
+        window.run_steps(3);
+        window.key_press(Key::Escape);
+        window.run_steps(3);
+        // 狀態列也有這句話，所以只比對對話框的標題。
+        let failed = |window: &Window| window.query_by_label("沒有裝好 FFmpeg").is_some();
+        assert!(failed(&window) && !is_shown(&window, "上面的訊息"));
+        if close == Key::Escape {
+            window.key_press(Key::Escape);
+            window.run_steps(3);
+        } else {
+            drag(&mut window, outside, outside);
+        }
+        assert!(!failed(&window) && !is_shown(&window, QUESTION), "{close:?}");
+    }
+}
+
+#[test]
+fn downloaded_music_only_needs_ffmpeg() {
+    let Some(bench) = Bench::new("setup_cached") else {
+        return;
+    };
+    let fake = FakeYtDlp::new(&bench.folder.0.join("原有的"));
+    song(&bench.folder.0.join("原有的"), 8);
+    fake.plan("plan", &[r#"info {"title": "節拍"}"#, "copy 節拍.wav"]);
+    let found: [(Tool, &Path); 3] =
+        [(Tool::Ffmpeg, &bench.ffmpeg), (Tool::YtDlp, &fake.program), (Tool::Deno, compiled())];
+    let mut window = launch(bench.settings(&found), Vec::new());
+    settle(&mut window);
+    open(&mut window, LINK);
+    press(&mut window, "下載");
+    wait(&mut window, "波形", App::is_trimming);
+    press(&mut window, "取消");
+    drop(window);
+
+    // 之後三個程式都不見了。下載過的不需要 yt-dlp 與 Deno，裝好 FFmpeg 就接著使用。
+    bench.publish_ffmpeg();
+    let mut window = launch(bench.settings(&[]), Vec::new());
+    settle(&mut window);
+    press(&mut window, "稍後");
+    open(&mut window, LINK);
+    settle(&mut window);
+    shots(&mut window, "setup-13-cached");
+    assert!(is_shown(&window, "約 100 MB") && window.query_by_label("安裝並下載").is_none());
+    press(&mut window, "安裝並使用");
+    wait(&mut window, "波形", App::is_trimming);
+    assert_eq!((window.state().tool(Tool::Ffmpeg), fake.calls().len()), (Some(&*bench.ours(Tool::Ffmpeg)), 1));
+    assert!(!is_shown(&window, QUESTION));
 }

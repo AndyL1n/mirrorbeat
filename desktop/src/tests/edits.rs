@@ -69,7 +69,7 @@ fn the_filtered_list_never_reorders_or_hides_what_is_removed() {
     let mut window = window(&folder);
     fill(&mut window, &folder, 0);
     doubt(&mut window, &[2, 3]);
-    window.get_by_label("⚠ 需檢查 2 張").click();
+    window.get_by_label("⚠ 需檢查 2 個").click();
     settle(&mut window);
     let original = names(&window);
     // 清單只剩三列，放在第二列上緣不是「第一張之前」的意思。
@@ -152,7 +152,7 @@ fn the_last_doubtful_photo_ends_the_review() {
     window.run_steps(3);
     window.key_press(Key::F4);
     window.run_steps(3);
-    assert!(window.query_by_label("需檢查的照片都看完了").is_some());
+    assert!(window.query_by_label("需檢查的片段都看完了").is_some());
 }
 
 #[test]

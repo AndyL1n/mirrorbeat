@@ -36,7 +36,7 @@ use crate::{
     theme,
     trim::{clock, Choice, Trim},
 };
-use eframe::egui::{self, Color32, Key, Modifiers, RichText, TextureOptions, Ui};
+use eframe::egui::{self, Color32, Key, Modifiers, Pos2, RichText, TextureOptions, Ui};
 use mirrorbeat::{
     alignment::{Circle, Size},
     audio,
@@ -46,7 +46,7 @@ use mirrorbeat::{
     video::{self, is_video},
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -136,6 +136,8 @@ pub struct App {
     youtube: Import,
     busy: Option<Busy>,
     notice: Option<(String, String)>,
+    /// 正在加入的這一批裡，有哪些檔案沒有用到；加入完才說。
+    remarks: Vec<String>,
     exported: Option<PathBuf>,
     show_settings: bool,
     show_log: bool,
@@ -193,6 +195,7 @@ impl App {
             youtube: Import::default(),
             busy: None,
             notice: None,
+            remarks: Vec::new(),
             exported: None,
             show_settings: false,
             show_log: false,
@@ -220,8 +223,22 @@ impl App {
         }
     }
 
+    /// 接在剛才那句話後面。用 say 的話，同一格先說的會被蓋掉而看不到。
+    fn say_more(&mut self, text: impl Into<String>) {
+        let before = std::mem::take(&mut self.status);
+        self.say(text);
+        if !before.is_empty() {
+            self.status = format!("{before}　{}", self.status);
+        }
+    }
+
+    /// 前一個訊息還沒看完時接在後面，不能蓋掉它。
     fn warn(&mut self, title: &str, text: impl Into<String>) {
-        self.notice = Some((title.into(), text.into()));
+        let text = text.into();
+        match &mut self.notice {
+            Some((first, old)) if *first != title || *old != text => *old += &format!("\n\n{title}：\n{text}"),
+            _ => self.notice = Some((title.into(), text)),
+        }
     }
 
     fn start(&mut self, title: &'static str) -> Arc<AtomicBool> {
@@ -283,6 +300,9 @@ impl App {
                 Message::Log(text) | Message::Notice(text) => self.say(text),
                 Message::Media(media, failed) => {
                     self.add_media(media);
+                    for remark in std::mem::take(&mut self.remarks) {
+                        self.say_more(remark);
+                    }
                     self.mention_failed(&failed);
                     self.import_waiting();
                 }
@@ -324,21 +344,26 @@ impl App {
                 Message::Exported(path) => {
                     self.busy = None;
                     self.say(format!("完成：{}", path.display()));
-                    self.storage.rendered = Some(path.clone());
+                    self.storage.rendered = self.storage.exporting.take().map(|document| (path.clone(), document));
                     self.exported = Some(path);
                 }
                 Message::Failed(error) => {
                     let title = self.busy.take().map_or("失敗", |busy| busy.title);
                     self.storage.next = None;
                     if !self.setup.is_asking() {
-                        self.shelf.waiting.clear(); // 取消安裝會再問一次，等著匯入的音樂要留著。
+                        // 取消安裝會再問一次，等著匯入的音樂與影片要留著。
+                        self.shelf.waiting.clear();
+                        self.youtube.waiting = None;
                     }
+                    self.recovery.files.clear();
+                    self.remarks.clear();
                     if error == mirrorbeat::CANCELLED {
                         self.say(format!("已取消：{title}"));
                     } else {
                         self.say(format!("{title}失敗：{error}"));
                         self.warn(title, error);
                     }
+                    self.mention_other_backups();
                 }
             }
         }
@@ -387,7 +412,7 @@ impl App {
             _ => format!("加入 {photos} 張照片、{videos} 支影片"),
         });
         if recorded < count {
-            self.say(format!("其中 {} 個沒有相機記錄的拍攝時間，改用檔案時間排序", count - recorded));
+            self.say_more(format!("其中 {} 個沒有相機記錄的拍攝時間，改用檔案時間排序", count - recorded));
         }
         self.mention_doubtful();
     }
@@ -409,7 +434,7 @@ impl App {
     fn mention_doubtful(&mut self) {
         let doubtful = self.document.items.iter().filter(|item| item.needs_review()).count();
         if doubtful > 0 {
-            self.say(format!("有 {doubtful} 張的主體需要檢查，按 F3 逐張看，沒問題就按 F4"));
+            self.say_more(format!("有 {doubtful} 個片段的主體需要檢查，按 F3 逐個看，沒問題就按 F4"));
         }
     }
 
@@ -462,30 +487,66 @@ impl App {
     // ------------------------------------------------------------ 動作
 
     pub fn open_files(&mut self, files: Vec<PathBuf>) {
-        if self.busy.is_some() {
+        self.add_files(files, false);
+    }
+
+    /// 從外面拖進來的檔案。拖到音樂軌或音樂素材庫上的影片只取聲音。
+    fn drop_files(&mut self, files: Vec<PathBuf>, place: Option<Pos2>) {
+        self.add_files(files, place.is_some_and(|place| self.is_music_area(place)));
+    }
+
+    /// 依種類分開處理。as_music 是影片也當成音樂。沒有用到的檔案都要說明，不能默默略過。
+    fn add_files(&mut self, mut files: Vec<PathBuf>, as_music: bool) {
+        if self.busy.is_some() || files.is_empty() {
             return;
         }
-        if let Some(path) = files.iter().find(|file| is_project(file)) {
-            return self.leave(Next::Open(path.clone()));
+        if let Some(place) = files.iter().position(|file| is_project(file)) {
+            let project = files.remove(place);
+            let count = files.len();
+            files.retain(|file| !is_project(file)); // 一次只能開啟一個專案。
+            if files.len() < count {
+                let name = project.file_name().unwrap_or_default().to_string_lossy();
+                let text = format!("一次只能開啟一個專案，這次開啟的是 {name}。另外 {} 個沒有開啟。", count - files.len());
+                self.warn("有專案沒有開啟", text);
+            }
+            return self.leave(Next::Open(project, files));
         }
-        let mut pictures = Vec::new();
-        let mut music = Vec::new();
+        let is_music = |file: &Path| photo::has_extension(file, &audio::EXTENSIONS) && (as_music || !is_video(file));
+        let is_picture = |file: &Path| is_photo(file) || (is_video(file) && !as_music);
+        let name = |file: &Path| file.file_name().unwrap_or(file.as_os_str()).to_string_lossy().into_owned();
+        let (mut pictures, mut music, mut unknown, mut remarks) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for file in files {
             if file.is_dir() {
-                match photo::list_files(&file, |path| is_photo(path) || is_video(path)) {
-                    Ok(found) => pictures.extend(found),
-                    Err(error) => self.say(error),
+                match photo::list_files(&file, |path| is_picture(path) || is_music(path)) {
+                    Ok(found) if found.is_empty() => remarks.push(format!("資料夾「{}」裡沒有可以加入的檔案", name(&file))),
+                    Ok(found) => {
+                        let (first, second): (Vec<_>, Vec<_>) = found.into_iter().partition(|path| is_picture(path));
+                        pictures.extend(first);
+                        music.extend(second);
+                    }
+                    Err(error) => remarks.push(format!("{}：{error}", name(&file))),
                 }
-            } else if is_photo(&file) || is_video(&file) {
+            } else if is_picture(&file) {
                 pictures.push(file);
-            } else if photo::has_extension(&file, &audio::EXTENSIONS) {
+            } else if is_music(&file) {
                 music.push(file);
             } else {
-                self.say(format!("不支援的檔案：{}", file.display()));
+                unknown.push(name(&file));
             }
         }
-        pictures.retain(|path| !self.document.items.iter().any(|item| *item.media.path == *path));
+        if !unknown.is_empty() {
+            let more = if unknown.len() > 3 { "…" } else { "" };
+            let names = unknown[..unknown.len().min(3)].join("、");
+            remarks.push(format!("有 {} 個檔案不支援：{names}{more}", unknown.len()));
+        }
+        let count = pictures.len();
+        let mut known: HashSet<PathBuf> = self.document.items.iter().map(|item| item.media.path.to_path_buf()).collect();
+        pictures.retain(|path| known.insert(path.clone()));
+        if pictures.len() < count {
+            remarks.push(format!("有 {} 個已經在主畫面，沒有重複加入", count - pictures.len()));
+        }
         if pictures.is_empty() {
+            self.mention_skipped(remarks);
             return self.import_music(music);
         }
         if pictures.iter().any(|path| is_video(path)) && self.need_ffmpeg().is_none() {
@@ -494,8 +555,20 @@ impl App {
             return;
         }
         self.shelf.waiting = music; // 一次做一件事，讀完照片再處理音樂。
+        self.remarks = remarks; // 讀完才說，不然會被「加入了幾張」蓋掉。
         let cancel = self.start("加入照片與影片");
         tasks::load_media(self.outbox.clone(), pictures, self.ffmpeg.clone(), cancel);
+    }
+
+    /// 說明拖進來的檔案有哪些沒有用到。
+    fn mention_skipped(&mut self, remarks: Vec<String>) {
+        for (index, remark) in remarks.into_iter().enumerate() {
+            if index == 0 && self.busy.is_none() {
+                self.say(remark);
+            } else {
+                self.say_more(remark);
+            }
+        }
     }
 
     fn pick_photos(&mut self, frame: &eframe::Frame) {
@@ -564,6 +637,7 @@ impl App {
             self.say(notice.clone());
         }
         let hardware = self.settings.gpu.then(|| self.encoders.clone());
+        self.storage.exporting = Some(self.document.clone());
         let cancel = self.start("輸出影片");
         let total = clock(job.spans.last().map_or(0.0, |span| span.end));
         let name = output.file_name().unwrap_or_default().to_string_lossy();
@@ -702,7 +776,8 @@ impl App {
             ui,
             |ui| {
                 let status = egui::Label::new(RichText::new(&self.status).size(12.0).weak()).truncate();
-                if ui.add(status.sense(egui::Sense::click())).on_hover_text("按一下看完整的工作紀錄").clicked() {
+                let hint = format!("{}\n按一下看完整的工作紀錄", self.status);
+                if ui.add(status.sense(egui::Sense::click())).on_hover_text(hint.trim_start()).clicked() {
                     self.show_log = true;
                 }
             },
@@ -719,6 +794,11 @@ impl App {
 
     fn dialogs(&mut self, frame: &eframe::Frame) {
         let context = self.context.clone();
+        if self.storage.asking.is_some() {
+            // 關閉視窗時別的對話框可能還開著。一次只問一件事，取消之後它們會原樣回來。
+            self.leave_dialog(frame);
+            return self.notice_dialog(&context);
+        }
         if let Some(choice) = self.trim.as_mut().and_then(|trim| trim.show(&context)) {
             let trim = self.trim.take();
             match (choice, trim) {
@@ -729,7 +809,6 @@ impl App {
         }
         self.remove_dialog();
         self.replace_dialog();
-        self.leave_dialog(frame);
         self.recovery_dialog();
         self.youtube_dialog();
         self.busy_dialog(&context);
@@ -739,8 +818,9 @@ impl App {
                 ui.set_width(420.0);
                 ui.heading("影片完成了");
                 ui.label(path.display().to_string());
-                ui.horizontal(|ui| {
-                    if ui.button("播放").clicked() {
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(RichText::new("播放").strong()).clicked() {
                         open_with_system(&path, false);
                         close = true;
                     }
@@ -775,9 +855,13 @@ impl App {
             }
         }
         self.setup_dialogs(frame);
+        self.notice_dialog(&context);
+    }
+
+    fn notice_dialog(&mut self, context: &egui::Context) {
         if let Some((title, text)) = &self.notice {
             let mut close = false;
-            let modal = egui::Modal::new(egui::Id::unique("notice")).show(&context, |ui| {
+            let modal = egui::Modal::new(egui::Id::unique("notice")).show(context, |ui| {
                 ui.set_width(420.0);
                 ui.heading(title);
                 egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| ui.label(text));
@@ -891,6 +975,7 @@ impl eframe::App for App {
             self.history.commit(&self.document); // 按下滑鼠就是下一步，動作再快也能一步一步復原。
         }
         self.receive();
+        self.fill_from_clipboard();
         self.watch_library(ui);
         self.check_close(ui);
         self.update_title();
@@ -908,7 +993,10 @@ impl eframe::App for App {
             || self.show_settings
             || self.show_log;
         if !dropped.is_empty() && !modal {
-            self.open_files(dropped);
+            self.drop_files(dropped, drop_position(ui));
+        } else if !dropped.is_empty() {
+            let text = "拖進來的檔案沒有加入。請先完成或關閉目前的視窗，再拖一次。";
+            self.warn("現在不能加入檔案", text);
         }
         if !modal {
             self.shortcuts(ui, frame);
@@ -955,6 +1043,33 @@ impl Drop for App {
 
 fn dropped_files(ui: &Ui) -> Vec<PathBuf> {
     ui.input(|input| input.raw.dropped_files.iter().map(|file| file.path().to_path_buf()).collect())
+}
+
+/// 檔案放開的位置。拖曳檔案時視窗收不到滑鼠的消息，要直接問系統。
+#[cfg(all(windows, not(test)))]
+fn drop_position(ui: &Ui) -> Option<Pos2> {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetCursorPos(point: *mut Point) -> i32;
+    }
+    let mut point = Point { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut point) } == 0 {
+        return None;
+    }
+    let window = ui.input(|input| input.viewport().inner_rect)?;
+    let screen = egui::pos2(point.x as f32, point.y as f32) / ui.ctx().pixels_per_point();
+    Some(screen - window.min.to_vec2())
+}
+
+/// 測試不能跟著真的滑鼠走。
+#[cfg(any(not(windows), test))]
+fn drop_position(ui: &Ui) -> Option<Pos2> {
+    ui.input(|input| input.pointer.latest_pos())
 }
 
 #[cfg(test)]

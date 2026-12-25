@@ -19,7 +19,8 @@ use std::{
 #[derive(Clone)]
 pub(super) enum Next {
     New,
-    Open(PathBuf),
+    /// 專案檔，以及開好之後接著加入的檔案。
+    Open(PathBuf, Vec<PathBuf>),
     Close,
 }
 
@@ -28,16 +29,22 @@ pub(super) enum Next {
 pub(super) struct Storage {
     /// None 是還沒存過。
     pub path: Option<PathBuf>,
+    /// 還沒有存檔的位置時，建議的檔名。開啟時少了素材的專案用它，才不會蓋掉原本完整的那一份。
+    suggested: Option<PathBuf>,
     /// 上次存檔或剛開啟時的內容；和現在不同就是有變動還沒存。None 是還沒存過。
     clean: Option<Document>,
     /// 正在存的內容。
     saving: Option<Document>,
     /// 各個素材上次存檔時複製到哪裡。
     copies: HashMap<PathBuf, PathBuf>,
-    /// 輸出過的影片。輸出過就不再詢問，離開時直接存檔。
-    pub rendered: Option<PathBuf>,
+    /// 正在輸出的內容。
+    pub exporting: Option<Document>,
+    /// 輸出過的影片與當時的內容。之後沒有再改，離開時就直接存檔，不必詢問。
+    pub rendered: Option<(PathBuf, Document)>,
     /// 等使用者決定要不要存檔。
     pub asking: Option<Next>,
+    /// 詢問之前就開著的訊息，問完再放回來。
+    held: Option<(String, String)>,
     /// 存好之後接著做的事。
     pub next: Option<Next>,
     /// 該問的都問過了，可以關閉。
@@ -48,7 +55,8 @@ pub(super) struct Storage {
 impl Storage {
     /// 拿來比對有沒有變動的內容。檔案換了位置時要一起更新，才不會變成還沒存檔。
     pub fn documents_mut(&mut self) -> impl Iterator<Item = &mut Document> {
-        self.clean.iter_mut().chain(&mut self.saving)
+        let rendered = self.rendered.iter_mut().map(|(_, document)| document);
+        self.clean.iter_mut().chain(&mut self.saving).chain(&mut self.exporting).chain(rendered)
     }
 
     /// 素材換了位置，但內容沒變；下次存檔不必再複製一次。
@@ -61,6 +69,12 @@ impl Storage {
 
 pub(super) fn is_project(path: &Path) -> bool {
     has_extension(path, &[EXTENSION])
+}
+
+/// 「作品.mbproj」少了素材時，另存成「作品（缺素材）.mbproj」。
+fn incomplete(path: &Path) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!("{stem}（缺素材）.{EXTENSION}"))
 }
 
 pub(super) fn human(bytes: u64) -> String {
@@ -77,7 +91,8 @@ pub(super) fn human(bytes: u64) -> String {
 impl App {
     pub fn is_dirty(&self) -> bool {
         // 還沒加入任何東西時，只調了設定不算作品。
-        self.storage.clean.as_ref() != Some(&self.document) && !(self.document.is_empty() && self.storage.path.is_none())
+        let named = self.storage.path.is_some() || self.storage.suggested.is_some();
+        self.storage.clean.as_ref() != Some(&self.document) && (named || !self.document.is_empty())
     }
 
     /// 離開目前的作品（關閉、開新、開別的）。有變動還沒存就先處理。
@@ -88,26 +103,35 @@ impl App {
         if !self.is_dirty() {
             return self.go(next);
         }
-        let beside = self.storage.rendered.as_ref().map(|video| video.with_extension(EXTENSION));
-        let path = match (&self.storage.rendered, &self.storage.path) {
-            (Some(_), Some(path)) => Some(path.clone()),
+        // 輸出之後又改過，就和一般的變動一樣先問，不能默默蓋掉專案檔。
+        let rendered = self.storage.rendered.as_ref().filter(|(_, document)| *document == self.document);
+        let path = rendered.and_then(|(video, _)| match &self.storage.path {
+            Some(path) => Some(path.clone()),
             // 影片旁邊已經有同名的專案時不能直接蓋掉。
-            _ => beside.filter(|path| !path.exists()),
-        };
+            None => Some(video.with_extension(EXTENSION)).filter(|path| !path.exists()),
+        });
         match path {
             Some(path) => {
                 self.say("已輸出過影片，自動儲存草稿");
                 self.storage.next = Some(next);
                 self.save_to(path);
             }
-            None => self.storage.asking = Some(next),
+            None => {
+                // 詢問時別的對話框都先收起來，聲音也停下來。
+                self.storage.asking = Some(next);
+                self.storage.held = self.notice.take().or(self.storage.held.take()); // 可能又按了一次關閉。
+                if let Some(trim) = &mut self.trim {
+                    trim.stop();
+                }
+            }
         }
     }
 
     fn go(&mut self, next: Next) {
         match next {
             Next::New => self.new_project(),
-            Next::Open(path) => {
+            Next::Open(path, files) => {
+                self.recovery.files = files;
                 let cancel = self.start("開啟專案");
                 tasks::open_project(self.outbox.clone(), path, self.ffmpeg.clone(), cancel);
             }
@@ -123,6 +147,9 @@ impl App {
         if self.storage.closing || !ui.input(|input| input.viewport().close_requested()) {
             return;
         }
+        if self.show_settings {
+            self.save_settings(); // 平常是關掉「設定」時才存。
+        }
         if self.busy.is_some() {
             self.context.send_viewport_cmd(ViewportCommand::CancelClose);
             self.status = "還有工作在進行中，請先取消或等它完成再關閉".into();
@@ -134,7 +161,7 @@ impl App {
 
     /// 檔名；有變動還沒存就加上星號。
     pub(super) fn project_name(&self) -> String {
-        let name = self.storage.path.as_deref().and_then(Path::file_name);
+        let name = self.storage.path.as_deref().or(self.storage.suggested.as_deref()).and_then(Path::file_name);
         let name = name.map_or("未命名專案".into(), |name| name.to_string_lossy());
         format!("{name}{}", if self.is_dirty() { "*" } else { "" })
     }
@@ -190,25 +217,39 @@ impl App {
             covers: layers.into_iter().filter_map(|layer| Some(Cover::new(media.get(&layer.path)?.clone(), layer))).collect(),
             songs: sounds.into_iter().map(|sound| Song::new(sound, None)).collect(),
         };
-        let restored = opening.backup;
+        let (restored, missing) = (opening.backup, opening.missing);
+        // 略過的素材已經不在這份內容裡，直接存回去就永遠不見了，所以不記原本的位置。
+        let suggested = opening.path.as_deref().filter(|_| !missing.is_empty()).map(incomplete);
+        self.start_over(opening.path.clone().filter(|_| missing.is_empty()));
+        if restored.is_some() || !missing.is_empty() {
+            self.storage.clean = None; // 現在的內容和專案檔不一樣。
+        }
+        self.storage.suggested = suggested;
         if let (Some(path), None) = (&opening.path, &restored) {
-            self.say(format!("已開啟專案：{}（主畫面 {} 個片段）", path.display(), self.document.items.len()));
-        }
-        self.start_over(opening.path);
-        if opening.outside > 0 && restored.is_none() {
-            self.say(format!("有 {} 個素材不在專案旁邊的資料夾，再存一次就會一起複製進去", opening.outside));
-        }
-        self.mention_doubtful();
-        let missing = opening.missing;
-        if let Some(backup) = restored {
-            self.storage.clean = None; // 備份的內容還沒存進專案。
-            self.finish_restore(backup, missing.is_empty());
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let count = self.document.items.len();
+            self.say(format!("已開啟專案：{name}（主畫面 {count} 個片段）\n{}", path.display()));
+            if opening.outside > 0 {
+                self.say_more(format!("有 {} 個素材不在專案旁邊的資料夾，再存一次就會一起複製進去", opening.outside));
+            }
         }
         if !missing.is_empty() {
             let more = if missing.len() > 12 { "\n…" } else { "" };
             let list = missing[..missing.len().min(12)].join("\n");
-            self.warn("有素材找不到", format!("以下 {} 個檔案找不到或打不開，已經略過：\n{list}{more}", missing.len()));
+            let text = format!(
+                "以下 {} 個檔案找不到或打不開，已經略過：\n{list}{more}\n\n\
+                 原本的專案檔不會更動，存檔時會另存成新的檔案。把素材放回原本的位置，再開啟一次就會完整。",
+                missing.len()
+            );
+            self.warn("有素材找不到", text);
         }
+        if let Some(backup) = restored {
+            self.finish_restore(backup, missing.is_empty());
+        }
+        self.mention_doubtful();
+        self.mention_other_backups();
+        let files = std::mem::take(&mut self.recovery.files);
+        self.open_files(files);
     }
 
     fn pick_project(&mut self, frame: &eframe::Frame) {
@@ -217,7 +258,7 @@ impl App {
             .add_filter("MirrorBeat 專案", &[EXTENSION])
             .pick_file();
         if let Some(file) = file {
-            self.leave(Next::Open(file));
+            self.leave(Next::Open(file, Vec::new()));
         }
     }
 
@@ -238,7 +279,8 @@ impl App {
         let mut dialog = file_dialog(frame)
             .set_title("儲存專案")
             .add_filter("MirrorBeat 專案", &[EXTENSION]);
-        dialog = match self.storage.path.as_deref().and_then(|path| Some((path.parent()?, path.file_name()?))) {
+        let place = self.storage.path.as_deref().or(self.storage.suggested.as_deref());
+        dialog = match place.and_then(|path| Some((path.parent()?, path.file_name()?))) {
             Some((folder, name)) => dialog.set_directory(folder).set_file_name(name.to_string_lossy()),
             None => dialog.set_file_name(format!("{}.{EXTENSION}", self.settings.output_name())),
         };
@@ -283,6 +325,7 @@ impl App {
         if let Some(document) = self.storage.saving.take() {
             self.storage.clean = Some(document);
         }
+        self.storage.rendered = None; // 已經存好了，再有變動就是新的。
         self.storage.path = Some(path);
         self.storage.copies.extend(saved.copies);
         if !saved.missing.is_empty() {
@@ -369,6 +412,9 @@ impl App {
         }
         if answer.is_some() {
             self.storage.asking = None;
+            if self.notice.is_none() {
+                self.notice = self.storage.held.take();
+            }
         }
         match answer {
             Some(Answer::Save) => {

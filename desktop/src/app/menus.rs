@@ -33,10 +33,10 @@ impl App {
             if item(true, "加入標題".into(), "T") {
                 self.add_title();
             }
-            if item(some, "下一張需檢查的照片".into(), "F3") {
+            if item(some, "下一個需檢查的片段".into(), "F3") {
                 self.next_review();
             }
-            if item(self.can_mark_ok(), "這張偵測沒問題".into(), "F4") {
+            if item(self.can_mark_ok(), "偵測沒問題".into(), "F4") {
                 self.mark_ok();
             }
         });
@@ -44,7 +44,7 @@ impl App {
 
     pub(super) fn view_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("檢視", |ui| {
-            let library = Button::selectable(self.settings.library_open, "顯示素材庫").shortcut_text("Ctrl+B");
+            let library = Button::selectable(self.settings.library_open, "顯示素材面板").shortcut_text("Ctrl+B");
             if ui.add(library).clicked() {
                 self.toggle_library();
             }

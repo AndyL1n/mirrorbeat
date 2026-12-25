@@ -359,7 +359,7 @@ impl App {
             Lane::Titles(_) => "按左邊的＋加入標題",
             Lane::Cover(_) => "把照片或影片拖到這裡，疊在主畫面上",
             Lane::Main => "把照片或影片拖進視窗，會依序排在這裡",
-            Lane::Music(_) => "從素材庫把音樂拖到這裡，或把音樂檔拖進視窗",
+            Lane::Music(_) => "從音樂素材庫把歌曲拖到這裡，或把音樂檔拖進視窗",
         };
         let place = row.area.left_center() + vec2(12.0, 0.0);
         let color = theme::WEAK.gamma_multiply(0.75);
@@ -592,7 +592,7 @@ impl App {
                 return;
             }
             Clip::Layer(id) => {
-                if ui.button("放回主畫面").clicked() {
+                if ui.button("移到主畫面").clicked() {
                     self.cover_to_main(id, None);
                 }
             }
@@ -602,7 +602,7 @@ impl App {
                 }
                 if let Some(song) = self.document.song_mut(id) {
                     ui.checkbox(&mut song.sound.mute, "靜音");
-                    ui.checkbox(&mut song.sound.leads, "照片跟著這首的節拍");
+                    ui.checkbox(&mut song.sound.leads, "畫面跟著這首的節拍");
                 }
             }
             Clip::Title(_) => {}
