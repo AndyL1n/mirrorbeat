@@ -26,6 +26,11 @@ pub(super) fn grip(ui: &Ui, area: Rect, name: &str) -> Response {
     response
 }
 
+/// 上緣的一條細線：方向鍵與刪除鍵現在給這一區。
+fn mark_active(ui: &Ui, area: Rect) {
+    ui.painter().hline(area.x_range(), area.top() + 1.0, Stroke::new(2.0, theme::YELLOW.gamma_multiply(0.7)));
+}
+
 /// 收起或展開兩側面板的小按鈕。回傳有沒有按下。
 pub(super) fn fold(ui: &mut Ui, arrow: &str, name: &str, key: &str) -> bool {
     ui.button(arrow).accessible_name(name).on_hover_text(format!("{name}（{key}）")).clicked()
@@ -51,6 +56,7 @@ impl App {
     /// 左邊的素材；收起來時留一條細欄放展開鈕。
     pub(super) fn left_side(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
         if !self.settings.library_open {
+            self.forget_list_area();
             egui::Panel::left("rail").resizable(false).exact_size(36.0).show(ui, |ui| {
                 ui.add_space(2.0);
                 if fold(ui, "»", "展開素材庫", "Ctrl+B") {
@@ -65,6 +71,9 @@ impl App {
         let width = self.settings.library_width.clamp(MATERIALS, widest);
         let panel = egui::Panel::left("library").resizable(false).exact_size(width);
         let area = panel.show(ui, |ui| self.side_panel(ui, frame)).response.rect;
+        if self.is_list_active() {
+            mark_active(ui, area);
+        }
         let edge = Rect::from_center_size(area.right_center(), vec2(GRIP, area.height()));
         let grip = grip(ui, edge, "素材庫的寬度").on_hover_text("左右拖曳可調整素材庫的寬度");
         if let Some(pointer) = grip.interact_pointer_pos().filter(|_| grip.dragged()) {
@@ -107,6 +116,9 @@ impl App {
         let style = egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin { left: 8, right: 8, top: 4, bottom: 4 });
         let panel = egui::Panel::bottom("timeline").resizable(false).exact_size(height).frame(style);
         let area = panel.show(ui, |ui| self.timeline_panel(ui, frame)).response.rect;
+        if !self.is_list_active() {
+            mark_active(ui, area);
+        }
         let edge = Rect::from_center_size(area.center_top(), vec2(area.width(), GRIP));
         let grip = grip(ui, edge, "時間軸的高度").on_hover_text("上下拖曳可調整時間軸與預覽的高度");
         if let Some(pointer) = grip.interact_pointer_pos().filter(|_| grip.dragged()) {

@@ -7,7 +7,7 @@ impl App {
     pub(super) fn edit_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("編輯", |ui| {
             let named = |action: &str, name: Option<&str>| name.map_or(action.into(), |name| format!("{action}：{name}"));
-            let (undo, redo) = (self.history.undo_name(), self.history.redo_name());
+            let (undo, redo) = (self.history.undo_name(&self.document), self.history.redo_name(&self.document));
             let some = !self.document.items.is_empty();
             let mut item = |enabled: bool, text: String, key: &str| {
                 ui.add_enabled(enabled, Button::new(text).shortcut_text(key)).clicked()

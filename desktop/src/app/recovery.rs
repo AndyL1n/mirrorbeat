@@ -4,7 +4,7 @@
 
 use super::{
     project::{human, is_project},
-    App,
+    takes_key, App,
 };
 use crate::{
     model::Document,
@@ -301,7 +301,7 @@ impl App {
             Later,
         }
         let mut answer = None;
-        egui::Modal::new(egui::Id::unique("recovery")).show(&self.context.clone(), |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("recovery")).show(&self.context.clone(), |ui| {
             ui.set_width(420.0);
             ui.heading("還原上次的內容");
             ui.label("上次沒有正常結束，留有一份還沒存檔的自動備份：");
@@ -310,19 +310,23 @@ impl App {
             ui.weak(time.to_string());
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let pressed = |key| ui.input(|input| input.key_pressed(key));
-                let (enter, escape) = (pressed(Key::Enter), pressed(Key::Escape));
-                if ui.button(RichText::new("還原").strong()).clicked() || enter {
+                if ui.button(RichText::new("還原").strong()).clicked() {
                     answer = Some(Answer::Restore);
                 }
                 if ui.button("捨棄").on_hover_text("刪掉這份備份，不能再還原").clicked() {
                     answer = Some(Answer::Discard);
                 }
-                if ui.button("稍後再說").clicked() || escape {
+                if ui.button("稍後再說").clicked() {
                     answer = Some(Answer::Later);
                 }
             });
         });
+        // 點在外面不算回答，所以不用 should_close。
+        for (key, choice) in [(Key::Enter, Answer::Restore), (Key::Escape, Answer::Later)] {
+            if takes_key(&modal, key) {
+                answer = answer.or(Some(choice));
+            }
+        }
         let Some(answer) = answer else {
             return;
         };
