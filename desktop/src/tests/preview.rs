@@ -56,7 +56,7 @@ fn cover(window: &mut Window, at: f64, length: f64) -> u64 {
     let document = window.state_mut().document_mut();
     let media = document.items[0].media.clone();
     let path = media.path.to_path_buf();
-    let layer = Layer { path, name: "子畫面".into(), footage: None, track: 0, at, length, x: 0.5, y: 0.5, width: 0.3 };
+    let layer = Layer { path, name: "子畫面".into(), footage: None, track: 0, at, length, x: 0.5, y: 0.5, width: 0.3, origin: None };
     let cover = Cover::new(media, layer);
     let id = cover.id;
     document.covers.push(cover);

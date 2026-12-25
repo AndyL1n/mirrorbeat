@@ -4,6 +4,7 @@
 //! 第 1 到 4 版（Python 版存的）照樣打得開：唯一的音樂和標題各變成軌道上的一段。
 //! 第 7 版的轉場有自己的開關；更早的沒有，由當時共用的開關與種類推出來。影片的原聲也分成靜音與音量，
 //! 更早的把音量 0 當作靜音。
+//! 第 8 版的子畫面記得原本在主畫面上的主體圓與長度；更早的沒有記，放回主畫面時就借用同一個素材的主體圓。
 //!
 //! 專案檔可能是別人給的，裡面的路徑和數值都檢查過才使用。存檔時把素材原檔逐位元組複製到
 //! 旁邊的 `<專案名>_assets` 資料夾，原始檔案之後搬走或刪掉，專案仍然開得起來。
@@ -33,7 +34,7 @@ use std::{
 
 pub const EXTENSION: &str = "mbproj";
 const FORMAT: &str = "mirror-beat-edit";
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 /// 一個片段最多停幾拍。介面與讀檔用同一個上限，存下來的才不會在重新開啟時變少。
 pub const MAX_HOLD: u32 = 9999;
 /// 音量最多放大到幾倍，介面與讀檔共用。
@@ -160,6 +161,17 @@ impl Shot {
     }
 }
 
+/// 子畫面原本在主畫面上的樣子，放回去時照著還原。裁切在子畫面上還會再改，以 [`Layer::footage`] 為準。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Origin {
+    pub found: Option<Found>,
+    pub whole: bool,
+    pub hold: u32,
+    pub seconds: Option<f64>,
+    /// 疊上來時放幾秒；和子畫面現在的長度不同，就是之後又裁過。
+    pub length: f64,
+}
+
 /// 疊在主畫面上面的照片或影片，可以放在任何時間。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
@@ -175,6 +187,8 @@ pub struct Layer {
     pub x: f64,
     pub y: f64,
     pub width: f64,
+    /// 從主畫面疊上來的才有。
+    pub origin: Option<Origin>,
 }
 
 /// 一首歌的拍點。
@@ -558,65 +572,101 @@ impl Footage {
     }
 }
 
+/// 主體圓；不合理就當作沒偵測過。
+fn found(value: &Value) -> Option<Found> {
+    let part = |key: &str| number(&value[key], -1e6, 1e6);
+    let circle = Circle { x: part("cx")?, y: part("cy")?, radius: part("r").filter(|&radius| radius >= 1.0)? };
+    let methods = [Method::Clicked, Method::Manual];
+    Some(Found {
+        circle,
+        method: methods.into_iter().find(|method| value["method"] == method.name()).unwrap_or(Method::Scored),
+        confidence: number(&value["conf"], 0.0, 1.0).unwrap_or(0.0),
+    })
+}
+
+/// 片段在主畫面上停幾拍；0 是沒有指定。
+fn hold(value: &Value) -> u32 {
+    whole(&value["beats"], 0, MAX_HOLD).unwrap_or(0)
+}
+
+/// 片段在主畫面上直接指定的秒數。
+fn seconds(value: &Value) -> Option<f64> {
+    number(&value["secs"], 0.05, 86400.0)
+}
+
+/// 主體圓、停留多久與要不要整張放進畫面，主畫面的片段和子畫面記著的都這樣寫。
+fn describe_stay(found: Option<Found>, hold: u32, seconds: Option<f64>, whole: bool) -> Value {
+    let circle = found.map(|found| found.circle);
+    json!({
+        "cx": circle.map(|circle| circle.x),
+        "cy": circle.map(|circle| circle.y),
+        "r": circle.map(|circle| circle.radius),
+        "method": found.map_or("", |found| found.method.name()),
+        "conf": found.map_or(0.0, |found| found.confidence),
+        "beats": (hold > 0).then_some(hold),
+        "secs": seconds,
+        "whole": whole,
+    })
+}
+
 impl Shot {
     fn read(value: &Value, path: PathBuf) -> Self {
-        let part = |key: &str| number(&value[key], -1e6, 1e6);
-        let circle = match (part("cx"), part("cy"), part("r")) {
-            // 圓不合理就當作沒偵測過。
-            (Some(x), Some(y), Some(radius)) if radius >= 1.0 => Some(Circle { x, y, radius }),
-            _ => None,
-        };
         Self {
             name: named(&value["name"], &path),
             footage: video::is_video(&path).then(|| Footage::read(&value["video"])),
             path,
-            found: circle.map(|circle| Found {
-                circle,
-                method: [Method::Clicked, Method::Manual]
-                    .into_iter()
-                    .find(|method| value["method"] == method.name())
-                    .unwrap_or(Method::Scored),
-                confidence: number(&value["conf"], 0.0, 1.0).unwrap_or(0.0),
-            }),
-            hold: whole(&value["beats"], 0, MAX_HOLD).unwrap_or(0),
-            seconds: number(&value["secs"], 0.05, 86400.0),
+            found: found(value),
+            hold: hold(value),
+            seconds: seconds(value),
             whole: flag(&value["whole"], false),
             skip: flag(&value["skip"], false),
         }
     }
 
     fn describe(&self) -> Value {
-        let circle = self.found.map(|found| found.circle);
-        json!({
-            "path": self.path.to_string_lossy(),
-            "name": self.name,
-            "cx": circle.map(|circle| circle.x),
-            "cy": circle.map(|circle| circle.y),
-            "r": circle.map(|circle| circle.radius),
-            "method": self.found.map_or("", |found| found.method.name()),
-            "conf": self.found.map_or(0.0, |found| found.confidence),
-            "beats": (self.hold > 0).then_some(self.hold),
-            "secs": self.seconds,
-            "whole": self.whole,
-            "skip": self.skip,
-            "video": self.footage.as_ref().map(Footage::describe),
+        let mut value = describe_stay(self.found, self.hold, self.seconds, self.whole);
+        value["path"] = json!(self.path.to_string_lossy());
+        value["name"] = json!(self.name);
+        value["skip"] = json!(self.skip);
+        value["video"] = json!(self.footage.as_ref().map(Footage::describe));
+        value
+    }
+}
+
+impl Origin {
+    /// length 是子畫面現在的長度；沒有記下疊上來時放多久，就當作沒有再裁過。
+    fn read(value: &Value, length: f64) -> Option<Self> {
+        value.is_object().then(|| Self {
+            found: found(value),
+            whole: flag(&value["whole"], false),
+            hold: hold(value),
+            seconds: seconds(value),
+            length: number(&value["length"], 0.05, 86400.0).unwrap_or(length),
         })
+    }
+
+    fn describe(&self) -> Value {
+        let mut value = describe_stay(self.found, self.hold, self.seconds, self.whole);
+        value["length"] = json!(self.length);
+        value
     }
 }
 
 impl Layer {
     fn read(value: &Value, path: PathBuf) -> Self {
         let place = |key: &str| number(&value[key], -2.0, 3.0).unwrap_or(0.5);
+        let length = number(&value["length"], 0.05, 86400.0).unwrap_or(2.0);
         Self {
             name: named(&value["name"], &path),
             footage: video::is_video(&path).then(|| Footage::read(&value["video"])),
             path,
             track: whole(&value["track"], 0, 99).unwrap_or(0),
             at: second(&value["at"]).unwrap_or(0.0),
-            length: number(&value["length"], 0.05, 86400.0).unwrap_or(2.0),
+            length,
             x: place("x"),
             y: place("y"),
             width: number(&value["w"], 0.01, 10.0).unwrap_or(0.6),
+            origin: Origin::read(&value["main"], length),
         }
     }
 
@@ -631,6 +681,7 @@ impl Layer {
             "x": self.x,
             "y": self.y,
             "w": self.width,
+            "main": self.origin.as_ref().map(Origin::describe),
         })
     }
 }
@@ -1262,6 +1313,14 @@ mod tests {
             pulse: Some(Pulse { bpm: 121.5, beats: Arc::new(vec![0.1, 0.6, 1.1]), covers: (0.0, 200.0) }),
             ..Sound::new("歌：1/2".into(), song.clone(), range)
         };
+        let circle = Circle { x: 40.5, y: 30.25, radius: 12.5 };
+        let origin = Origin {
+            found: Some(Found { circle, method: Method::Manual, confidence: 1.0 }),
+            whole: true,
+            hold: 3,
+            seconds: Some(1.75),
+            length: 2.5,
+        };
         let mut project = Project {
             shots: vec![
                 Shot { hold: 3, whole: true, ..shot(&photo) },
@@ -1278,6 +1337,7 @@ mod tests {
                 x: 0.25,
                 y: 0.75,
                 width: 0.4,
+                origin: Some(origin),
             }],
             sounds: vec![
                 Sound { volume: 0.5, fade_on: true, fade: (1.0, 2.0), ..sound(0.0, (0.0, 30.0)) },
@@ -1397,7 +1457,59 @@ mod tests {
         (effects.transition_on, effects.transition) = (true, Transition::Fade);
         Session::default().save(&project, &path).unwrap();
         assert_eq!(load(&path).unwrap().project, project);
-        assert_eq!(read(&path).unwrap()["version"], 7);
+        assert_eq!(read(&path).unwrap()["version"], VERSION);
+    }
+
+    #[test]
+    fn covers_remember_their_place_on_the_main_track_since_version_8() {
+        let folder = Folder::new("origin");
+        folder.file("a.mp4", "x");
+        let path = folder.0.join("x.mbproj");
+        let open = |version: u32, main: Option<Value>| {
+            let mut layer = json!({ "rel": "a.mp4", "length": 1.5, "video": { "start": 0.5, "length": 4.0 } });
+            if let Some(main) = main {
+                layer["main"] = main;
+            }
+            let data = json!({ "format": FORMAT, "version": version, "layers": [layer] });
+            fs::write(&path, data.to_string()).unwrap();
+            let layer = load(&path).unwrap().project.layers.remove(0);
+            assert_eq!((layer.length, layer.footage.unwrap().start), (1.5, 0.5));
+            layer.origin
+        };
+        // 更早的版本沒有記，一開始就是子畫面的也沒有。
+        for version in 1..=7 {
+            assert_eq!(open(version, None), None, "第 {version} 版");
+        }
+        for main in [Value::Null, json!(3), json!("x"), json!([1])] {
+            assert_eq!(open(8, Some(main)), None);
+        }
+
+        let plain = Origin { found: None, whole: false, hold: 0, seconds: None, length: 1.5 };
+        assert_eq!(open(8, Some(json!({}))), Some(plain));
+        let wrong = json!({
+            "cx": "x", "cy": 1.0, "r": 5.0, "beats": [], "secs": "x", "whole": 1, "length": null,
+        });
+        assert_eq!(open(8, Some(wrong)), Some(plain));
+        assert_eq!(open(8, Some(json!({ "cx": 1.0, "cy": 1.0, "r": 0.5 }))), Some(plain), "圓不合理");
+
+        // 不合理的數值夾在和主畫面片段相同的範圍內。
+        let huge = json!({
+            "cx": 1e30, "cy": -1e30, "r": 1e30, "conf": 9.0, "method": "manual",
+            "beats": 1e30, "secs": -5.0, "whole": true, "length": 1e30,
+        });
+        let circle = Circle { x: 1e6, y: -1e6, radius: 1e6 };
+        let limits = Origin {
+            found: Some(Found { circle, method: Method::Manual, confidence: 1.0 }),
+            whole: true,
+            hold: MAX_HOLD,
+            seconds: Some(0.05),
+            length: 86400.0,
+        };
+        assert_eq!(open(8, Some(huge)), Some(limits));
+
+        let data = json!({ "format": FORMAT, "version": VERSION + 1 });
+        fs::write(&path, data.to_string()).unwrap();
+        assert!(load(&path).unwrap_err().contains("較新的版本"));
     }
 
     #[test]

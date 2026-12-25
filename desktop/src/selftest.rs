@@ -439,6 +439,7 @@ fn project(bench: &Bench) -> Result<Value, String> {
             x: 0.75,
             y: 0.25,
             width: 0.4,
+            origin: None,
         }],
         sounds: vec![Sound {
             length: Some(3.0),
@@ -509,6 +510,7 @@ fn sample_job(bench: &Bench) -> Result<Job, String> {
             x: 0.5,
             y: 0.8,
             width: 0.3,
+            origin: None,
         }],
         canvas: CANVAS,
         target: None,

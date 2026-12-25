@@ -305,7 +305,7 @@ fn the_original_size_explains_why_it_is_off() {
 fn overlay(document: &mut Document, track: u32, at: f64, footage: Option<Footage>) -> u64 {
     let media = document.items[0].media.clone();
     let (path, name) = (media.path.to_path_buf(), media.name.clone());
-    let cover = Cover::new(media, Layer { path, name, footage, track, at, length: 1.0, x: 0.3, y: 0.4, width: 0.3 });
+    let cover = Cover::new(media, Layer { path, name, footage, track, at, length: 1.0, x: 0.3, y: 0.4, width: 0.3, origin: None });
     let id = cover.id;
     document.covers.push(cover);
     id

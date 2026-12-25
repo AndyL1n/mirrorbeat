@@ -233,6 +233,7 @@ mod tests {
             x: 0.5,
             y: 0.5,
             width: 0.5,
+            origin: None,
         };
         // 靜音的與影片結束之後才開始的都不算。
         project.layers = vec![layer(1.0, 0.25, 1), layer(0.0, 0.25, 0), layer(1.0, 1.5, 0)];

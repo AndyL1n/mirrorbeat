@@ -141,6 +141,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Ctrl`+dragging a clip that was not selected copies that clip, not the earlier selection.
 - Moving a clip between the main track and the picture-in-picture track keeps its trimming, its circle and whether it is fitted
   whole, and `Ctrl` keeps both in either direction. The outline shown while dragging is where the clip lands.
+- A picture-in-picture also keeps the circle and the length it had on the main track after the project is saved and opened again.
+  This raises the project format to version 8: older projects open as before, but earlier versions of MirrorBeat cannot open
+  projects saved by this one.
 - Trimming can no longer go past the end of a video, and trimming a video during the intro follows the beats.
 - Titles without an end no longer snap to an end that does not exist.
 - Fades are never longer than the music that is left after trimming or splitting, and their handles no longer cover the name.
@@ -254,6 +257,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 把片段拖到「需檢查」的清單，不會再移到錯的位置；「清空主畫面」會清掉全部，不是只有列出來的；看完最後一個按 `F4` 會說明都看完了。
 - 按住 `Ctrl` 拖曳沒有選取的片段時，複製的是那一段，不是原本選取的。
 - 片段在主畫面和子畫面之間搬動時，會保留裁切、主體的圓和「整張放進畫面」，兩個方向按住 `Ctrl` 都會兩邊保留。拖曳時的外框就是放下的位置。
+- 子畫面原本在主畫面上的主體圓與長度會存進專案檔，重新開啟後再放回主畫面也不會不見。專案格式因此升到第 8 版：舊專案照常開啟，
+  更早的 MirrorBeat 打不開這個版本存的專案。
 - 裁切不會再超過影片的結尾，前奏中的影片也會照拍子裁切。
 - 沒有結束時間的標題，不會再吸到不存在的終點。
 - 修剪或分割音樂之後，淡入淡出不會比剩下的還長，圓點也不會再蓋住名稱。
