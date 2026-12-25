@@ -30,7 +30,7 @@ members = ["desktop"]
 
 # 版本號只寫在這裡；執行檔的內容資訊、--version、自檢報告與壓縮檔名都從這裡來。
 [workspace.package]
-version = "0.1.0"
+version = "2.0.0"
 
 [profile.release]
 strip = true

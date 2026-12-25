@@ -57,7 +57,7 @@ impl App {
             });
             egui::Sides::new().show(
                 ui,
-                |ui| ui.weak(format!("MirrorBeat Rust 測試版 {}", env!("CARGO_PKG_VERSION"))),
+                |ui| ui.weak(format!("MirrorBeat {}", env!("CARGO_PKG_VERSION"))),
                 |ui| close = ui.button("完成").clicked(),
             );
         });

@@ -27,7 +27,7 @@ use std::{
 };
 
 const HELP: &str = "\
-MirrorBeat Rust 排程工具
+MirrorBeat 命令列工具
 
 用法
   mirrorbeat plan beats <音樂秒數> <照片張數> <拍點逗號清單> [--offset 拍數] [--fit] [共用選項]
