@@ -473,7 +473,7 @@ mod tests {
     fn a_song_that_was_split_sounds_the_same() {
         let song = noise(9.0, 32_767, 5);
         let uncut = whole(&mix(&[part(&song, 1.234_567, 0.777_777, 6.0)], 7.0));
-        let cut = [2.345_678_9, 3.456_789_1];
+        let cut = [2.345_671_7, 3.456_789_1]; // 第一刀換成格時，兩邊的四捨五入剛好差一格。
         let pieces = [
             part(&song, 1.234_567 + cut[1], 0.777_777 + cut[1], 6.0 - cut[1]),
             part(&song, 1.234_567, 0.777_777, cut[0]),
