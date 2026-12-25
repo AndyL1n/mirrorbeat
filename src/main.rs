@@ -277,7 +277,7 @@ fn leftovers(args: &[String], mut output: impl Write) -> Result<(), String> {
         return Err("leftovers 需要暫存資料夾與備份資料夾".into());
     };
     let places = Places {
-        temporary: temporary.into(),
+        temporary: files::full_path(Path::new(temporary)),
         backups: Some(backups.into()),
         session: PathBuf::new(),
     };
@@ -303,9 +303,10 @@ fn restore_backup(args: &[String], output: impl Write) -> Result<(), String> {
     let [temporary, backups, target] = args else {
         return Err("restore-backup 需要暫存資料夾、備份資料夾與新的專案檔".into());
     };
-    let session = Session::start(Path::new(temporary));
+    let temporary = files::full_path(Path::new(temporary));
+    let session = Session::start(&temporary);
     let places = Places {
-        temporary: temporary.into(),
+        temporary,
         backups: Some(backups.into()),
         session: session.folder().into(),
     };
@@ -325,7 +326,7 @@ fn hold_session(args: &[String], mut output: impl Write) -> Result<(), String> {
         [temporary, project, backups] => (temporary, Some((project, backups))),
         _ => return Err("hold-session 需要暫存資料夾，或是再加上專案檔與備份資料夾".into()),
     };
-    let session = Session::start(Path::new(temporary));
+    let session = Session::start(&files::full_path(Path::new(temporary)));
     let mut saver = None;
     if let Some((path, backups)) = work {
         let path = std::path::absolute(path).map_err(|error| error.to_string())?;
@@ -441,7 +442,7 @@ fn library_clip(args: &[String]) -> Result<String, String> {
     let (ffmpeg, library) = (Path::new(ffmpeg), Library::new(folder.into()));
     let range = (parse(Some(start), "起點秒數")?, parse(Some(end), "終點秒數")?);
     let track = library.track(id).ok_or("素材庫裡沒有這首歌")?;
-    let session = Session::start(&env::temp_dir()); // 中途被結束時，下次開啟桌面版會清掉剪到一半的片段。
+    let session = Session::start(&housekeeping::temporary()); // 中途被結束時，下次開啟桌面版會清掉剪到一半的片段。
     let wave = session.folder().join("clip.wav");
     extract(ffmpeg, &library.source(&track), range, &wave, &AtomicBool::new(false))?;
     let clip = library.save_clip(id, range, &wave, name.unwrap_or_default(), replace)?;
@@ -566,7 +567,7 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
         .map_err(|error| error.to_string());
     }
     if command == "render-stills" {
-        let _session = Session::start(&env::temp_dir()); // 中途被結束時，下次開啟桌面版會清掉寫到一半的影片。
+        let _session = Session::start(&housekeeping::temporary()); // 中途被結束時，下次開啟桌面版會清掉寫到一半的影片。
         return render_stills(rest);
     }
     if command == "analyse-wave" {
@@ -641,7 +642,7 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
         let [ffmpeg, input, output, width, height, fps] = rest else {
             return Err("encode-raw 需要 FFmpeg 路徑、畫格檔、輸出路徑、寬、高與 fps".into());
         };
-        let _session = Session::start(&env::temp_dir());
+        let _session = Session::start(&housekeeping::temporary());
         return encode_raw(
             Path::new(ffmpeg),
             Path::new(input),

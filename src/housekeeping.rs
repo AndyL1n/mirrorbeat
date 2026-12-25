@@ -49,6 +49,12 @@ const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// 系統的暫存資料夾。使用者名稱較長時，Windows 給的是縮短的寫法（例如 RUNNER~1），專案檔和備份記的
+/// 卻是完整的路徑；先換成一樣的，才認得出哪些檔案在暫存裡。
+pub fn temporary() -> PathBuf {
+    files::full_path(&std::env::temp_dir())
+}
+
 /// 不會重複的代號。RandomState 的種子取自系統的亂數，不必為此多帶一個套件。
 fn identifier() -> String {
     let half = || RandomState::new().build_hasher().finish();

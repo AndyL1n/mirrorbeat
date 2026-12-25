@@ -1,6 +1,6 @@
 //! 這台電腦的偏好設定。和作品無關，所以不存進專案檔。
 
-use mirrorbeat::files;
+use mirrorbeat::{files, housekeeping};
 use serde_json::{json, Value};
 use std::{env, fs, path::PathBuf};
 
@@ -60,7 +60,7 @@ impl Settings {
             library_open: flag("library_open", true),
             library_width: length("library_w", 380.0),
             preview_height: length("preview_h", 0.0),
-            temporary: env::temp_dir(),
+            temporary: housekeeping::temporary(),
             folder,
         }
     }

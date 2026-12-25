@@ -3,6 +3,7 @@
 會真的強制結束行程來模擬當機。只用合成素材，暫存與備份都放在測試自己的資料夾。
 """
 
+import ctypes
 import json
 import os
 import random
@@ -23,8 +24,8 @@ import project as PR
 
 WIN = os.name == "nt"
 PROGRAM = ROOT / "target" / "release" / ("mirrorbeat.exe" if WIN else "mirrorbeat")
-TMP = Path(tempfile.mkdtemp(prefix="mb_test_"))
-root, backups = TMP / "temp", TMP / "recovery"
+TMP = Path(tempfile.mkdtemp(prefix="mb_test_")).resolve()       # 專案檔記的是完整路徑，展開縮短的名稱才比得起來
+root, backups = TMP / "temp folder", TMP / "recovery"
 work = root / HK.WORK
 root.mkdir()
 HK.temp_root = HK.P.private_temp = lambda: root
@@ -39,6 +40,15 @@ def run(*args, ok=True):
 
 def rust_finds(place=root):
     return {Path(line.split("\t")[1]) for line in run("leftovers", place, backups)}
+
+
+def shortened(path):
+    """Windows 縮短過的寫法，例如 TEMPFO~1。使用者名稱較長時，系統給的暫存資料夾就是這樣。"""
+    if not WIN:
+        return path
+    text = ctypes.create_unicode_buffer(1000)
+    assert ctypes.windll.kernel32.GetShortPathNameW(str(path), text, 1000)
+    return Path(text.value)
 
 
 def rust_cleans():
@@ -201,6 +211,7 @@ python, python_folder = start_python("_MEIthree", data)
 alive, alive_folder = start_python("_MEIfour", data)
 kill(python)
 assert rust_finds() == {root / "_MEIthree", python_folder} == python_finds()
+assert rust_finds(shortened(root)) == rust_finds(), "暫存資料夾是縮短的寫法時，結果也要一樣"
 count, size = rust_cleans()
 assert count == 2 and size >= 105000, (count, size)
 assert not (TMP / "_MEIthree.123.part.mp4").exists() and (TMP / "_MEIfour.123.part.mp4").exists()

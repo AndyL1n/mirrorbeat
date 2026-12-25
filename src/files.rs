@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -71,6 +71,19 @@ pub fn copy(source: &Path, target: &Path, cancel: &AtomicBool) -> Result<u64, St
     result
 }
 
+/// 完整的路徑：展開縮短的名稱（例如 RUNNER~1）與連結，大小寫也和磁碟上的一致。找不到時維持原樣。
+pub fn full_path(path: &Path) -> PathBuf {
+    let Ok(full) = path.canonicalize() else {
+        return path.to_owned();
+    };
+    if !cfg!(windows) {
+        return full;
+    }
+    // Windows 會加上 \\?\ 前綴，其他程式不一定看得懂。網路位置拿掉前綴就不對了，所以維持原樣。
+    let plain = full.to_str().and_then(|text| text.strip_prefix(r"\\?\"));
+    plain.filter(|text| text.as_bytes().get(1) == Some(&b':')).map_or_else(|| path.to_owned(), PathBuf::from)
+}
+
 /// 兩個檔案的內容是否完全相同。讀不到就當作不同。
 pub fn same_content(first: &Path, second: &Path, cancel: &AtomicBool) -> bool {
     let compare = || -> io::Result<bool> {
@@ -93,4 +106,27 @@ pub fn same_content(first: &Path, second: &Path, cancel: &AtomicBool) -> bool {
         }
     };
     compare().unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn shortened_names_are_expanded() {
+        use std::{env, os::windows::process::CommandExt, process::Command};
+        let folder = full_path(&env::temp_dir()).join(format!("mirrorbeat full path {}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let shell = Path::new(&env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");
+        let command = format!("/d /c for %I in (\"{}\") do @echo %~sI", folder.display());
+        let output = Command::new(shell).raw_arg(command).output().unwrap();
+        // 磁碟可以停用縮短的名稱，這時拿到的就是原本的路徑；使用者名稱不是英文時可能讀不出來。
+        let short = String::from_utf8(output.stdout).map_or_else(|_| folder.clone(), |text| text.trim().into());
+        let upper = PathBuf::from(folder.to_str().unwrap().to_ascii_uppercase());
+        let expanded = [&short, &upper, &folder].map(|path| full_path(path));
+        fs::remove_dir(&folder).unwrap();
+        assert!(expanded.iter().all(|path| *path == folder), "{expanded:?}，縮短的寫法是 {}", short.display());
+        assert_eq!(full_path(&folder), folder, "找不到的路徑維持原樣");
+    }
 }
