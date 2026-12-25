@@ -2,7 +2,7 @@
 //!
 //! 停著的時候右邊是沒有效果的畫面，方便調整位置；播放或拉動播放頭時和輸出的一模一樣。
 
-use super::{layout, wheel, App, Pick};
+use super::{inspector::Tab, layout, wheel, App, Pick};
 use crate::{
     frames::{self, Frames, View, Want},
     model::{Cover, Item, Media},
@@ -759,11 +759,18 @@ impl App {
         if response.clicked() || response.drag_started() {
             if let Some(origin) = ui.input(|input| input.pointer.press_origin().or(input.pointer.interact_pos())) {
                 let grab = find(origin);
+                let before = self.pick;
                 self.pick = match grab {
                     Some(Grab::Cover(id, _) | Grab::CoverSize(id)) => Some(Pick::Layer(id)),
                     Some(Grab::Text(Kind::Title(index), _)) => Some(Pick::Title(index)),
                     _ => None,
                 };
+                if self.pick.is_some() || self.pick != before {
+                    self.follow_pick(); // 本來就沒有選取時不換頁，才能一邊調主體一邊看「畫面」分頁。
+                }
+                if matches!(grab, Some(Grab::Text(Kind::Date, _))) {
+                    self.tab = Tab::Text;
+                }
                 self.viewer.grab = grab.filter(|_| response.drag_started());
             }
         }

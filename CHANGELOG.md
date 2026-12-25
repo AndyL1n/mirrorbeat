@@ -54,6 +54,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The scale shown on the result is orange when the subject is made smaller, as in the 「畫面」 page, instead of when it is enlarged. 「依原圖解析度」 no longer makes a canvas below 64 pixels and says that the canvas can also get smaller, and 「原始大小 100%」 explains why it cannot be used.
 - Typing the start or length of an overlay or a song no longer puts it on top of another one: it moves to a free track, as it does on the timeline. Overlays have separate 「置中 X」 and 「置中 Y」 buttons, and overlay videos show where they start and how long the original is.
 - The number and the switch of a title were both called 「顯示」; they are now 「顯示時間」 and 「顯示這個標題」, and a title cannot be shorter than 0.05 seconds.
+- The panel also switches to the right page when a title, the date or an overlay is clicked on the result, and when photos are selected with the keyboard, F3, F4 or Ctrl+A.
 
 ### 繁體中文
 
@@ -94,6 +95,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 成品上的縮放比例改成主體被縮小時才顯示橘色，和「畫面」分頁一致，不再是放大時。「依原圖解析度」不會再算出小於 64 像素的畫布，也說明畫布可能變小；「原始大小 100%」不能用時會說明原因。
 - 在面板輸入子畫面或音樂的開始、長度時，不會再和同一軌的其他片段疊在一起，會像在時間軸上一樣換到空著的軌道。子畫面的「置中」拆成「置中 X」和「置中 Y」，影片子畫面可以調整從影片的第幾秒開始，並顯示整支的長度。
 - 標題的秒數和開關原本都叫「顯示」，現在分別是「顯示時間」和「顯示這個標題」；標題最短 0.05 秒。
+- 在成品預覽上點標題、日期或子畫面，以及用方向鍵、F3、F4 或 Ctrl+A 選取照片時，屬性面板也會換到對應的分頁。
 
 ## [2.0.1] - 2026-12-25
 

@@ -393,3 +393,47 @@ fn a_title_is_never_too_short_to_see() {
     settle(&mut window);
     assert!(!window.state().document().setup.texts.titles[0].style.on);
 }
+
+#[test]
+fn the_page_follows_what_is_picked_on_the_preview_and_by_key() {
+    let folder = Folder::new("pages");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    let texts = &mut window.state_mut().document_mut().setup.texts;
+    texts.titles.push(Title { text: "標題".into(), ..Title::default() });
+    let (x, y) = (texts.titles[0].style.x as f32, texts.titles[0].style.y as f32);
+    settle(&mut window);
+    let page = |window: &mut Window, name: &str| {
+        window.get_by_role_and_label(Role::Tab, name).click();
+        settle(window);
+    };
+    let (text, clip) = ("＋ 加入標題", "主體定位");
+    page(&mut window, "剪輯");
+    assert!(window.query_by_label(clip).is_some() && window.query_by_label(text).is_none());
+    // 在成品上點標題，就換到有它的設定的那一頁；再點主體就換回來。
+    let area = window.state().output_area();
+    let place = area.min + vec2(x, y) * area.size();
+    drag(&mut window, place, place);
+    settle(&mut window);
+    assert!(window.query_by_label(text).is_some());
+    let center = window.state().output_center();
+    drag(&mut window, center, center);
+    settle(&mut window);
+    assert!(window.query_by_label(clip).is_some());
+    // 跳到下一張需檢查的照片也一樣；全選也是。
+    window.state_mut().document_mut().items[2].shot.found.as_mut().unwrap().confidence = 0.0;
+    page(&mut window, "文字");
+    window.key_press(Key::F3);
+    settle(&mut window);
+    assert_eq!(window.state().chosen().0, 2);
+    assert!(window.query_by_label(clip).is_some());
+    page(&mut window, "音樂");
+    press(&mut window, Key::A);
+    settle(&mut window);
+    assert!(window.query_by_label("選取的 4 個片段").is_some());
+    // 正在調整整支影片的畫面時，點主體不會跳走。
+    page(&mut window, "畫面");
+    drag(&mut window, center, center);
+    settle(&mut window);
+    assert!(window.query_by_label("置中 X").is_some());
+}
