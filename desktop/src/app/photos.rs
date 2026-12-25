@@ -245,6 +245,7 @@ impl App {
     pub(super) fn select_all(&mut self) {
         self.pick = None;
         self.selected = self.listed().into_iter().collect();
+        self.follow_pick();
     }
 
     /// 在片段上按下滑鼠。按住 Shift 是連續選取；Ctrl 等放開才切換。
@@ -333,7 +334,10 @@ impl App {
             .map(|step| (self.current + step) % count)
             .find(|&index| self.document.items[index].needs_review());
         match next {
-            Some(index) => self.select(index),
+            Some(index) => {
+                self.select(index);
+                self.follow_pick();
+            }
             None => self.status = "沒有需要檢查的片段".into(),
         }
         next.is_some()
@@ -424,6 +428,7 @@ impl App {
                 } else {
                     self.select(listed[place]);
                 }
+                self.follow_pick();
             }
         }
         if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A)) {
@@ -571,6 +576,7 @@ impl App {
         }
         if response.clicked() {
             self.click_item(index, modifiers);
+            self.follow_pick();
         }
         // 只列出一部分時看不出真正的前後順序，不給拖。
         if response.drag_started_by(PointerButton::Primary) && !self.review_only {

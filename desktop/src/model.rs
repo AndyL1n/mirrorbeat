@@ -6,7 +6,7 @@ use mirrorbeat::{
     job::Taken,
     overlay::Title,
     planner::Span,
-    project::{Layer, Project, Setup, Shot, Sound},
+    project::{Layer, Project, Setup, Shot, Sound, MAX_HOLD},
     score::{Rhythm, Score},
     video::Info,
 };
@@ -248,6 +248,15 @@ impl Document {
         })
     }
 
+    /// time 這時候照片跟著哪一首：先開始的那首還沒放完就聽它的，空檔則沿用前一首。
+    pub fn song_at(&self, time: f64) -> Option<&Song> {
+        let started = || self.songs.iter().filter(|song| song.sound.leads && song.sound.at <= time + 1e-6);
+        let playing = started().filter(|song| time < song.sound.end());
+        let playing = playing.min_by(|first, second| first.sound.at.total_cmp(&second.sound.at));
+        let before = || started().max_by(|first, second| first.sound.end().total_cmp(&second.sound.end()));
+        playing.or_else(before).or_else(|| self.main_song())
+    }
+
     /// 主要音樂的速度。
     pub fn bpm(&self) -> Option<f64> {
         self.main_song()?.sound.pulse.as_ref().map(|pulse| pulse.bpm)
@@ -280,11 +289,14 @@ impl Document {
         self.active().map(next).collect()
     }
 
-    /// 由 BPM 與每張幾拍推出固定節奏的每張秒數。
+    /// 由 BPM 與每張幾拍推出的每張秒數；沒有分析過的音樂就算不出來。
+    pub fn beat_step(&self) -> Option<f64> {
+        self.bpm().map(|bpm| self.step_for(bpm))
+    }
+
+    /// 每張的秒數改成照 BPM 算。
     pub fn sync_step(&mut self) {
-        if let Some(bpm) = self.bpm() {
-            self.setup.step = self.step_for(bpm);
-        }
+        self.setup.step = self.beat_step().unwrap_or(self.setup.step);
     }
 
     fn step_for(&self, bpm: f64) -> f64 {
@@ -299,19 +311,21 @@ impl Document {
         }
     }
 
-    /// 每個片段都固定成現在的拍數。「鋪滿整首」時改了其中一個，其他的才不會跟著變。
-    pub fn fix_holds(&mut self, plan: &Plan) {
-        if !self.setup.fit || self.setup.uniform {
-            return;
+    /// 每個片段都固定成現在的拍數。「鋪滿整首」時改了其中一個，其他的才不會跟著變。回傳有沒有取消鋪滿。
+    pub fn fix_holds(&mut self, plan: &Plan) -> bool {
+        // 沒有拍點可以跟時本來就沒有鋪滿，以後加了音樂再鋪。
+        if !self.setup.fit || self.setup.uniform || !plan.score.follows {
+            return false;
         }
         let holds = plan.score.holds();
         for ((index, _, used), hold) in plan.places().zip(holds) {
             let shot = &mut self.items[index].shot;
             if used && shot.seconds.is_none() {
-                shot.hold = hold;
+                shot.hold = hold.min(MAX_HOLD);
             }
         }
         self.setup.fit = false;
+        true
     }
 
     // ------------------------------------------------------------ 畫面
@@ -323,9 +337,11 @@ impl Document {
     }
 
     /// 維持構圖，讓主體最大的那張剛好 100% 的畫布；沒有任何一張會被縮小。
+    /// 主體很小時最短邊停在 MIN_SIDE，這時主體會比 100% 大一點。
     pub fn native_canvas(&self) -> Option<Size> {
         let largest = self.active().filter_map(Item::subject).map(|subject| subject.radius).fold(0.0, f64::max);
-        let scale = largest / self.target_pixels().radius;
+        let shortest = f64::from(self.setup.canvas.width.min(self.setup.canvas.height));
+        let scale = (largest / self.target_pixels().radius).max(f64::from(MIN_SIDE) / shortest);
         let side = |length: u32| (f64::from(length) * scale / 2.0).ceil() as u32 * 2;
         (largest > 0.0).then(|| Size {
             width: side(self.setup.canvas.width),
@@ -401,6 +417,9 @@ fn free(taken: impl Iterator<Item = (u32, f64, f64)>, wanted: u32, start: f64, e
     (wanted..).find(|track| !busy.contains(track)).unwrap_or(wanted)
 }
 
+/// 輸出畫布最短的邊長。
+pub const MIN_SIDE: u32 = 64;
+
 /// 復原紀錄。停手一段時間後的樣子才算一步，所以一次拖曳就是一步。
 pub struct History {
     undo: Vec<Document>,
@@ -435,6 +454,11 @@ impl History {
     pub fn files(&self) -> HashSet<PathBuf> {
         let states = self.undo.iter().chain(&self.redo).chain([&self.settled]);
         states.flat_map(Document::files).cloned().collect()
+    }
+
+    /// 上一次停下來的樣子，也就是正在進行的這次編輯之前。
+    pub fn settled(&self) -> &Document {
+        &self.settled
     }
 
     /// 這個樣子已經停下來，算完成一步。
@@ -581,8 +605,10 @@ fn describe(before: &Document, after: &Document) -> &'static str {
         "成品中的主體位置與大小"
     } else if old.texts != new.texts {
         "文字"
-    } else if (old.effects, old.fade_on, old.fade) != (new.effects, new.fade_on, new.fade) {
-        "節拍效果與音樂淡化"
+    } else if old.effects != new.effects {
+        "節拍效果與轉場"
+    } else if (old.fade_on, old.fade) != (new.fade_on, new.fade) {
+        "音樂淡入淡出"
     } else if (old.canvas, old.fill, old.fps, old.crf) != (new.canvas, new.fill, new.fps, new.crf) {
         "輸出設定"
     } else {

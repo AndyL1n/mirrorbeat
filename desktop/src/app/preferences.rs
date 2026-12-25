@@ -29,7 +29,7 @@ impl App {
                     ui.checkbox(&mut self.settings.bundle, "存檔時把照片、影片與音樂一起複製到專案旁邊");
                     ui.weak("打開（建議）：原始檔案之後搬走、改名或刪掉，專案照樣開得起來。\n關閉：照片與影片只記下位置，不佔空間，但檔案一動就開不回來。音樂素材庫裡的音樂仍然會整首複製。");
                 });
-                section(ui, "顯示卡編碼", |ui| self.gpu_setting(ui));
+                section(ui, "輸出速度", |ui| self.gpu_setting(ui));
                 self.setup_section(ui, frame);
                 section(ui, "暫存與快取", |ui| self.cache_section(ui));
             });
@@ -60,7 +60,36 @@ impl App {
         ui.weak("yyyy 年　MM 月　dd 日　HH 時　mm 分　ss 秒\n其他文字會原樣保留，例如「旅行_yyyyMMdd」。儲存專案時的預設檔名也用同一個格式。");
     }
 
+    /// 打開「使用顯示卡編碼」時，輸出實際上會用什麼。
+    pub(super) fn encoder_status(&self) -> String {
+        match &self.encoders {
+            _ if self.ffmpeg.is_none() => "還沒有 FFmpeg，裝好才能檢查顯示卡".into(),
+            _ if self.probing => "檢查顯示卡中…".into(),
+            None => "輸出時會檢查顯示卡能不能用".into(),
+            Some(report) => match (report.encoder, report.driver_needed()) {
+                (Some(encoder), None) => format!("✓ {}", encoder.label()),
+                (Some(encoder), Some(_)) => format!("✓ {}（NVIDIA 驅動太舊，不能用 NVENC）", encoder.label()),
+                (None, None) => "沒有可用的顯示卡編碼器，會用處理器".into(),
+                (None, Some(_)) => "NVIDIA 驅動太舊，會用處理器".into(),
+            },
+        }
+    }
+
     fn gpu_setting(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            let fast = ui
+                .checkbox(&mut self.settings.fast, "快速輸出")
+                .on_hover_text("改用較快的編碼設定，時間約省一半，畫質略低一點點");
+            let gpu = ui
+                .checkbox(&mut self.settings.gpu, "使用顯示卡編碼")
+                .on_hover_text("比處理器快，檔案會大一些。編不動時會自動改回處理器");
+            if gpu.changed() {
+                self.find_encoders();
+            }
+            if fast.changed() || gpu.changed() {
+                self.save_settings();
+            }
+        });
         let driver = self.encoders.as_ref().and_then(Report::driver_needed);
         ui.vertical(|ui| {
             // 檢查完可能多一行說明。先留好兩行的位置，視窗才不會在正要按下「完成」時移動。

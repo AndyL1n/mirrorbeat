@@ -6,7 +6,7 @@ use mirrorbeat::alignment::Size;
 use std::{fs, path::PathBuf};
 
 /// 前兩秒紅色、後兩秒藍色，全程有聲音。
-pub fn clip(folder: &Folder) -> PathBuf {
+pub(super) fn clip(folder: &Folder) -> PathBuf {
     let path = folder.0.join("片段.mp4");
     let mut command = mirrorbeat::ffmpeg::command(&mirrorbeat::ffmpeg::find().unwrap());
     command.args(["-v", "error"]);
@@ -48,7 +48,7 @@ fn video_clips_are_previewed_and_exported_from_the_chosen_moment() {
         let shot = &mut document.items[0].shot;
         (shot.whole, shot.seconds) = (true, Some(2.0));
         let footage = shot.footage.as_mut().unwrap();
-        (footage.start, footage.volume) = (1.0, 1.0);
+        (footage.start, footage.mute) = (1.0, false);
     }
     settle(&mut window);
     wait(&mut window, "原聲", |app| app.is_playable());
