@@ -48,10 +48,10 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --target aarch64-apple-ios --target aarch64-apple-ios-sim
       - run: cargo +stable test --release --locked --no-default-features --features ffi
       # Apple no longer accepts bitcode, and debug symbols of the standard library only add size.
+      # Rust writes the location of the source code into the library, so replace the folders of this machine.
       - name: Build the static libraries
-        env:
-          RUSTFLAGS: -C embed-bitcode=no
         run: |
+          export RUSTFLAGS="-C embed-bitcode=no --remap-path-prefix=$HOME=home --remap-path-prefix=$GITHUB_WORKSPACE=mirrorbeat"
           for target in aarch64-apple-ios aarch64-apple-ios-sim; do
             cargo +stable build --release --locked --lib --no-default-features --features ffi --target "$target"
             strip -S "target/$target/release/libmirrorbeat.a"
@@ -81,6 +81,13 @@ jobs:
             -I ios-arm64/Headers "$GITHUB_WORKSPACE/dist/ios/MirrorBeatCore.swift"
           xcrun --sdk iphonesimulator swiftc -typecheck -target arm64-apple-ios17.0-simulator \
             -I ios-arm64-simulator/Headers "$GITHUB_WORKSPACE/dist/ios/MirrorBeatCore.swift"
+      - name: Check that the package contains no paths of this machine
+        run: |
+          for lib in "$RUNNER_TEMP"/check/MirrorBeatCore.xcframework/*/libmirrorbeat.a; do
+            strings -a "$lib" > strings.txt
+            test -s strings.txt
+            if grep -E '/Users/|/home/|/private/' strings.txt; then exit 1; fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MirrorBeatCore-ios-xcframework
