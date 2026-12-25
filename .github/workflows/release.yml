@@ -1,7 +1,7 @@
 name: Release
 
-# Pushing a tag such as v1.2.0 tests, builds and publishes that version.
-# Running it by hand only builds, so the package can be checked first.
+# Pushing a tag such as v2.0.0 tests, packages and publishes that version. Running this by hand is
+# a rehearsal: it does the same checks and leaves the package to download, but publishes nothing.
 on:
   push:
     tags: ["v*"]
@@ -11,66 +11,65 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    permissions:
-      contents: write        # create the release
-      id-token: write        # sign the build provenance
-      attestations: write
-    env:
-      PYTHONUTF8: "1"
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Check that version, tag and changelog agree
+        id: version
+        run: |
+          v=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "Cargo.toml says $v, the tag is $GITHUB_REF_NAME"; exit 1
+          fi
+          grep -qF "## [$v]" CHANGELOG.md || { echo "CHANGELOG.md has no entry for $v"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  # The build runs other people's code, so it gets no permission to write anything.
+  test:
+    name: Test
+    needs: version
+    uses: ./.github/workflows/tests.yml
+
+  # Skipped when anything above failed. It builds nothing: it publishes the package that was just tested.
+  publish:
+    name: Publish
+    if: github.event_name == 'push'
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write        # create the release
+      id-token: write        # sign the build provenance
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.13"
-      - name: Check that tag, version and changelog agree
-        if: github.ref_type == 'tag'
-        shell: bash
-        run: |
-          v=$(python -c "from version import __version__ as v; print(v)")
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "version.py says $v, tag is $GITHUB_REF_NAME"; exit 1; }
-          grep -q "^## \[$v\]" CHANGELOG.md || { echo "CHANGELOG.md has no entry for $v"; exit 1; }
-      - run: choco install ffmpeg --no-progress -y
-      - name: Install packages and compile our own bootloader
-        shell: bash
-        run: |
-          grep -v '^pyinstaller==' requirements-build.txt > "$RUNNER_TEMP/req.txt"
-          python -m pip install -r "$RUNNER_TEMP/req.txt"
-          PYINSTALLER_COMPILE_BOOTLOADER=1 python -m pip install --no-cache-dir --no-binary pyinstaller \
-            "$(grep '^pyinstaller==' requirements-build.txt)"
-      - name: Test
-        shell: bash
-        run: |
-          python make_test_assets.py
-          for t in security features gui drag trim music; do python "_test/test_$t.py"; done
-      - run: python build_exe.py
-      - name: Self-test the packaged program
-        shell: bash
-        run: |
-          code=0; dist/MirrorBeat/MirrorBeat.exe --selftest selftest.json || code=$?
-          cat selftest.json; exit $code
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: MirrorBeat-windows
-          path: |
-            dist/*.zip
-            dist/*.sha256
+          name: MirrorBeat-windows-x64
+          path: dist
+      - name: Check the package against its checksum
+        working-directory: dist
+        run: sha256sum --check --strict "MirrorBeat-$VERSION-windows-x64.zip.sha256"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
       - name: Attest where the package was built
-        if: github.ref_type == 'tag'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.zip
       - name: Publish the release
-        if: github.ref_type == 'tag'
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          v=${GITHUB_REF_NAME#v}
-          awk -v v="$v" '/^## \[/{p=index($0,"## [" v "]")==1; next} p' CHANGELOG.md > notes.md
+          awk -v v="$VERSION" '/^## \[/{p=index($0,"## [" v "]")==1; next} p' CHANGELOG.md > notes.md
           gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 --verify-tag \
-            --title "MirrorBeat $v" --notes-file notes.md
+            --title "MirrorBeat $VERSION" --notes-file notes.md

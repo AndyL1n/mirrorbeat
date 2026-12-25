@@ -1,8 +1,0 @@
-PySide6>=6.6
-numpy>=1.24
-opencv-python-headless>=4.8
-pillow>=10.0
-pillow-heif>=0.13   # optional: iPhone .heic photos
-yt-dlp>=2024.1      # import music from YouTube
-curl_cffi>=0.7      # browser TLS fingerprint for yt-dlp; YouTube answers 403 without it
-pyinstaller>=6.0    # only needed to build the executable

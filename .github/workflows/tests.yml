@@ -1,64 +1,86 @@
 name: Tests
 
+# Tests the program on Windows, then packages it and tests the package. release.yml publishes
+# exactly this package, so there is only one description of how it is built.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+  windows:
+    name: Windows
+    runs-on: windows-2025
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
     env:
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable build --workspace --release --locked
+      # Without FFmpeg the Rust tests skip everything that writes or reads a video, so it comes before them.
+      # Our own command installs it, which also checks the pinned address and checksum in every run.
+      - name: Install FFmpeg the way the program does
+        shell: bash
+        run: |
+          ./target/release/mirrorbeat.exe install-tools --folder "$RUNNER_TEMP/tools" ffmpeg
+          echo "$RUNNER_TEMP/tools/ffmpeg" >> "$GITHUB_PATH"
+      - run: cargo +stable test --workspace --release --locked
+      # Compare the program with the previous version, which was written in Python. Each script is a
+      # separate step, so one failure does not hide the others. A new script only needs the same two lines.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-          cache: pip
-          cache-dependency-path: requirements-build.txt
-      - name: Install FFmpeg (Windows)
-        if: runner.os == 'Windows'
-        run: choco install ffmpeg --no-progress -y
-      - name: Install FFmpeg and Qt libraries (Linux)
-        if: runner.os == 'Linux'
+      - name: Install what the previous version needs
+        run: >-
+          python -m pip install numpy==2.5.5 pillow==13.0.0 opencv-python-headless==5.1.0.95 pillow_heif==1.9.0
+          PySide6_Essentials==6.12.1 shiboken6==6.12.1
+      - run: python python/tests/test_rust_parity.py
+        if: "!cancelled()"
+      - run: python python/tests/test_rust_pixels.py
+        if: "!cancelled()"
+      - run: python python/tests/test_rust_detect.py
+        if: "!cancelled()"
+      - run: python python/tests/test_rust_encode.py
+        if: "!cancelled()"
+      - run: python python/tests/test_rust_beats.py
+        if: "!cancelled()"
+      - run: python python/tests/test_rust_project.py
+        if: "!cancelled()"
+      - run: python python/tests/test_rust_effects.py
+        if: "!cancelled()"
+      - run: python python/tests/test_rust_recovery.py
+        if: "!cancelled()"
+      - run: python python/tests/test_rust_library.py
+        if: "!cancelled()"
+      - name: Check that the license list is complete
+        if: "!cancelled()"
+        run: python scripts/licenses.py --check
+      # Everything below runs only after all of the above passed, so a package that can be downloaded is a tested one.
+      - name: Package the program
+        run: python scripts/build.py
+      - name: Self-test the package the way the documentation describes
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg libegl1 libgl1 libpulse0 libxkbcommon0 libdbus-1-3 fonts-noto-cjk
-      - name: Install Python packages
-        run: python -m pip install -r requirements-build.txt
-      - name: Create test material
-        run: python make_test_assets.py
-      # Each script is a separate step, so one failure does not hide the others.
-      - run: python _test/test_security.py
-        if: "!cancelled()"
-      - run: python _test/test_features.py
-        if: "!cancelled()"
-      - run: python _test/test_gui.py
-        if: "!cancelled()"
-      - run: python _test/test_drag.py
-        if: "!cancelled()"
-      - run: python _test/test_trim.py
-        if: "!cancelled()"
-      - run: python _test/test_music.py
-        if: "!cancelled()"
-      - name: Self-test
-        if: "!cancelled()"
-        shell: bash
-        run: python gui.py --selftest selftest.json; code=$?; cat selftest.json; exit $code
+          $p = Start-Process dist\MirrorBeat\MirrorBeat.exe '--selftest selftest.json' -Wait -PassThru
+          Get-Content selftest.json -Encoding utf8
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MirrorBeat-windows-x64
+          path: |
+            dist/MirrorBeat-*.zip
+            dist/MirrorBeat-*.zip.sha256
+          retention-days: 14
+          if-no-files-found: error

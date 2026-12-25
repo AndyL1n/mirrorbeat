@@ -1,0 +1,777 @@
+//! 右邊的屬性面板。選了什麼片段就顯示它的設定，也可以從上方的分頁切換到整支影片的設定。
+
+use super::{layout::fold, viewer::percent, App, Pick};
+use crate::{
+    icons::Icon,
+    model::{Document, Item},
+    theme,
+    trim::clock,
+};
+use eframe::egui::{
+    self, vec2, Align2, Color32, FontId, Response, RichText, Role, ScrollArea, Sense, TextStyle, Ui, WidgetInfo,
+};
+use mirrorbeat::{
+    alignment::{Circle, Fill, Size},
+    encoders::Report,
+    fx::{Transition, Trigger},
+    overlay::Style,
+    photo::TimeSource,
+    project::Footage,
+};
+use std::{collections::BTreeSet, ops::RangeInclusive};
+
+const PRESETS: [(u32, u32, &str); 6] = [
+    (1080, 1920, "直式"),
+    (1440, 2560, "2K 直式"),
+    (1920, 1080, "橫式"),
+    (1080, 1080, "方形"),
+    (720, 1280, "直式"),
+    (2160, 3840, "4K 直式"),
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Tab {
+    #[default]
+    Clip,
+    Music,
+    Text,
+    Effects,
+    Picture,
+}
+
+const TABS: [(Tab, Icon, &str); 5] = [
+    (Tab::Clip, Icon::Scissors, "剪輯"),
+    (Tab::Music, Icon::Music, "音樂"),
+    (Tab::Text, Icon::Text, "文字"),
+    (Tab::Effects, Icon::Sparkle, "效果"),
+    (Tab::Picture, Icon::Crop, "畫面"),
+];
+
+pub(super) fn section(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui)) {
+    ui.group(|ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(title).strong());
+        ui.add_space(2.0);
+        content(ui);
+    });
+    ui.add_space(4.0);
+}
+
+/// 欄位前面的名稱。放不下時連同 width 寬的欄位一起換行，名稱才不會落單在上一行的尾端。
+fn title(ui: &mut Ui, text: &str, width: f32) -> egui::Id {
+    let font = TextStyle::Body.resolve(ui.style());
+    let size = ui.painter().layout_no_wrap(text.into(), font, Color32::WHITE).size();
+    if ui.layout().main_wrap() && ui.available_size_before_wrap().x < size.x + width + ui.spacing().item_spacing.x {
+        ui.end_row();
+    }
+    ui.label(text).id
+}
+
+fn number<Num: egui::emath::Numeric>(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut Num,
+    range: RangeInclusive<Num>,
+    speed: f64,
+    suffix: &str,
+) -> Response {
+    let label = title(ui, label, 64.0);
+    ui.add(egui::DragValue::new(value).range(range).speed(speed).suffix(suffix)).labelled_by(label)
+}
+
+/// 以百分比顯示的比例，1 是 100%。
+fn share(ui: &mut Ui, label: &str, value: &mut f64, range: RangeInclusive<f64>, hint: &str) -> bool {
+    let mut percent = *value * 100.0;
+    let range = range.start() * 100.0..=range.end() * 100.0;
+    let changed = number(ui, label, &mut percent, range, 0.2, " %").on_hover_text(hint).changed();
+    if changed {
+        *value = percent / 100.0;
+    }
+    changed
+}
+
+/// 秒數欄位；0 顯示成 zero。
+fn seconds_field<'a>(value: &'a mut f64, zero: &'static str) -> egui::DragValue<'a> {
+    let show = move |value: f64, _| if value == 0.0 { zero.into() } else { format!("{value:.2} 秒") };
+    let read = |text: &str| text.trim().trim_end_matches('秒').trim().parse().ok();
+    egui::DragValue::new(value).speed(0.02).custom_formatter(show).custom_parser(read)
+}
+
+fn style_rows(ui: &mut Ui, id: &str, style: &mut Style, fonts: &mut Option<Vec<String>>) {
+    ui.horizontal_wrapped(|ui| {
+        number(ui, "大小", &mut style.size, 1.0..=40.0, 0.05, " %")
+            .on_hover_text("以畫面短邊的百分比計算，換解析度時比例不變");
+        ui.color_edit_button_srgb(&mut style.color).on_hover_text("文字顏色");
+        ui.checkbox(&mut style.bold, "粗體");
+    });
+    ui.horizontal_wrapped(|ui| {
+        let label = if style.font.is_empty() { "系統字型" } else { &style.font }.to_owned();
+        let title = title(ui, "字型", 156.0);
+        let menu = egui::ComboBox::from_id_salt(("font", id)).selected_text(label).width(150.0).show_ui(ui, |ui| {
+            ui.selectable_value(&mut style.font, String::new(), "系統字型");
+            for name in fonts.get_or_insert_with(mirrorbeat::text::families) {
+                ui.selectable_value(&mut style.font, name.clone(), name.as_str());
+            }
+        });
+        menu.response.labelled_by(title);
+    });
+    ui.horizontal_wrapped(|ui| {
+        share(ui, "X", &mut style.x, 0.0..=1.0, "文字中心的水平位置，50% 是正中央");
+        share(ui, "Y", &mut style.y, 0.0..=1.0, "文字中心的垂直位置，50% 是正中央");
+    });
+}
+
+/// 影片素材的原聲音量。回傳有沒有改。
+fn own_sound(ui: &mut Ui, footage: &mut Footage) -> bool {
+    let mut on = footage.volume > 0.0;
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        if ui.checkbox(&mut on, "播放影片原本的聲音").changed() {
+            footage.volume = if on { 1.0 } else { 0.0 };
+            changed = true;
+        }
+        if on {
+            changed |= share(ui, "音量", &mut footage.volume, 0.01..=4.0, "100% 是原本的音量");
+        }
+    });
+    changed
+}
+
+impl App {
+    /// 選了別的片段，就換到有它的設定的那一頁。
+    pub(super) fn follow_pick(&mut self) {
+        self.tab = match self.pick {
+            Some(Pick::Layer(_)) => Tab::Clip,
+            Some(Pick::Sound(_)) => Tab::Music,
+            Some(Pick::Title(_)) => Tab::Text,
+            None if matches!(self.tab, Tab::Music | Tab::Text) => Tab::Clip,
+            None => self.tab, // 正在調整效果或畫面，換一張照片看不必跳走。
+        };
+    }
+
+    pub(super) fn inspector(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+        self.tabs(ui);
+        ui.separator();
+        ScrollArea::vertical().id_salt(self.tab as u8).auto_shrink(false).show(ui, |ui| match self.tab {
+            Tab::Clip => self.clip_page(ui),
+            Tab::Music => self.music_page(ui, frame),
+            Tab::Text => self.text_page(ui),
+            Tab::Effects => self.effects_page(ui),
+            Tab::Picture => self.picture_page(ui),
+        });
+    }
+
+    fn tabs(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let width = ((ui.available_width() - 34.0) / TABS.len() as f32 - 2.0).clamp(38.0, 76.0);
+            for (tab, icon, name) in TABS {
+                let (area, response) = ui.allocate_exact_size(vec2(width, 44.0), Sense::click());
+                let on = self.tab == tab;
+                response.widget_info(|| WidgetInfo::selected(Role::Tab, true, on, name));
+                if on || response.hovered() {
+                    ui.painter().rect_filled(area, 6.0, if on { theme::HOVER } else { theme::RAISED });
+                }
+                let color = if on { theme::CORAL } else { theme::WEAK };
+                let picture = egui::Rect::from_center_size(area.center() - vec2(0.0, 8.0), vec2(20.0, 20.0));
+                icon.paint(ui.painter(), picture, color);
+                let color = if on { Color32::WHITE } else { theme::WEAK };
+                let bottom = area.center_bottom() - vec2(0.0, 4.0);
+                ui.painter().text(bottom, Align2::CENTER_BOTTOM, name, FontId::proportional(12.0), color);
+                if response.clicked() {
+                    self.tab = tab;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if fold(ui, "»", "收起屬性面板", "Ctrl+I") {
+                    self.toggle_inspector();
+                }
+            });
+        });
+    }
+
+    // ------------------------------------------------------------ 剪輯
+
+    fn clip_page(&mut self, ui: &mut Ui) {
+        if let Some(Pick::Layer(id)) = self.pick {
+            return self.cover_section(ui, id);
+        }
+        if self.document.items.is_empty() {
+            ui.weak("把照片或影片拖進視窗就會排到主畫面上。選了片段之後，在這裡調整它的長度與位置。");
+            return;
+        }
+        self.shot_section(ui);
+        self.subject_section(ui);
+    }
+
+    /// 主畫面選取的片段。
+    fn shot_section(&mut self, ui: &mut Ui) {
+        let plan = self.plan();
+        let count = self.selected.len();
+        let Some(first) = self.first_selected().cloned() else {
+            ui.weak("還沒有選取片段");
+            return;
+        };
+        let name = if count > 1 { format!("選取的 {count} 個片段") } else { first.media.name.clone() };
+        section(ui, &name, |ui| {
+            if let Some((span, used)) = plan.span(self.current).filter(|_| count == 1) {
+                let when = format!("{} → {}（{:.2} 秒）", clock(span.start), clock(span.end), span.end - span.start);
+                ui.weak(if used { when } else { "音樂不夠長，這個片段不會輸出".into() });
+            }
+            ui.horizontal_wrapped(|ui| {
+                let title = title(ui, "長度", 90.0);
+                let shot = &first.shot;
+                let mut hold = shot.hold;
+                let plain = if shot.footage.is_some() { "放完為止" } else { "預設拍數" };
+                let field = egui::DragValue::new(&mut hold)
+                    .range(0..=999)
+                    .speed(0.05)
+                    .custom_formatter(|value, _| if value < 1.0 { plain.into() } else { format!("停 {value} 拍") })
+                    .custom_parser(|text| text.trim_matches(|letter: char| !letter.is_ascii_digit()).parse().ok());
+                let hint = "這幾段各停幾拍；調到 0 就是跟著「每張幾拍」。\n勾選「鋪滿整首」時會依比例分配：停 4 拍是停 2 拍的兩倍長";
+                let field = ui.add_enabled(shot.seconds.is_none(), field).labelled_by(title);
+                if field.on_hover_text(hint).changed() {
+                    self.edit_selected(|item| item.shot.hold = hold);
+                }
+                let mut own = shot.seconds.is_some();
+                let hint = "直接指定秒數，換片段的時刻不對齊拍點；下一段會再回到拍點上";
+                if ui.checkbox(&mut own, "自訂秒數").on_hover_text(hint).changed() {
+                    let now = plan.span(self.current).map_or(1.0, |(span, _)| span.end - span.start);
+                    let now = (now * 100.0).round() / 100.0;
+                    self.edit_selected(|item| item.shot.seconds = own.then_some(now));
+                }
+                if let Some(mut seconds) = shot.seconds {
+                    let field = egui::DragValue::new(&mut seconds).range(0.05..=3600.0).speed(0.01).suffix(" 秒");
+                    if ui.add(field).changed() {
+                        self.edit_selected(|item| item.shot.seconds = Some(seconds));
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                let mut skip = first.shot.skip;
+                let hint = "暫時排除，不會出現在影片裡，但照片和定位都留著";
+                if ui.checkbox(&mut skip, "不輸出").on_hover_text(hint).changed() {
+                    self.edit_selected(|item| item.shot.skip = skip);
+                }
+                let mut whole = first.shot.whole;
+                let hint = "不對齊主體，整張放進畫面，空出來的地方依「補邊」處理";
+                if ui.checkbox(&mut whole, "整張放進畫面").on_hover_text(hint).changed() {
+                    self.edit_selected(|item| item.shot.whole = whole);
+                }
+            });
+            if let Some(mut footage) = first.shot.footage.filter(|_| count == 1) {
+                let mut changed = false;
+                ui.horizontal_wrapped(|ui| {
+                    let title = title(ui, "從影片的", 70.0);
+                    let latest = (footage.length - 0.1).max(0.0);
+                    let field = seconds_field(&mut footage.start, "開頭").range(0.0..=latest);
+                    changed |= ui.add(field).labelled_by(title).on_hover_text("從影片的第幾秒開始放").changed();
+                    ui.weak(format!("整支 {}", clock(footage.length)));
+                });
+                if first.media.video.as_ref().is_some_and(|video| video.sound) {
+                    changed |= own_sound(ui, &mut footage);
+                }
+                if changed {
+                    self.edit_selected(|item| item.shot.footage = Some(footage));
+                }
+            }
+        });
+    }
+
+    fn subject_section(&mut self, ui: &mut Ui) {
+        let whole = self.document.items.get(self.current).is_some_and(|item| item.shot.whole);
+        if whole {
+            return;
+        }
+        section(ui, "主體定位", |ui| {
+            ui.weak("在原圖上：圈內拖曳移動，圓周拖曳或滾輪縮放。");
+            if let Some(found) = self.document.items.get(self.current).and_then(|item| item.shot.found) {
+                let Circle { x, y, radius } = found.circle;
+                ui.monospace(format!("圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px"));
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("重新偵測這張").clicked() {
+                    self.detect_again(&BTreeSet::from([self.current]));
+                }
+                let pick = ui.toggle_value(&mut self.viewer.picking, "點選主體位置");
+                if pick.on_hover_text("按下後在原圖上點一下主體中心，會自動吸附到圓形邊緣").clicked() {
+                    self.settings.source_open = true;
+                }
+            });
+        });
+    }
+
+    /// 疊在主畫面上的子畫面。
+    fn cover_section(&mut self, ui: &mut Ui, id: u64) {
+        let Some(cover) = self.document.cover(id).cloned() else {
+            return;
+        };
+        let mut layer = cover.layer.clone();
+        let canvas = self.document.setup.canvas;
+        section(ui, &format!("子畫面　{}", cover.media.name), |ui| {
+            ui.weak("直接在成品上拖曳就能移動，拖四個角或滾輪可以縮放。");
+            ui.horizontal_wrapped(|ui| {
+                share(ui, "X", &mut layer.x, -1.0..=2.0, "中心的水平位置，50% 是正中央");
+                share(ui, "Y", &mut layer.y, -1.0..=2.0, "中心的垂直位置，50% 是正中央");
+                share(ui, "寬度", &mut layer.width, 0.02..=4.0, "佔畫面寬度的比例，高度會跟著等比縮放");
+            });
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("置中").clicked() {
+                    (layer.x, layer.y) = (0.5, 0.5);
+                }
+                if ui.button("填滿寬度").clicked() {
+                    (layer.x, layer.width) = (0.5, 1.0);
+                }
+                let native = f64::from(cover.media.size.width) / f64::from(canvas.width);
+                if ui.button("原始大小").on_hover_text("以原始像素呈現，不重新取樣").clicked() {
+                    layer.width = native.clamp(0.02, 4.0);
+                }
+            });
+            let longest = layer.footage.map_or(3600.0, |footage| footage.rest());
+            ui.horizontal_wrapped(|ui| {
+                number(ui, "開始", &mut layer.at, 0.0..=86_400.0, 0.02, " 秒");
+                number(ui, "長度", &mut layer.length, 0.05..=longest, 0.02, " 秒");
+            });
+            let audible = cover.media.video.as_ref().is_some_and(|video| video.sound);
+            if let Some(footage) = layer.footage.as_mut().filter(|_| audible) {
+                own_sound(ui, footage);
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("移到主畫面").on_hover_text("放回主畫面，接在播放位置那一段的後面").clicked() {
+                    self.cover_to_main(id, None);
+                }
+                if ui.button("移除").clicked() {
+                    self.remove_picked();
+                }
+            });
+        });
+        if let Some(current) = self.document.cover_mut(id).filter(|current| current.layer != layer) {
+            current.layer = layer;
+        }
+    }
+
+    // ------------------------------------------------------------ 音樂
+
+    fn music_page(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("音樂檔…").on_hover_text("選一個音樂或影片檔，影片只取聲音").clicked() {
+                self.pick_music(frame);
+            }
+            if ui.button("從 YouTube…").on_hover_text("貼上影片連結，下載聲音後可以框選要用的段落").clicked() {
+                self.ask_youtube();
+            }
+            if ui.button("素材庫…").on_hover_text("從音樂素材庫挑選用過的音樂或片段（Ctrl+M），也可以直接拖到音樂軌上").clicked() {
+                self.show_library(true);
+            }
+        });
+        ui.add_space(4.0);
+        let id = match self.pick {
+            Some(Pick::Sound(id)) => Some(id),
+            _ => self.document.main_song().map(|song| song.id),
+        };
+        if self.document.songs.len() > 1 {
+            section(ui, "音樂軌上的音樂", |ui| {
+                let songs: Vec<_> = self.document.songs.iter().map(|song| (song.id, song.sound.clone())).collect();
+                for (song, sound) in songs {
+                    let text = format!("音樂 {}　{}　{}", sound.track + 1, clock(sound.at), sound.title);
+                    if ui.selectable_label(Some(song) == id, text).clicked() {
+                        self.pick = Some(Pick::Sound(song));
+                    }
+                }
+            });
+        }
+        match id {
+            Some(id) => self.song_section(ui, id),
+            None => {
+                ui.weak("還沒有音樂。把音樂檔拖進視窗，或從素材庫拖到下面的音樂軌；沒有音樂也可以輸出。");
+                ui.add_space(4.0);
+            }
+        }
+        self.rhythm_section(ui);
+        section(ui, "整支影片的聲音", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let setup = &mut self.document.setup;
+                ui.checkbox(&mut setup.fade_on, "音樂淡入淡出");
+                ui.add_enabled_ui(setup.fade_on, |ui| {
+                    number(ui, "淡入", &mut setup.fade.0, 0.0..=20.0, 0.02, " 秒");
+                    number(ui, "淡出", &mut setup.fade.1, 0.0..=20.0, 0.02, " 秒");
+                });
+            });
+        });
+    }
+
+    fn song_section(&mut self, ui: &mut Ui, id: u64) {
+        let Some(song) = self.document.song(id).cloned() else {
+            return;
+        };
+        let mut sound = song.sound.clone();
+        let analysing = self.studio.is_analysing(&sound.path);
+        section(ui, &song.sound.title, |ui| {
+            let (start, end) = sound.range;
+            ui.label(format!("[{} → {}]　{:.2} 秒", clock(start), clock(end), end - start));
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("重新選取片段…").on_hover_text("用同一個音源重新框選要用的段落").clicked() {
+                    self.trim_again(id);
+                }
+                if ui.button("移除").clicked() {
+                    self.pick = Some(Pick::Sound(id));
+                    self.remove_picked();
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                number(ui, "開始", &mut sound.at, 0.0..=86_400.0, 0.02, " 秒").on_hover_text("從影片的第幾秒開始放");
+                share(ui, "音量", &mut sound.volume, 0.0..=4.0, "100% 是原本的音量");
+                ui.checkbox(&mut sound.mute, "靜音");
+            });
+            ui.horizontal_wrapped(|ui| {
+                let longest = sound.seconds().min(60.0);
+                number(ui, "這一段淡入", &mut sound.fade.0, 0.0..=longest, 0.02, " 秒");
+                number(ui, "這一段淡出", &mut sound.fade.1, 0.0..=longest, 0.02, " 秒");
+            });
+            ui.checkbox(&mut sound.leads, "照片跟著這首的節拍")
+                .on_hover_text("音效或旁白不用勾；好幾首重疊時聽先開始的那一首");
+            if !sound.leads {
+                return;
+            }
+            let bpm = sound.pulse.as_ref().map(|pulse| pulse.bpm);
+            ui.horizontal_wrapped(|ui| {
+                match (&sound.pulse, bpm) {
+                    _ if analysing => ui.weak("分析拍點中…"),
+                    (Some(pulse), Some(bpm)) => {
+                        ui.label(RichText::new(format!("{bpm:.1} BPM")).strong());
+                        ui.weak(format!("{} 個拍點", pulse.beats.len()))
+                    }
+                    _ => ui.weak("還沒有拍點"),
+                };
+            });
+            ui.horizontal_wrapped(|ui| {
+                let title = title(ui, "指定 BPM", 64.0);
+                let mut hint = self.studio.tempo(&sound.path).unwrap_or(sound.bpm_hint);
+                let field = egui::DragValue::new(&mut hint)
+                    .range(0.0..=400.0)
+                    .speed(0.2)
+                    .max_decimals(1)
+                    .update_while_editing(false)
+                    .custom_formatter(|value, _| if value < 1.0 { "自動".into() } else { format!("{value:.1}") });
+                let field = ui.add(field).labelled_by(title).on_hover_text("拍子抓錯時直接輸入正確的 BPM；0 是自動");
+                if field.changed() {
+                    self.tempo = Some((id, hint)); // 拖曳中先記著，放開才重新分析。
+                }
+                let round = |bpm: f64| (bpm * 10.0).round() / 10.0;
+                if ui.button("分析拍點").clicked() {
+                    self.set_tempo(id, hint);
+                }
+                for (text, scale) in [("BPM ×2", 2.0), ("BPM ÷2", 0.5)] {
+                    if ui.add_enabled(bpm.is_some(), egui::Button::new(text)).clicked() {
+                        self.set_tempo(id, round(bpm.unwrap_or_default() * scale));
+                    }
+                }
+            });
+        });
+        if let Some(current) = self.document.song_mut(id).filter(|current| current.sound != sound) {
+            current.sound = sound;
+        }
+    }
+
+    /// 照片跟著音樂換的方式。
+    fn rhythm_section(&mut self, ui: &mut Ui) {
+        let plan = self.plan();
+        section(ui, "節奏", |ui| {
+            let mut resync = false;
+            ui.horizontal_wrapped(|ui| {
+                resync |= ui.selectable_value(&mut self.document.setup.uniform, false, "拍點對齊").changed();
+                resync |= ui.selectable_value(&mut self.document.setup.uniform, true, "固定節奏（每張等長）").changed();
+            });
+            let Document { setup, songs, .. } = &mut self.document;
+            ui.horizontal_wrapped(|ui| {
+                resync |= number(ui, "每張幾拍", &mut setup.beats_per_photo, 1..=32, 0.05, "").changed();
+                if setup.uniform || songs.is_empty() {
+                    number(ui, "每張", &mut setup.step, 0.05..=10.0, 0.005, " 秒");
+                } else {
+                    number(ui, "略過前幾拍", &mut setup.offset, 0..=512, 0.1, "");
+                    ui.checkbox(&mut setup.fit, "鋪滿整首").on_hover_text("自動分配每張幾拍，剛好把音樂用完");
+                }
+            });
+            ui.checkbox(&mut self.document.setup.fill_audio, "最後一張撐到結尾");
+            if resync {
+                self.document.sync_step();
+            }
+            if self.document.active().next().is_none() {
+                return;
+            }
+            match (&plan.error, &plan.score.notice) {
+                (Some(error), _) => {
+                    ui.colored_label(theme::WARN, error);
+                }
+                (None, Some(notice)) => {
+                    ui.colored_label(theme::WARN, format!("⚠ {notice}。把音樂拉長、減少片段或調小「每張幾拍」就會全部放進去。"));
+                }
+                (None, None) => {
+                    ui.weak(format!("✓ {} 段，影片長 {}", plan.score.spans.len(), clock(plan.total())));
+                }
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ 文字
+
+    fn text_page(&mut self, ui: &mut Ui) {
+        if ui.button("＋ 加入標題").on_hover_text("從播放位置開始顯示（T）").clicked() {
+            self.add_title();
+        }
+        ui.add_space(4.0);
+        let mut removed = None;
+        let picked = self.pick;
+        let fonts = &mut self.fonts;
+        for (index, title_clip) in self.document.setup.texts.titles.iter_mut().enumerate() {
+            let chosen = picked == Some(Pick::Title(index));
+            let name = title_clip.text.lines().next().unwrap_or_default().trim();
+            let head = format!("標題 {}　{}　{}", index + 1, clock(title_clip.at), if name.is_empty() { "（空白）" } else { name });
+            if ui.selectable_label(chosen, head).clicked() {
+                self.pick = Some(Pick::Title(index));
+            }
+            if !chosen {
+                continue;
+            }
+            section(ui, "選取的標題", |ui| {
+                let field = egui::TextEdit::singleline(&mut title_clip.text).hint_text("要顯示的標題文字");
+                let field = ui.add(field.desired_width(f32::INFINITY));
+                field.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "標題文字"));
+                if std::mem::take(&mut self.focus_title) {
+                    field.request_focus();
+                    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), field.id) {
+                        let all = egui::text::CCursorRange::select_all_str(&title_clip.text);
+                        state.cursor.set_char_range(Some(all));
+                        state.store(ui.ctx(), field.id);
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    number(ui, "開始", &mut title_clip.at, 0.0..=86_400.0, 0.02, " 秒");
+                    let title = title(ui, "顯示", 64.0);
+                    let field = seconds_field(&mut title_clip.seconds, "到結尾").range(0.0..=86_400.0);
+                    ui.add(field).labelled_by(title).on_hover_text("顯示幾秒；調到 0 就是一直到影片結束");
+                });
+                style_rows(ui, "title", &mut title_clip.style, fonts);
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut title_clip.style.on, "顯示");
+                    if ui.button("移除標題").clicked() {
+                        removed = Some(index);
+                    }
+                });
+            });
+        }
+        if let Some(index) = removed {
+            self.pick = Some(Pick::Title(index));
+            self.remove_picked();
+        }
+        section(ui, "拍攝日期", |ui| {
+            let texts = &mut self.document.setup.texts;
+            ui.checkbox(&mut texts.date.on, "顯示每張照片的拍攝日期");
+            if !texts.date.on {
+                return;
+            }
+            ui.horizontal(|ui| {
+                let title = ui.label("格式").id;
+                ui.add(egui::TextEdit::singleline(&mut texts.date_format).desired_width(150.0))
+                    .labelled_by(title)
+                    .on_hover_text("yyyy 年　MM 月　dd 日　HH 時　mm 分　ss 秒，其他文字原樣保留");
+            });
+            style_rows(ui, "date", &mut texts.date, &mut self.fonts);
+            let recorded = |item: &&Item| matches!(item.media.taken, Some((_, TimeSource::Taken)));
+            let unknown = self.document.active().filter(|item| !recorded(item)).count();
+            if unknown > 0 {
+                ui.weak(format!("有 {unknown} 段沒有相機寫入的拍攝時間，不會顯示日期。"));
+            }
+        });
+        ui.weak("直接在成品預覽上拖曳文字就能調整位置。");
+    }
+
+    // ------------------------------------------------------------ 效果
+
+    fn effects_page(&mut self, ui: &mut Ui) {
+        let effects = &mut self.document.setup.effects;
+        section(ui, "節拍效果", |ui| {
+            ui.checkbox(&mut effects.on, "節拍動態效果");
+            ui.add_enabled_ui(effects.on, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    number(ui, "拍點放大", &mut effects.zoom, 0.0..=30.0, 0.1, " %")
+                        .on_hover_text("踩到拍點時放大多少再縮回，以主體為中心；0 是不縮放");
+                    number(ui, "閃光", &mut effects.flash, 0.0..=80.0, 0.3, " %").on_hover_text(
+                        "踩到拍點時的閃光強度；0 是不閃。\n為了避免造成光敏感觀眾不適，每秒最多閃不到 3 次",
+                    );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("時機");
+                    ui.selectable_value(&mut effects.trigger, Trigger::Beat, "每一拍");
+                    ui.selectable_value(&mut effects.trigger, Trigger::Cut, "換片段時");
+                });
+            });
+        });
+        section(ui, "轉場", |ui| {
+            ui.add_enabled_ui(effects.on, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (transition, name) in
+                        [(Transition::None, "無（直接切）"), (Transition::Fade, "淡化"), (Transition::Slide, "滑動")]
+                    {
+                        ui.selectable_value(&mut effects.transition, transition, name);
+                    }
+                });
+                ui.add_enabled_ui(effects.transition != Transition::None, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        number(ui, "轉場長度", &mut effects.transition_seconds, 0.03..=2.0, 0.01, " 秒")
+                            .on_hover_text("最長不超過該片段時間的一半");
+                    });
+                });
+            });
+            if !effects.on {
+                ui.weak("打開「節拍動態效果」才能使用轉場。");
+            }
+        });
+        ui.weak("按播放或拉動播放頭就能看到效果。");
+    }
+
+    // ------------------------------------------------------------ 畫面
+
+    fn picture_page(&mut self, ui: &mut Ui) {
+        self.target_section(ui);
+        self.canvas_section(ui);
+        self.encode_section(ui);
+    }
+
+    fn target_section(&mut self, ui: &mut Ui) {
+        section(ui, "成品中的主體位置與大小", |ui| {
+            ui.weak("在成品上：圈內拖曳移動，圓周拖曳或滾輪縮放。靠近中線會吸住，按住 Alt 暫時不吸。");
+            let Circle { x, y, radius } = self.document.target_pixels();
+            ui.monospace(format!("圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px"));
+            let subject = self.document.items.get(self.current).and_then(Item::subject);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("置中 X").on_hover_text("左右置中，上下位置不變").clicked() {
+                    self.document.setup.target.x = 0.5;
+                }
+                if ui.button("置中 Y").on_hover_text("上下置中，左右位置不變").clicked() {
+                    self.document.setup.target.y = 0.5;
+                }
+                if ui.button("填滿 80%").clicked() {
+                    self.document.setup.target = Document::default().setup.target;
+                }
+                let native = ui.add_enabled(subject.is_some(), egui::Button::new("原始大小 100%"));
+                if let Some(subject) = subject.filter(|_| {
+                    native.on_hover_text("讓這張以原始像素呈現，不重新取樣").clicked()
+                }) {
+                    let target = self.document.target_pixels();
+                    self.document.set_target_pixels(Circle { radius: subject.radius, ..target });
+                }
+            });
+            let scales: Vec<f64> = self.document.scales().collect();
+            if scales.is_empty() {
+                return;
+            }
+            let lowest = scales.iter().copied().fold(f64::MAX, f64::min) * 100.0;
+            let highest = scales.iter().copied().fold(0.0, f64::max) * 100.0;
+            let reduced = scales.iter().filter(|&&scale| scale < 0.999).count();
+            let here = subject.map_or("此張 —".into(), |subject| percent(radius / subject.radius));
+            ui.label(format!("縮放（原圖 = 100%）：{here}　｜　全部 {lowest:.0}%～{highest:.0}%"));
+            if reduced > 0 {
+                let text = format!("⚠ {reduced} 張被縮小，按「依原圖解析度」放大畫布即可保留細節");
+                ui.colored_label(theme::WARN, text);
+            } else {
+                ui.weak("✓ 每一張的主體像素都不少於原圖");
+            }
+        });
+    }
+
+    /// 解析度選單，上方工具列與「畫面」分頁共用。
+    pub(super) fn canvas_menu(&mut self, ui: &mut Ui, id: &str) -> Response {
+        let canvas = &mut self.document.setup.canvas;
+        let Size { width, height } = *canvas;
+        let known = PRESETS.iter().find(|preset| (preset.0, preset.1) == (width, height));
+        let name = known.map_or("自訂", |preset| preset.2);
+        let menu = egui::ComboBox::from_id_salt(id).selected_text(format!("{width}×{height} {name}")).width(150.0);
+        let menu = menu.show_ui(ui, |ui| {
+            for (width, height, name) in PRESETS {
+                ui.selectable_value(canvas, Size { width, height }, format!("{width}×{height} {name}"));
+            }
+        });
+        menu.response
+    }
+
+    fn canvas_section(&mut self, ui: &mut Ui) {
+        section(ui, "解析度與補邊", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let title = title(ui, "解析度", 160.0);
+                self.canvas_menu(ui, "preset").labelled_by(title);
+            });
+            let document = &mut self.document;
+            ui.horizontal_wrapped(|ui| {
+                let Size { width, height } = &mut document.setup.canvas;
+                for (label, side) in [("寬", width), ("高", height)] {
+                    // 編碼器只接受偶數的寬高。
+                    if number(ui, label, side, 64..=7680, 2.0, "").changed() {
+                        *side &= !1;
+                    }
+                }
+                let button = ui.button("依原圖解析度");
+                let hover = "維持目前構圖，把畫布放大到剛好每一張都不必縮小";
+                if !button.on_hover_text(hover).clicked() {
+                    return;
+                }
+                match document.native_canvas() {
+                    Some(size) if size.width.max(size.height) <= 7680 => {
+                        document.setup.canvas = size;
+                        self.status = format!("解析度設為 {}×{}，主體最大的那張剛好 100%", size.width, size.height);
+                    }
+                    Some(size) => {
+                        let text = format!(
+                            "需要 {}×{}，超過上限 7680。\n把成品中的主體調大一點，需要的畫布就會變小。",
+                            size.width, size.height
+                        );
+                        self.notice = Some(("畫布太大".into(), text));
+                    }
+                    None => self.notice = Some(("還不能計算".into(), "請先加入照片並完成偵測".into())),
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("補邊");
+                for (fill, name) in [(Fill::Blur, "模糊底圖"), (Fill::Black, "黑邊"), (Fill::Edge, "邊緣延伸")] {
+                    ui.selectable_value(&mut document.setup.fill, fill, name);
+                }
+            });
+        });
+    }
+
+    fn encode_section(&mut self, ui: &mut Ui) {
+        section(ui, "輸出品質", |ui| {
+            let setup = &mut self.document.setup;
+            ui.horizontal_wrapped(|ui| {
+                number(ui, "FPS", &mut setup.fps, 10..=60, 0.1, "");
+                number(ui, "畫質 CRF", &mut setup.crf, 0..=51, 0.1, "")
+                    .on_hover_text("越小畫質越好、檔案越大；18 幾乎看不出差別");
+            });
+            ui.horizontal_wrapped(|ui| {
+                let fast = ui
+                    .checkbox(&mut self.settings.fast, "快速輸出")
+                    .on_hover_text("改用較快的編碼設定，時間約省一半，畫質略低一點點");
+                let gpu = ui
+                    .checkbox(&mut self.settings.gpu, "使用顯示卡編碼")
+                    .on_hover_text("比處理器快，檔案會大一些。編不動時會自動改回處理器");
+                if gpu.changed() {
+                    self.find_encoders();
+                }
+                if fast.changed() || gpu.changed() {
+                    self.save_settings();
+                }
+                if self.settings.gpu {
+                    let encoder = self.encoders.as_ref().map(|report| report.encoder);
+                    match encoder {
+                        _ if self.probing => ui.weak("檢查中…"),
+                        Some(Some(encoder)) => ui.weak(format!("✓ {}", encoder.label())),
+                        _ => ui.weak("沒有可用的，會用處理器"),
+                    };
+                    if let Some(version) = self.encoders.as_ref().and_then(Report::driver_needed) {
+                        ui.weak(format!("（NVENC 需要 {version} 以上的 NVIDIA 驅動）"));
+                    }
+                }
+            });
+        });
+    }
+}

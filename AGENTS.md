@@ -3,8 +3,19 @@
 These rules apply to every AI tool and every contributor working in this repository.
 They record decisions the maintainer has already made. Do not reopen them without being asked.
 
-MirrorBeat is a desktop tool (PySide6 + OpenCV + ffmpeg) that aligns a round subject across many
-photos and cuts them to the beat of a song. It is meant to be released as a public tool.
+MirrorBeat is a Windows desktop tool that aligns a round subject across many photos and cuts them to
+the beat of a song. It is written in Rust and meant to be used by the public.
+
+- The core crate in [`src/`](src) contains everything that needs no window and builds the command line
+  tool `mirrorbeat.exe`. The crate in [`desktop/`](desktop) contains the interface (egui) and builds
+  `MirrorBeat.exe`.
+- FFmpeg, yt-dlp and Deno are separate programs. They are not part of the package; the program installs them
+  when they are missing and the user agrees (section 5).
+- [`python/`](python) contains the previous version, 1.1.0. It gets no further updates. It stays as the
+  reference for `python/tests/test_rust_*.py`, so do not change what it produces.
+- [`scripts/`](scripts) packages the program and generates the license list, the icon and the pictures.
+- Keep the root folder tidy: only files that have to be there. Everything else goes into a folder.
+- macOS is paused since 2026-12-24. Do not work on it until the maintainer asks for it.
 
 ## 1. Communication
 
@@ -38,13 +49,13 @@ English
 
 - Every change to a feature, option, shortcut, default or file format updates the README and any
   other affected document **in the same commit**.
-- If the change is visible in the UI, regenerate the pictures with `python docs/make_media.py`.
+- Add user-visible changes to `Unreleased` in `CHANGELOG.md`, in English and Traditional Chinese.
+- If the change is visible in the UI, regenerate the pictures with `python scripts/make_media.py`. The steps
+  it records are in `desktop/src/tests/media.rs`.
 - **Never use the maintainer's or any user's own photos, music, project files, file names, places,
   dates or measurements** in documents, pictures, tests, commit messages or examples.
-  Use generated material only (`docs/make_media.py`, `make_test_assets.py`).
+  Use generated material only (`scripts/make_media.py`, `desktop/src/selftest.rs`).
 - Link to files, sections and external tools instead of only naming them.
-
-- Add user-visible changes to `Unreleased` in `CHANGELOG.md`, in English and Traditional Chinese.
 
 ## 4. Privacy and security
 
@@ -52,31 +63,34 @@ English
 - Nothing about the user or their project may be sent to an outside service without approval.
   This includes uploading builds to online virus scanners.
 - Project files, media, video titles and URLs are untrusted input:
-  - Read photos through `pipeline.open_image`, and pass media to ffmpeg through `pipeline.ff_input`.
-  - Validate project values in `project.load`. Never touch a path from a project file before
-    `_resolve` has accepted it.
-  - Never let outside text reach a rich-text widget. Use `msgbox.QMessageBox`, plain-text labels
-    or `html.escape`.
+  - Read photos through `photo::open_photo`, and pass media to FFmpeg through `ffmpeg::media_input`.
+  - Validate project values in `project::load`. Never touch a path from a project file before
+    `resolve` in `src/project.rs` has accepted it.
+  - Show text from outside as plain text, and never build a shell command from it.
   - Locate executables by absolute path. Never search the current directory.
 - Delete only files this program can prove it created. Check first, follow no links.
-- Every security fix gets a case in `_test/test_security.py` that fails without the fix.
+- Every security fix gets a test that fails without the fix.
 
 ## 5. Portability
 
-- Do not hard-code the environment. Detect capabilities by trying them (`encoders.detect` runs a real
+- Do not hard-code the environment. Detect capabilities by trying them (`encoders::detect` runs a real
   test encode) instead of checking a GPU model, a driver version or an installation path.
 - Always have a fallback, and tell the user when it is used.
 - Never install drivers or system software for the user. Explain, and link to the official page.
+- FFmpeg, yt-dlp and Deno are the exception the maintainer asked for: when one is missing, one click installs it.
+  Download only the official release and only after a click that says what will be downloaded. Compare the
+  SHA-256 before anything is unpacked or run, and keep the files in MirrorBeat's own folder (`src/tools.rs`).
+  Never change `PATH`, other installed copies or system settings for this, and ask before adding another program.
 - State clearly which platforms and hardware have not been tested.
 
 ## 6. Image and video quality
 
 - The original file is the reference. Do not argue about whether it is "really" original.
-- Resample at most once: `INTER_AREA` down, `LANCZOS4` up, whole-pixel placement.
+- Resample at most once: area averaging down, Lanczos4 up (`src/resample.rs`), whole-pixel placement.
   At 100 % the subject must be pixel-identical to the source.
 - Never stretch: x and y always share one scale factor.
 - Convert photos to sRGB through their ICC profile. Encode as BT.709 and tag it.
-- Previews must match the final output. They share the same code (`fx.compose`, `overlay.paint`).
+- Previews must match the final output. They share the same code (`src/fx.rs`, `src/overlay.rs`).
 
 ## 7. UI decisions
 
@@ -101,23 +115,27 @@ English
 
 - Projects keep byte-for-byte copies of their media, the full original song and the selected range,
   so they stay editable after the originals are moved or deleted.
-- When the format changes, raise `project.VERSION`, keep older files opening with sensible defaults,
-  and test both.
+- When the format changes, raise `VERSION` in `src/project.rs`, keep older files opening with sensible
+  defaults, and test both.
 - Write files through a temporary name and rename, so a crash never leaves a broken file.
-
 - The music library lives in the user's data folder, not in the cache, and "clear cache" never touches
   it. Projects work on their own copy, so editing or deleting library items never changes a project.
 
 ## 9. Building and testing
 
-- Release builds are folder builds (`python build_exe.py`). A single self-extracting file triggers
-  antivirus heuristics and leaves files behind when it is killed.
+- Release builds are folder builds (`python scripts/build.py`), described in
+  [docs/building.md](docs/building.md). A single self-extracting file triggers antivirus heuristics and
+  leaves files behind when it is killed.
+- The version number is written in one place: `[workspace.package]` in `Cargo.toml`.
 - Pushing a `v*` tag publishes a release (`.github/workflows/release.yml`). Do that only when the
   maintainer asks for it. Third-party actions stay pinned to a commit hash.
 - Do not try to evade antivirus software. Remove the cause: unpacking, missing version information,
   missing signature, unused components.
-- Before handing over a change, run every script in `_test/`. Before handing over a build, also run
-  `MirrorBeat.exe --selftest report.json`.
+- Before handing over a change, run `cargo test --workspace --release --locked`,
+  `cargo clippy --workspace --all-targets` and every `python/tests/test_rust_*.py`. Before handing over
+  a build, also run `MirrorBeat.exe --selftest report.json`; `scripts/build.py` does that with the package
+  it made.
+- The other scripts in `python/tests/` test the previous version. They only matter when its files change.
 - Tests must not touch the user's settings, temp files or projects, must not play sound and must not
   open windows on the desktop.
 - Measure before and after a performance change and report both numbers.
@@ -126,8 +144,10 @@ English
 ## 10. Code
 
 - Comments explain *why*, not *what*. Match the style of the surrounding file.
-- Keep image, audio and planning logic out of `gui.py`, so the command line can share it.
-- Prefer the standard library and existing dependencies. Pin release versions in
-  `requirements-build.txt`.
-- The source is MIT. When a bundled dependency changes, update `THIRD_PARTY_NOTICES.md` and check that
-  its license is compatible with distributing the build under GPL-3.0.
+- Keep image, audio, project and planning logic in the core crate, so the interface and the command line
+  share it.
+- Prefer the standard library and existing dependencies. `Cargo.lock` fixes every version; build with
+  `--locked`.
+- The source and the package are MIT, so nothing that would put the package under the GPL or LGPL may be
+  linked in. After changing a dependency, run `python scripts/licenses.py`: it updates
+  `THIRD_PARTY_NOTICES.md` and stops at licenses nobody has checked yet.

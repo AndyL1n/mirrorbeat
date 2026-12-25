@@ -7,10 +7,10 @@ __pycache__/
 .venv/
 venv/
 .venv-build/
+/target/
 
 # 你的素材與產出（不進版控）
-photos/*
-!photos/.gitkeep
+photos/
 frames/
 _debug/
 circles.json
@@ -23,5 +23,5 @@ concat.txt
 *.m4a
 
 # 測試腳本要進版控，產生出來的素材不要
-_test/*
-!_test/*.py
+/python/tests/*
+!/python/tests/*.py
