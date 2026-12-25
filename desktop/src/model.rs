@@ -236,6 +236,9 @@ impl Document {
 
     /// 輸出工作。規則和命令列共用，見 [`mirrorbeat::job`]。
     pub fn job(&self, fast: bool) -> Result<Job, String> {
+        if self.songs.iter().any(|song| song.sound.leads && song.sound.pulse.is_none()) {
+            return Err("音樂的拍點還在分析，等時間軸上的「分析拍點中…」消失之後再輸出一次".into());
+        }
         let taken: HashMap<&PathBuf, Taken> =
             self.items.iter().filter_map(|item| Some((&item.shot.path, item.media.taken?))).collect();
         self.to_project().job(fast, &|shot| taken.get(&shot.path).copied())

@@ -31,6 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Enter` and `Esc` answer only the dialog on top, not also the question about unsaved work or the backup below it.
 - `Enter` after typing the start or the end of a clip confirms the number. It used to accept the clip and close the window.
 - When the sound device does not say how much sound it holds back, the picture is no longer ahead of the calculated sound.
+- Exporting before the beats are analysed explains what to wait for.
 
 ### 繁體中文
 
@@ -54,6 +55,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Enter` 與 `Esc` 只回答最上面的對話框，不會連底下的「尚未儲存」或「還原上次的內容」一起回答。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
 - 音效裝置沒有說明會延後多少聲音時，畫面不會再比推算的聲音早。
+- 拍點還沒分析完就輸出時，會說明要等什麼。
 
 ## [2.0.1] - 2026-12-25
 

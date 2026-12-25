@@ -2,6 +2,7 @@
 //!
 //! 設定 MIRRORBEAT_SHOTS 資料夾時會把畫面存成 PNG，方便檢查版面。
 
+mod edits;
 mod focus;
 mod library;
 mod media;
