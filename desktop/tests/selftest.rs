@@ -99,6 +99,7 @@ fn passes_without_trusting_or_locking_the_project_folder() {
     let report = folder.report();
     assert_eq!(output.status.code(), Some(0), "{report:#}");
     assert_eq!((&report["ok"], &report["running"]), (&Value::Bool(true), &Value::Null));
+    assert_eq!(step(&report, "library")["detail"]["clips"], 1);
     assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
     assert!(!report.to_string().contains(folder.0.to_str().unwrap()));
     folder.assert_clean();

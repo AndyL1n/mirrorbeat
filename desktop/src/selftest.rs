@@ -17,6 +17,7 @@ use mirrorbeat::{
     export::{self, Clip, Event, Job},
     ffmpeg, files,
     fx::{Effects, Transition},
+    library::Library,
     overlay::{self, Item, Kind, Texts},
     photo::open_photo,
     planner::Span,
@@ -50,6 +51,7 @@ const CHECKS: &[(&str, bool, Check)] = &[
     ("photos", true, photos),
     ("subject", true, subject),
     ("beats", true, beats),
+    ("library", true, library),
     ("project", true, project),
     ("export", true, export),
     ("color", true, color),
@@ -379,6 +381,24 @@ fn beats(bench: &Bench) -> Result<Value, String> {
         return Err(format!("{bpm:.1} BPM、{} 拍、最多差 {error:.3} 秒；應為 120 BPM", beats.len()));
     }
     Ok(json!({ "bpm": bpm, "beats": beats.len(), "seconds": duration, "worst_error": error }))
+}
+
+/// 整首存進素材庫再剪出片段；片段的檔案不見了，要能從整首重新剪出來。
+fn library(bench: &Bench) -> Result<Value, String> {
+    let program = bench.ffmpeg()?;
+    let library = Library::new(bench.folder.join("music"));
+    let track = library.add(&bench.write("節拍.wav", &song(8))?, program, None, None, &bench.cancel, &|_| {})?;
+    let cut = bench.folder.join("片段.wav");
+    audio::extract(program, &library.source(&track), (1.0, 3.0), &cut, &bench.cancel)?;
+    let clip = library.save_clip(&track.id, (1.0, 3.0), &cut, "", None)?;
+    let file = || library.clip_file(&track.id, &clip.id, program, &bench.cancel);
+    fs::remove_file(file()?).map_err(text)?;
+    let seconds = audio::duration(program, &file()?, &bench.cancel)?;
+    if (seconds - 2.0).abs() > 0.05 {
+        return Err(format!("重新剪出的片段長度不對：{seconds:.2} 秒，應為 2 秒"));
+    }
+    let (songs, clips, _) = library.stats();
+    Ok(json!({ "songs": songs, "clips": clips, "seconds": seconds }))
 }
 
 /// 存檔後刪掉原始素材、搬走整個專案，再開啟時內容與素材仍要完全相同。

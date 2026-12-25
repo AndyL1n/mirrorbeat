@@ -381,7 +381,7 @@ Python 版的功能都已經移植，包含自動偵測、選取片段、即時�
 請確認你有權使用該音樂，並遵守 [YouTube 服務條款](https://www.youtube.com/t/terms)。
 
 **打包成資料夾版**執行 `python build_rust.py`，會產生 `dist/MirrorBeat-rust/`、壓縮檔與它的 SHA-256，並收集第三方元件的授權全文，
-見[打包說明](docs/building.md#rust-版)。`MirrorBeat.exe --selftest report.json` 用自動產生的素材檢查解碼、偵測、拍點、專案、
+見[打包說明](docs/building.md#rust-版)。`MirrorBeat.exe --selftest report.json` 用自動產生的素材檢查解碼、偵測、拍點、素材庫、專案、
 輸出、取消、字型與顯示卡，過程不開視窗、不出聲，也不碰你的設定；必要項目失敗時以非 0 的結束碼結束。`--version` 印出版本。
 
 ### Rust 專案工具
