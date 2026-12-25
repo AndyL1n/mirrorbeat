@@ -83,6 +83,8 @@ pub(super) struct Recovery {
     backed: Option<Document>,
     written: Option<Instant>,
     question: Option<Question>,
+    /// 只問了正要開啟的專案，其他的備份還沒問過。
+    others: bool,
     /// 還原之後接著加入的照片或音樂。
     files: Vec<PathBuf>,
     cache: Cache,
@@ -148,6 +150,7 @@ impl Recovery {
             backed: None,
             written: None,
             question: None,
+            others: false,
             files: Vec::new(),
             cache: Cache::default(),
         }
@@ -190,11 +193,16 @@ impl App {
             let total = backups.len();
             let same = |backup: &Backup| backup.project.as_ref().is_some_and(|project| is_same_place(project, opening));
             backups.retain(same);
-            if backups.len() < total {
-                self.say("另外還有沒存檔的自動備份，直接開啟程式時會詢問是否還原");
-            }
+            self.recovery.others = backups.len() < total;
         }
         self.ask(Question { backups, files });
+    }
+
+    /// 專案開好之後才說，不然會被開啟的訊息蓋掉。
+    pub(super) fn mention_other_backups(&mut self) {
+        if std::mem::take(&mut self.recovery.others) {
+            self.say_more("另外還有沒存檔的自動備份，直接開啟程式時會詢問是否還原");
+        }
     }
 
     /// 檔案可能很多，放在背景才不會拖慢啟動。
@@ -358,10 +366,10 @@ impl App {
     pub(super) fn finish_restore(&mut self, backup: Backup, complete: bool) {
         // 先有新的備份，才刪掉舊的。有素材找不到時舊的先留著：可能只是外接硬碟沒接上。
         self.write_backup(complete.then_some(backup));
-        if !complete {
-            self.say("有素材找不到，原本的自動備份先留著，下次開啟程式時可以再還原一次");
-        }
         self.say("已還原自動備份，確認沒問題後記得存檔");
+        if !complete {
+            self.say_more("有素材找不到，原本的自動備份先留著，下次開啟程式時可以再還原一次");
+        }
         let files = std::mem::take(&mut self.recovery.files);
         self.open_files(files);
     }

@@ -28,6 +28,8 @@ pub(super) enum Next {
 pub(super) struct Storage {
     /// None 是還沒存過。
     pub path: Option<PathBuf>,
+    /// 還沒有存檔的位置時，建議的檔名。開啟時少了素材的專案用它，才不會蓋掉原本完整的那一份。
+    suggested: Option<PathBuf>,
     /// 上次存檔或剛開啟時的內容；和現在不同就是有變動還沒存。None 是還沒存過。
     clean: Option<Document>,
     /// 正在存的內容。
@@ -61,6 +63,12 @@ impl Storage {
 
 pub(super) fn is_project(path: &Path) -> bool {
     has_extension(path, &[EXTENSION])
+}
+
+/// 「作品.mbproj」少了素材時，另存成「作品（缺素材）.mbproj」。
+fn incomplete(path: &Path) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!("{stem}（缺素材）.{EXTENSION}"))
 }
 
 pub(super) fn human(bytes: u64) -> String {
@@ -134,7 +142,7 @@ impl App {
 
     /// 檔名；有變動還沒存就加上星號。
     pub(super) fn project_name(&self) -> String {
-        let name = self.storage.path.as_deref().and_then(Path::file_name);
+        let name = self.storage.path.as_deref().or(self.storage.suggested.as_deref()).and_then(Path::file_name);
         let name = name.map_or("未命名專案".into(), |name| name.to_string_lossy());
         format!("{name}{}", if self.is_dirty() { "*" } else { "" })
     }
@@ -190,25 +198,37 @@ impl App {
             covers: layers.into_iter().filter_map(|layer| Some(Cover::new(media.get(&layer.path)?.clone(), layer))).collect(),
             songs: sounds.into_iter().map(|sound| Song::new(sound, None)).collect(),
         };
-        let restored = opening.backup;
+        let (restored, missing) = (opening.backup, opening.missing);
+        // 略過的素材已經不在這份內容裡，直接存回去就永遠不見了，所以不記原本的位置。
+        let suggested = opening.path.as_deref().filter(|_| !missing.is_empty()).map(incomplete);
+        self.start_over(opening.path.clone().filter(|_| missing.is_empty()));
+        if restored.is_some() || !missing.is_empty() {
+            self.storage.clean = None; // 現在的內容和專案檔不一樣。
+        }
+        self.storage.suggested = suggested;
         if let (Some(path), None) = (&opening.path, &restored) {
-            self.say(format!("已開啟專案：{}（主畫面 {} 個片段）", path.display(), self.document.items.len()));
-        }
-        self.start_over(opening.path);
-        if opening.outside > 0 && restored.is_none() {
-            self.say(format!("有 {} 個素材不在專案旁邊的資料夾，再存一次就會一起複製進去", opening.outside));
-        }
-        self.mention_doubtful();
-        let missing = opening.missing;
-        if let Some(backup) = restored {
-            self.storage.clean = None; // 備份的內容還沒存進專案。
-            self.finish_restore(backup, missing.is_empty());
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let count = self.document.items.len();
+            self.say(format!("已開啟專案：{name}（主畫面 {count} 個片段）\n{}", path.display()));
+            if opening.outside > 0 {
+                self.say_more(format!("有 {} 個素材不在專案旁邊的資料夾，再存一次就會一起複製進去", opening.outside));
+            }
         }
         if !missing.is_empty() {
             let more = if missing.len() > 12 { "\n…" } else { "" };
             let list = missing[..missing.len().min(12)].join("\n");
-            self.warn("有素材找不到", format!("以下 {} 個檔案找不到或打不開，已經略過：\n{list}{more}", missing.len()));
+            let text = format!(
+                "以下 {} 個檔案找不到或打不開，已經略過：\n{list}{more}\n\n\
+                 原本的專案檔不會更動，存檔時會另存成新的檔案。把素材放回原本的位置，再開啟一次就會完整。",
+                missing.len()
+            );
+            self.warn("有素材找不到", text);
         }
+        if let Some(backup) = restored {
+            self.finish_restore(backup, missing.is_empty());
+        }
+        self.mention_doubtful();
+        self.mention_other_backups();
     }
 
     fn pick_project(&mut self, frame: &eframe::Frame) {
@@ -238,7 +258,8 @@ impl App {
         let mut dialog = file_dialog(frame)
             .set_title("儲存專案")
             .add_filter("MirrorBeat 專案", &[EXTENSION]);
-        dialog = match self.storage.path.as_deref().and_then(|path| Some((path.parent()?, path.file_name()?))) {
+        let place = self.storage.path.as_deref().or(self.storage.suggested.as_deref());
+        dialog = match place.and_then(|path| Some((path.parent()?, path.file_name()?))) {
             Some((folder, name)) => dialog.set_directory(folder).set_file_name(name.to_string_lossy()),
             None => dialog.set_file_name(format!("{}.{EXTENSION}", self.settings.output_name())),
         };

@@ -220,8 +220,22 @@ impl App {
         }
     }
 
+    /// 接在剛才那句話後面。用 say 的話，同一格先說的會被蓋掉而看不到。
+    fn say_more(&mut self, text: impl Into<String>) {
+        let before = std::mem::take(&mut self.status);
+        self.say(text);
+        if !before.is_empty() {
+            self.status = format!("{before}　{}", self.status);
+        }
+    }
+
+    /// 前一個訊息還沒看完時接在後面，不能蓋掉它。
     fn warn(&mut self, title: &str, text: impl Into<String>) {
-        self.notice = Some((title.into(), text.into()));
+        let text = text.into();
+        match &mut self.notice {
+            Some((first, old)) if *first != title || *old != text => *old += &format!("\n\n{title}：\n{text}"),
+            _ => self.notice = Some((title.into(), text)),
+        }
     }
 
     fn start(&mut self, title: &'static str) -> Arc<AtomicBool> {
@@ -336,6 +350,7 @@ impl App {
                         self.say(format!("{title}失敗：{error}"));
                         self.warn(title, error);
                     }
+                    self.mention_other_backups();
                 }
             }
         }
@@ -384,7 +399,7 @@ impl App {
             _ => format!("加入 {photos} 張照片、{videos} 支影片"),
         });
         if recorded < count {
-            self.say(format!("其中 {} 個沒有相機記錄的拍攝時間，改用檔案時間排序", count - recorded));
+            self.say_more(format!("其中 {} 個沒有相機記錄的拍攝時間，改用檔案時間排序", count - recorded));
         }
         self.mention_doubtful();
     }
@@ -406,7 +421,7 @@ impl App {
     fn mention_doubtful(&mut self) {
         let doubtful = self.document.items.iter().filter(|item| item.needs_review()).count();
         if doubtful > 0 {
-            self.say(format!("有 {doubtful} 張的主體需要檢查，按 F3 逐張看，沒問題就按 F4"));
+            self.say_more(format!("有 {doubtful} 張的主體需要檢查，按 F3 逐張看，沒問題就按 F4"));
         }
     }
 
@@ -696,7 +711,8 @@ impl App {
             ui,
             |ui| {
                 let status = egui::Label::new(RichText::new(&self.status).size(12.0).weak()).truncate();
-                if ui.add(status.sense(egui::Sense::click())).on_hover_text("按一下看完整的工作紀錄").clicked() {
+                let hint = format!("{}\n按一下看完整的工作紀錄", self.status);
+                if ui.add(status.sense(egui::Sense::click())).on_hover_text(hint.trim_start()).clicked() {
                     self.show_log = true;
                 }
             },

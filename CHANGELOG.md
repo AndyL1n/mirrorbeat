@@ -30,6 +30,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Undo names the latest edit immediately, and splitting a title, picture-in-picture or song is no longer called adding one.
 - `Enter` and `Esc` answer only the dialog on top, not also the question about unsaved work or the backup below it.
 - `Enter` after typing the start or the end of a clip confirms the number. It used to accept the clip and close the window.
+- A project that is opened while some of its files are missing is no longer saved over the original project file. It counts as
+  unsaved and is stored under a new name. The same goes for a backup with missing files.
+- Opening a project shows everything there is to say. Notes about files outside its folder, other backups or missing files
+  used to be replaced by the next message at once.
 
 ### 繁體中文
 
@@ -52,6 +56,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 復原會立刻顯示最新一步的名稱；分割標題、子畫面或音樂不會再顯示成「加入」。
 - `Enter` 與 `Esc` 只回答最上面的對話框，不會連底下的「尚未儲存」或「還原上次的內容」一起回答。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
+- 開啟專案時少了素材，存檔不會再蓋掉原本的專案檔，素材就不會永遠不見。這時算是還沒存檔，會另存成新的檔案；還原少了素材的備份也一樣。
+- 開啟或還原專案時，該說的會一起顯示。以前「素材不在專案旁邊」「另外還有備份」「有素材找不到」等說明一出現就被下一句蓋掉。
 
 ## [2.0.1] - 2026-12-25
 

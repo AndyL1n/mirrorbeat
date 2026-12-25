@@ -8,6 +8,7 @@ mod media;
 #[cfg(windows)]
 mod online;
 mod photos;
+mod projects;
 mod timeline;
 #[cfg(windows)]
 mod setup;

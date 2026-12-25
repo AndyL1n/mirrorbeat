@@ -386,7 +386,7 @@ impl App {
         self.say(format!("重新偵測了 {done} 張照片"));
         self.mention_doubtful();
         if missed > 0 {
-            self.say(format!("有 {missed} 張找不到主體，維持原樣；請用「點選主體位置」指定"));
+            self.say_more(format!("有 {missed} 張找不到主體，維持原樣；請用「點選主體位置」指定"));
         }
     }
 
