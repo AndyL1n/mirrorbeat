@@ -78,7 +78,7 @@ cargo test --release --locked --test audio benchmark_sound -- --ignored --nocapt
 
 ## macOS 計畫
 
-2026-12-24 起暫緩，維護者通知之後才恢復。屆時先支援 Apple Silicon，Intel Mac 依實測再決定。
+macOS 桌面版自 2026-12-24 起暫緩，維護者通知之後才恢復；[行動端核心與 `.xcframework`](#行動端核心與-xcframework)（`ffi` feature 與 C ABI）不受影響，可持續開發。屆時桌面版先支援 Apple Silicon，Intel Mac 依實測再決定。
 
 1. **恢復自動測試。** macOS 的工作在 `tests.yml` 的[歷史版本](https://github.com/AndyL1n/mirrorbeat/blob/d41bd1168b0f07873dd8f2399cb28e8508b759ac/.github/workflows/tests.yml)裡，還沒有完整跑過一次。
    暫緩之前，只有最早的排程命令在 Apple Silicon 上執行過並通過對照，其他部分都還沒有在 Mac 上試過。
