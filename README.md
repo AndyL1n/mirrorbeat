@@ -350,8 +350,7 @@ gh attestation verify MirrorBeat-<版本>-windows-x64.zip --repo AndyL1n/mirrorb
 |---|---|
 | [docs/how-it-works.md](docs/how-it-works.md) | 對齊、偵測、拍點與效能的作法 |
 | [docs/building.md](docs/building.md) | 打包、自檢、簽章、發行與回報誤判 |
-| [docs/windows-rust-handoff.md](docs/windows-rust-handoff.md) | 目前的狀態：驗證過什麼、還沒驗證什麼、已知的限制 |
-| [docs/rust-roadmap.md](docs/rust-roadmap.md) | 改寫成 Rust 的結果與量測，以及 macOS 版的計畫 |
+| [docs/status.md](docs/status.md) | 驗證過什麼、還沒驗證什麼、已知的限制、量測，以及 macOS 版的計畫 |
 | [CHANGELOG.md](CHANGELOG.md) | 各版本的變動 |
 | [AGENTS.md](AGENTS.md) | 給 AI 工具與貢獻者的專案規則，包含 commit 格式 |
 

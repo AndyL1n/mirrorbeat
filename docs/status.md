@@ -1,26 +1,40 @@
-# 改寫成 Rust 的紀錄
+# 目前的狀態
 
 [← 回到 README](../README.md)
 
-MirrorBeat 從 2.0.0 起全部以 Rust 寫成，日常使用不需要 Python。這裡記錄改寫的結果、量測，以及之後的 macOS 計畫。
-哪些地方驗證過、哪些還沒有，見[目前的狀態](windows-rust-handoff.md)。
+MirrorBeat 從 2.0.0 起全部以 Rust 寫成。要接手開發，先看 README 的[開發](../README.md#開發)一節和 [AGENTS.md](../AGENTS.md)。
 
-改寫期間的順序與逐項進度保留在 Git 歷史裡：
-[改寫計畫](https://github.com/AndyL1n/mirrorbeat/blob/d41bd1168b0f07873dd8f2399cb28e8508b759ac/docs/rust-roadmap.md)、
-[交接文件](https://github.com/AndyL1n/mirrorbeat/blob/d41bd1168b0f07873dd8f2399cb28e8508b759ac/docs/windows-rust-handoff.md)。
+- [驗證過的部分](#驗證過的部分)・[還沒驗證的部分](#還沒驗證的部分)・[已知的限制](#已知的限制)
+- [改寫時的決定](#改寫時的決定)・[量測](#量測)
+- [macOS 計畫](#macos-計畫)
 
-## 結果
+## 驗證過的部分
 
-| 階段 | 狀態 |
-|---|---|
-| 排程、照片、偵測、音樂與輸出 | 完成，九支[對照測試](../python/README.md#對照測試)確認和前一版一致 |
-| 專案檔、音樂素材庫與當機復原 | 完成，和前一版共用同一種格式與同一個資料夾 |
-| 桌面程式與命令列 | 完成，前一版視窗裡的功能都在 |
-| Windows 打包、自檢與發行流程 | 完成，見[打包說明](building.md) |
-| 在乾淨的 Windows 11 上驗收 | 等待人工執行，見[步驟](building.md#在乾淨的-windows-11-驗收) |
-| macOS | 2026-12-24 起暫緩，見[下面的計畫](#macos-計畫) |
+每次推送到 `main` 與 pull request，[Tests 流程](../.github/workflows/tests.yml)都會在 Windows 上：
 
-改寫時決定的事：
+- 執行全部的 Rust 測試，包含[不開視窗的介面操作](../desktop/src/tests.rs)。
+- 用九支[對照測試](../python/README.md#對照測試)和前一版比較，包含第 1 至 3 版的舊專案、受損的檔案、不可信任的路徑，以及兩個版本同時使用。
+- 檢查[第三方授權清單](../THIRD_PARTY_NOTICES.md)、打包，再把壓縮檔解開執行自檢。
+
+## 還沒驗證的部分
+
+自動測試不出聲、不開視窗，也不連線到 YouTube，GitHub 的電腦也沒有顯示卡編碼器。這些要靠人在實機上確認：
+
+- 在[乾淨的 Windows 11](building.md#在乾淨的-windows-11-驗收) 與 Windows 10 上執行。
+- 真正的播放與拖曳手感、多個不同縮放比例的螢幕。
+- 從 YouTube 實際下載。[測試](../tests/youtube.rs)使用假的 yt-dlp。
+- NVIDIA NVENC、AMD AMF 與 Intel Quick Sync。
+- 手機直接拍攝的 HEIC。測試只用過合成的檔案。
+- Windows 登出、關機與磁碟空間不足時的當機備份。
+
+## 已知的限制
+
+- 沒有數位簽章，可能出現 [SmartScreen 或防毒軟體的提示](../README.md#防毒軟體跳出警告)。
+- AVIF 不支援分塊儲存的檔案。
+- 選取片段的視窗會把整首歌解碼到記憶體，每小時的音樂約需 1 GB。
+- 只有 64 位元的 Windows 版本，macOS [暫緩](#macos-計畫)。
+
+## 改寫時的決定
 
 - **不附帶 OpenCV、FFmpeg 與 yt-dlp。** 需要的影像運算自己寫，另外兩個使用電腦上安裝的。
 - **不使用 GPL 或 LGPL 的元件。** 前一版的 HEIC 解碼含有 x265，整包因此要依 GPL 散布；現在改用純 Rust 的解碼器，整包都是 MIT。
@@ -29,6 +43,10 @@ MirrorBeat 從 2.0.0 起全部以 Rust 寫成，日常使用不需要 Python。�
 - **數值以前一版為準。** 無法完全相同的地方，差異寫在對照測試裡：縮放後的像素最多差一階（滿分 255），模糊底圖與整支影片最多差兩階；
   文字由不同的程式庫繪製，字型、大小、粗細與位置相同，邊緣的像素略有不同。
 - **只有兩種極端的音樂結果不同**，兩者都不足以剪輯：全靜音時找不到拍點（前一版會回報一個），短於約 0.35 秒時不再出錯。
+
+改寫期間的順序與逐項進度保留在 Git 歷史裡：
+[改寫計畫](https://github.com/AndyL1n/mirrorbeat/blob/d41bd1168b0f07873dd8f2399cb28e8508b759ac/docs/rust-roadmap.md)、
+[交接文件](https://github.com/AndyL1n/mirrorbeat/blob/d41bd1168b0f07873dd8f2399cb28e8508b759ac/docs/windows-rust-handoff.md)。
 
 ## 量測
 
@@ -54,7 +72,7 @@ cargo test --release --locked --test planner benchmark_planner -- --ignored --no
 
 ## macOS 計畫
 
-維護者通知之後才恢復。屆時先支援 Apple Silicon，Intel Mac 依實測再決定。
+2026-12-24 起暫緩，維護者通知之後才恢復。屆時先支援 Apple Silicon，Intel Mac 依實測再決定。
 
 1. **恢復自動測試。** macOS 的工作在 `tests.yml` 的[歷史版本](https://github.com/AndyL1n/mirrorbeat/blob/d41bd1168b0f07873dd8f2399cb28e8508b759ac/.github/workflows/tests.yml)裡，還沒有完整跑過一次。
    暫緩之前，只有最早的排程命令在 Apple Silicon 上執行過並通過對照，其他部分都還沒有在 Mac 上試過。
