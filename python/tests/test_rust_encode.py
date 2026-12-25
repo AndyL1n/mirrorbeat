@@ -93,7 +93,7 @@ def main(binary):
             assert audio_stream["codec_id"] == "aac"
             # 編碼器會把最後一格補滿，解碼之後才是真正的長度。
             sound = subprocess.check_output([
-                ffmpeg, "-v", "error", "-i", with_audio, "-map", "0:a", "-f", "s16le", "-",
+                ffmpeg, "-v", "error", "-i", with_audio, "-map", "0:a", "-ac", "1", "-f", "s16le", "-",
             ])
             assert abs(len(sound) / 2 / 48000 - 0.4) < 0.002
         analysis = subprocess.check_output([

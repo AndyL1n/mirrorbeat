@@ -157,21 +157,19 @@ DATA = {
 original, data = TMP / "作品.mbproj", TMP / "data.json"
 PR.dump(DATA, original, bundle=False)
 data.write_text(json.dumps(DATA), encoding="utf-8")
-content = [f.read_bytes() for f in (*photos, clip, song)]
+content = [f.read_bytes() for f in (*photos, song)]        # 有完整的音源就用它，不用剪好的片段
 
 
 def check(path):
     """專案或備份的內容和原本的作品相同，而且素材都找得到。"""
-    want, got = PR.load(original)[0], PR.load(path)
-    assert not got[1], got[1]
-    got = got[0]
-    files = [Path(p["path"]) for p in got["photos"]] + [Path(got["audio"][key]) for key in ("path", "source")]
+    want, got = (json.loads("\n".join(run("project-info", file))) for file in (original, path))
+    assert not got["missing"], got["missing"]
+    files = [Path(p["path"]) for p in got["photos"] + got["music"]]
     assert [f.read_bytes() for f in files] == content
     for one in (want, got):
-        one["photos"] = [{key: p[key] for key in ("name", "cx", "cy", "r", "conf", "beats", "skip")} for p in one["photos"]]
-        one["audio"] = {key: one["audio"][key] for key in ("label", "sel", "bpm", "duration", "beats")}
-    assert all(want[key] == got[key] for key in ("photos", "audio", "plan")), (want, got)
-    return files
+        for entry in one["photos"] + one["music"]:
+            del entry["path"]
+    assert all(want[key] == got[key] for key in ("photos", "music", "plan", "output")), (want, got)
 
 
 def pending():
@@ -188,7 +186,7 @@ finish(rust); finish(python)
 assert not list(work.iterdir()) and not list(backups.iterdir())
 print("兩個版本認得彼此執行中的工作資料夾與備份，正常結束都不留東西")
 
-# ---------------------------------------------------------------- Rust 當機，由 Python 清理與還原
+# ---------------------------------------------------------------- Rust 當機，由 Python 清理
 
 rust, rust_folder = start_rust(original, backups)
 python, python_folder = start_python("_MEItwo", data)
@@ -197,13 +195,13 @@ assert python_finds() == {rust_folder} == rust_finds()
 assert HK.clean_leftovers(root)[0] == 1 and not rust_folder.exists() and python_folder.exists()
 (stem, path, project, when), = pending()
 assert Path(project) == original and abs(time.time() - when) < 60
-used = check(path)[3]                                   # 片段跟著備份走，工作資料夾清掉了也還在
-assert used.is_relative_to(backups)
-HK.Recovery(backups).discard(stem)                      # Python 還原之後繼續用那個片段，只刪掉備份本身
-assert used.exists() and not rust_finds(), "Python 版的視窗還開著，片段可能正在用"
+check(path)                                             # 內容是新的格式，由 Rust 還原
 finish(python)
-assert rust_finds() == {used.parent} and rust_cleans()[0] == 1 and not list(backups.iterdir())
-print("Rust 當機後，Python 能清掉暫存並還原內容")
+restored = TMP / "Rust 的還原.mbproj"
+assert run("restore-backup", root, backups, restored) == [f"4\t{sum(map(len, content))}"]
+check(restored)
+assert not run("backups", backups) and not list(backups.iterdir()) and not rust_finds()
+print("Rust 當機後，Python 能清掉暫存又不動到備份，之後還原得回來")
 
 # ---------------------------------------------------------------- Python 當機，由 Rust 清理與還原
 
@@ -220,7 +218,7 @@ line, = run("backups", backups)
 when, path, project = line.split("\t")
 assert Path(project) == TMP / "python 的作品.mbproj" and time.strptime(when, "%Y-%m-%dT%H:%M:%S")
 restored = TMP / "還原.mbproj"
-assert run("restore-backup", root, backups, restored) == [f"5\t{sum(map(len, content))}"]
+assert run("restore-backup", root, backups, restored) == [f"4\t{sum(map(len, content))}"]
 check(restored)
 assert not run("backups", backups) and "沒有可以還原" in subprocess.run(
     [PROGRAM, "restore-backup", root, backups, TMP / "x.mbproj"], capture_output=True, encoding="utf-8").stderr
@@ -231,7 +229,7 @@ print("Python 當機後，Rust 能清掉暫存並還原內容")
 # 有素材找不到時先留著備份，之後還能再還原一次
 photos[0].rename(TMP / "外接硬碟.png")
 run("restore-backup", root, backups, TMP / "少一張.mbproj")
-assert len(PR.load(TMP / "少一張.mbproj")[0]["photos"]) == 2 and len(run("backups", backups)) == 1
+assert len(json.loads("\n".join(run("project-info", TMP / "少一張.mbproj")))["photos"]) == 2 and len(run("backups", backups)) == 1
 (TMP / "外接硬碟.png").rename(photos[0])
 run("restore-backup", root, backups, TMP / "完整.mbproj")
 check(TMP / "完整.mbproj")

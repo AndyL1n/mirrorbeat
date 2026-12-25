@@ -371,7 +371,9 @@ for name, output, plan, texts in (
     assert (encoder, frames) == ("x264", round(total * fps)) and len(b) == len(raw) == frames, (encoder, len(b), frames)
     # Python 用秒數截斷，片長不是整數格時會少最後一格；靜態影片的切點也由 FFmpeg 換算，會差一格。
     assert frames - 1 <= len(a) <= frames, (len(a), frames)
-    assert streams(theirs_file) == streams(ours_file), (streams(theirs_file), streams(ours_file))
+    # 聲音現在一律混成 48 kHz 立體聲，前一版照原本的取樣率。
+    assert streams(theirs_file)[0] == streams(ours_file)[0], (streams(theirs_file), streams(ours_file))
+    assert "aac" in streams(ours_file)[1] and "48000 Hz, stereo" in streams(ours_file)[1], streams(ours_file)
     assert all(tag in streams(ours_file)[0] for tag in ("h264", "yuv420p(tv, bt709", f"{fps} fps"))
     own = psnr(b, raw)
     assert own.min() > 33, (name, own.min())
@@ -392,7 +394,8 @@ for name, output, plan, texts in (
     fade = (FADE["in"], FADE["out"]) if "fade" in plan else (0, 0)
     gain = np.array([P.fade_gain((k + 0.5) * 0.05, *fade, total) for k in range(n)])
     assert abs(sa - sb) < 0.06 and abs(sb - total) < 0.06, (sa, sb, total)
-    assert np.abs(vb[1:n] - gain[1:]).max() < 0.03 and np.abs(va[1:n] - vb[1:n]).max() < 0.01, name
+    # 前一版是單聲道，現在是立體聲，壓縮的誤差不同。
+    assert np.abs(vb[1:n] - gain[1:]).max() < 0.03 and np.abs(va[1:n] - vb[1:n]).max() < 0.03, name
     print(f"  {name}：{frames} 格，兩版的 PSNR 最低 {both.min():.1f} dB，音量和淡化曲線最多差 {np.abs(vb[1:n] - gain[1:]).max():.3f}")
 
 
@@ -432,7 +435,9 @@ for key in ("cx", "cy", "r", "conf", "method"):
     blank[2].pop(key)
 refuses(f"主體圓：\n{blank[2]['name']}", project(photos=blank))
 refuses("拍點", project(audio={**AUDIO, "beats": []}))
-refuses("音樂", project(audio=None))
+silent = TMP / "沒有音樂.mp4"
+result = run("render-project", FF, project(audio=None), silent)
+assert result.returncode == 0 and len(streams(silent)) == 1, "現在沒有音樂也能輸出，只有畫面"
 refuses("沒有要輸出的照片", project(photos=[{**one, "skip": True} for one in PHOTOS]))
 refuses("沒有這種編碼器", project(), TMP / "不該出現.mp4", "--encoder", "nope")
 ours_file.write_bytes(b"keep")

@@ -124,7 +124,11 @@ cid = call("library-clip", "--name", "主歌", FF, lib.root, t1["id"], 3, "9.5")
 c = lib.clip(t1["id"], cid)
 f = lib.clip_file(t1["id"], cid, FF)
 assert (c["name"], c["start"], c["end"], f.name) == ("主歌", 3, 9.5, c["file"])
-assert f.read_bytes() == A.extract(one, 3, 9.5, TMP / "same.wav", FF).read_bytes(), "剪出來的片段要一樣"
+# 前一版剪單聲道的音樂時會變成立體聲，音量也少了 3 dB。
+with wave.open(str(f)) as ours, wave.open(str(A.extract(one, 3, 9.5, TMP / "same.wav", FF))) as theirs:
+    assert (ours.getnchannels(), theirs.getnchannels()) == (1, 2) and ours.getframerate() == theirs.getframerate()
+    ours, theirs = (np.frombuffer(sound.readframes(sound.getnframes()), "<i2") for sound in (ours, theirs))
+assert len(ours) == len(theirs) // 2 and np.abs(ours / 2 ** .5 - theirs[::2]).max() <= 2, "剪出來的片段要一樣"
 assert abs(c["bpm"] - 120) < 3 and abs(c["duration"] - 6.5) < .02 and len(c["beats"]) > 8
 assert lib.save_clip(t1["id"], 3, 9.5, f)["id"] == cid, "同一段不重複存"
 f.unlink()

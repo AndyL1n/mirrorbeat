@@ -1,4 +1,7 @@
-"""對照 Rust 與 Python 的專案檔：同一個檔案兩邊讀出來要一樣，互相存的也都開得起來。只用合成素材。"""
+"""對照 Rust 與 Python 的專案檔：前一版存的檔案，兩邊讀出來要一樣。只用合成素材。
+
+第 5 版起可以有好幾段音樂與好幾個標題，舊的內容換成新的寫法再比；前一版打不開第 5 版。
+"""
 
 import json
 import os
@@ -56,6 +59,8 @@ def compare(path):
     out["target_frac"] = out["target_frac"] or [0.5, 0.5, 0.4]  # 沒有就用預設構圖
     for text in out["texts"].values():
         text["color"] = text["color"].lower()
+    title = out["texts"].pop("title")
+    out["texts"]["titles"] = [{**title, "at": 0}] if title["text"].strip() else []      # 沒有打字就當作沒有
     assert close(want["output"], got["output"]), (want["output"], got["output"])
     assert close(want["plan"], got["plan"]), (want["plan"], got["plan"])
     assert missing == got["missing"], (missing, got["missing"])
@@ -66,14 +71,21 @@ def compare(path):
         keys = ["cx", "cy", "r", "beats", "skip"] + (["conf"] if a["r"] else [])
         assert all(close(a[k], b[k]) for k in keys), (a, b)
         assert not a["r"] or b["method"] == (a["method"] if a["method"] in METHODS else "scored")
-    a, b = want["audio"], got["audio"]
-    assert bool(a) == bool(b)
+    a = want["audio"]
+    assert len(got["music"]) == bool(a)
     if a:
-        assert same_path(a["path"], b["path"]) and same_path(a["source"], b["source"])
+        b, = got["music"]
         sel = [min(86400, max(0, v)) for v in a["sel"] or (0, 0)]     # Python 只檢查型別，沒有夾住範圍
-        assert close(sel if sel[0] < sel[1] else None, b["sel"]), (a["sel"], b["sel"])
-        assert close(a["beats"], b["beats"]) and close(a["bpm_hint"], b["bpm_hint"]), (a, b)
-        assert not a["beats"] or close([a["bpm"], a["duration"]], [b["bpm"], b["duration"]])
+        if a["source"] and sel[0] < sel[1]:                           # 改用完整的音源，拍點也以整首計時
+            path, start = a["source"], sel[0]
+            assert close(sel, b["sel"]), (a["sel"], b["sel"])
+        else:
+            path, start = a["path"], 0
+            assert b["sel"][0] == 0 and (not a["beats"] or close(a["duration"], b["sel"][1])), (a, b)
+        assert same_path(path, b["path"]) and close(a["bpm_hint"], b["bpm_hint"]), (a, b)
+        assert (b["at"], b["track"], b["volume"], b["mute"], b["leads"]) == (0, 0, 1, False, True)
+        assert len(a["beats"]) == len(b.get("beats") or ()), (a, b)
+        assert not a["beats"] or (close(a["bpm"], b["bpm"]) and np.allclose(np.add(a["beats"], start), b["beats"], atol=1e-6))
     return got
 
 
@@ -113,13 +125,13 @@ work.mkdir()
 saved = work / "py.mbproj"
 PR.dump(FULL, saved)
 got = compare(saved)
-assert got["outside"] == 0 and got["audio"]["label"] == "我的歌  [3.00s → 9.00s]"
+assert got["outside"] == 0 and got["music"][0]["title"] == "我的歌"
 assert [p["name"] for p in got["photos"]] == [f.name for f in photos]
 
 # 沒有複製素材的專案，路徑指向外面
 loose = work / "loose.mbproj"
 PR.dump(FULL, loose, bundle=False)
-assert compare(loose)["outside"] == 6
+assert compare(loose)["outside"] == 5
 print("Python 存的專案，Rust 讀到的內容相同")
 
 # ---------------------------------------------------------------- 舊版本與異常內容
@@ -177,7 +189,7 @@ for _ in range(300):
     compare(write(broken))
 print("舊版本與 300 份異常內容，兩邊檢查後的結果相同")
 
-for text in ("[]", "{}", "", "null", '{"format":"mirror-beat-edit","version":5}', "[" * 100000, '{"format":"other"}',
+for text in ("[]", "{}", "", "null", '{"format":"mirror-beat-edit","version":6}', "[" * 100000, '{"format":"other"}',
              '{"format":"mirror-beat-edit"', "\ufeff" + json.dumps(document)):
     target.write_text(text, encoding="utf-8")
     result = run("project-info", target)
@@ -204,37 +216,34 @@ for entry in ({"rel": "../secret.png"}, {"rel": "..\\secret.png"}, {"rel": str(s
     assert not data["photos"] and len(data["missing"]) == 1, (entry, data)
 data = rust(write({"format": PR.FORMAT, "photos": [{"path": str(secret), "rel": "../x.png"}],
                    "audio": {"path": str(clip), "source": str(note)}}))
-assert data["photos"] and data["audio"] and data["audio"]["source"] is None, "音源不能夾帶別的檔案"
+assert data["photos"] and same_path(data["music"][0]["path"], clip), "音源不能夾帶別的檔案"
 print("跳出資料夾、網路位置與不是媒體的路徑都不會使用")
 
 # ---------------------------------------------------------------- Rust 存的專案
 
 copied = work / "rust 版.mbproj"
 result = run("project-copy", saved, copied)
-assert result.returncode == 0 and result.stdout.startswith("6\t"), result
+assert result.returncode == 0 and result.stdout.startswith("5\t"), result
 assert run("project-copy", saved, copied).returncode == 1, "不能蓋掉已經有的專案"
 folder = PR.bundle_dir(copied)
 shutil.rmtree(PR.bundle_dir(saved)); saved.unlink()
 moved = TMP / "搬到別處"
 work.rename(moved); media.rename(TMP / "原始檔不見了")
 copied, folder = moved / copied.name, moved / folder.name
-again = compare(copied)
+again = rust(copied)
 first = [Path(p["path"]).read_bytes() for p in again["photos"]]
 origin = [Path(str(f).replace(str(media), str(TMP / "原始檔不見了"))) for f in (*photos, clip, song)]
 assert first == [f.read_bytes() for f in origin[:4]], "照片要逐位元組相同，順序也要對"
-assert Path(again["audio"]["path"]).read_bytes() == origin[4].read_bytes()
-assert Path(again["audio"]["source"]).read_bytes() == origin[5].read_bytes()
+assert Path(again["music"][0]["path"]).read_bytes() == origin[5].read_bytes()
 for key in ("output", "plan"):
     assert close(got[key], again[key]), key
-assert close(got["audio"]["beats"], again["audio"]["beats"]) and again["outside"] == 0
-assert not PR.audit(copied)["missing"] and not list(moved.glob("*.tmp"))
-
-# Python 開啟後再存一次，Rust 仍然讀得到同樣的內容
-data, missing = PR.load(copied)
-PR.dump(data, copied)
-final = compare(copied)
-assert not missing and [Path(p["path"]).read_bytes() for p in final["photos"]] == first
-print("Rust 存的專案搬走後仍完整，Python 也開得起來")
+assert np.allclose(got["music"][0]["beats"], again["music"][0]["beats"], atol=1e-4) and again["outside"] == 0
+assert not again["missing"] and not list(moved.glob("*.tmp"))
+try:
+    PR.load(copied); raise SystemExit("前一版應該要說檔案比較新")
+except ValueError as error:
+    assert "請更新程式" in str(error)
+print("Rust 存的專案搬走後仍完整，前一版會請使用者更新")
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n全部通過")
