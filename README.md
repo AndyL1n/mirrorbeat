@@ -247,7 +247,7 @@ my-video.mbproj
 my-video_assets/
     0001_photo_01.jpg
     0002_photo_02.jpg
-    source.mp3      ← 完整的原始音樂，之後可以重新選取
+    0003_song.mp3   ← 完整的原始音樂，之後可以重新選取
 ```
 
 要把專案搬到別的電腦，請連同 `_assets` 資料夾一起複製。不想複製素材可以在設定裡關閉，

@@ -1,7 +1,7 @@
 //! 只解開音樂的一段，再混成一條。素材都是當場用 FFmpeg 產生的，找不到 FFmpeg 就略過。
 
 use mirrorbeat::{
-    audio::{decode, decode_part, decode_range, decode_stereo},
+    audio::{decode, decode_part, decode_range, decode_stereo, extract},
     ffmpeg,
     mix::{Mix, Part, Wave, RATE},
     onset::SAMPLE_RATE,
@@ -121,6 +121,20 @@ fn a_part_of_a_song_is_the_same_as_in_the_whole_song() {
     }
     for name in ["song.wav", "high.flac", "song.m4a"] {
         assert!(checked.contains(&name), "{name} 的編碼器是 FFmpeg 內建的");
+    }
+}
+
+#[test]
+fn a_song_with_one_channel_keeps_its_volume_on_both_sides() {
+    let Some(folder) = Folder::new("mono") else { return };
+    let song = folder.make("mono.wav", &["-i", "aevalsrc=0.8*sin(2*PI*440*t):d=3:s=48000"]).unwrap();
+    let piece = folder.path.join("piece.wav");
+    extract(&folder.program, &song, (0.0, 2.0), &piece, &GO).unwrap();
+    let part = decode_range(&folder.program, &song, (1.0, 2.0), &GO).unwrap();
+    for samples in [&folder.whole(&song), &folder.whole(&piece), &*part.samples] {
+        assert!(samples.as_chunks::<2>().0.iter().all(|[left, right]| left == right));
+        let peak = f64::from(*samples.iter().max().unwrap()) / 32767.0;
+        assert!((peak - 0.8).abs() < 0.01, "{peak}");
     }
 }
 

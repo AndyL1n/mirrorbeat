@@ -43,6 +43,7 @@ MirrorBeat has been rewritten in Rust and has a new window: a traditional editor
 **Fixed**
 
 - With FFmpeg 9.1, the export never finished when a mono song had bass right after silence.
+- A piece cut from a mono song is no longer 3 dB quieter than the song.
 - DLL files lying next to an opened project are never loaded.
 
 **Installing and upgrading**
@@ -85,6 +86,7 @@ MirrorBeat 改以 Rust 寫成，視窗也換成傳統剪輯軟體的多軌版面
 **修正**
 
 - 使用 FFmpeg 9.1 時，單聲道音樂在靜音後接低音會讓輸出永遠不結束。
+- 從單聲道音樂剪出來的片段，音量不再比原曲小 3 dB。
 - 放在專案旁邊的 DLL 不會被載入。
 
 **安裝與更新**

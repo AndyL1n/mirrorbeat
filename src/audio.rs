@@ -57,7 +57,9 @@ fn mono(mut command: Command, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
 
 /// 解成播放用的 48 kHz 雙聲道。
 pub fn decode_stereo(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<Vec<i16>, String> {
-    stereo(reading(program, input, 0)?, 0, cancel)
+    let mut command = reading(program, input, 0)?;
+    command.args(["-af", KEEP_MONO]);
+    stereo(command, 0, cancel)
 }
 
 /// 整首的秒數。只拆開容器、不解碼，很長的合輯也很快；沒有聲音可讀就失敗。
@@ -81,7 +83,7 @@ pub fn duration(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<f64
 /// 試聽用，格式同 [`decode_stereo`]。只解開頭的 15 分鐘，長達數小時的合輯才不會佔滿記憶體。
 pub fn decode_opening(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<Vec<i16>, String> {
     let mut command = reading(program, input, 0)?;
-    command.args(["-t", "900"]);
+    command.args(["-t", "900", "-af", KEEP_MONO]);
     stereo(command, 0, cancel)
 }
 
@@ -124,7 +126,7 @@ fn cut(program: &Path, input: &Path, rate: u32, (first, last): (u64, u64)) -> Re
     let origin = seek * u64::from(rate);
     let mut command = reading(program, input, seek)?;
     command.arg("-af").arg(format!(
-        "aresample={rate}:async=1:first_pts=0,atrim=start_sample={}:end_sample={}",
+        "{KEEP_MONO},aresample={rate}:async=1:first_pts=0,atrim=start_sample={}:end_sample={}",
         first - origin,
         last - origin,
     ));
@@ -143,15 +145,24 @@ fn reading(program: &Path, input: &Path, seek: u64) -> Result<Command, String> {
     Ok(command)
 }
 
+/// 單聲道維持單聲道，其他的都變成雙聲道。直接用 -ac 2 的話，FFmpeg 會把單聲道的音量降低 3 dB。
+const KEEP_MONO: &str = "aformat=channel_layouts=mono|stereo";
+
+/// command 要先接好 [`KEEP_MONO`]，單聲道在這裡複製到左右兩邊。
 /// frames 是預計有多少格，不知道就填 0。邊收邊轉換，記憶體裡不會同時有兩份。
 fn stereo(mut command: Command, frames: u64, cancel: &AtomicBool) -> Result<Vec<i16>, String> {
     const MOST: u64 = 10 * 60 * RATE as u64; // 專案檔寫的長度不一定是真的，先留 10 分鐘，不夠再加。
-    command.args(["-ac", "2", "-ar", &RATE.to_string(), "-f", "s16le", "-c:a", "pcm_s16le", "pipe:1"]);
+    const HEADER: u64 = 44; // bitexact 的 WAV 開頭固定這麼長，聲道數寫在第 22 個位元組。
+    command.args(["-ar", &RATE.to_string(), "-fflags", "+bitexact", "-f", "wav", "-c:a", "pcm_s16le", "pipe:1"]);
     let take = |mut output: std::process::ChildStdout| -> io::Result<Vec<i16>> {
         let mut samples = Vec::with_capacity(frames.min(MOST) as usize * CHANNELS);
         let mut block = Vec::new();
+        output.by_ref().take(HEADER).read_to_end(&mut block)?;
+        let copies = if block.get(22) == Some(&1) { CHANNELS } else { 1 };
+        block.clear();
         while output.by_ref().take(1 << 20).read_to_end(&mut block)? > 0 {
-            samples.extend(block.as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes));
+            let values = block.as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes);
+            samples.extend(values.flat_map(|value| std::iter::repeat_n(value, copies)));
             block.clear();
         }
         samples.shrink_to_fit();
@@ -184,7 +195,7 @@ pub fn extract(
         .args(["-y", "-v", "error", "-nostdin", "-ss", &format!("{start:.3}")])
         .args(ffmpeg::media_input(input)?)
         .args(["-t", &format!("{:.3}", (end - start).max(0.05)), "-map", "0:a:0", "-vn"])
-        .args(["-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", "-f", "wav"])
+        .args(["-af", KEEP_MONO, "-ar", "44100", "-c:a", "pcm_s16le", "-f", "wav"])
         .arg(output);
     ffmpeg::capture(&mut command, cancel, None)
         .map(|_| ())
