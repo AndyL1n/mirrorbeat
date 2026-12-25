@@ -328,6 +328,15 @@ impl Library {
         }
     }
 
+    /// 內容和這個檔案一樣的歌。專案有自己的一份副本，代號又不一定由內容算出來（例如 YouTube 的），
+    /// 只能比對內容；大小不同的不必讀，所以很快。
+    pub fn find_copy(&self, path: &Path, cancel: &AtomicBool) -> Option<Track> {
+        if let Some(id) = self.owner(path) {
+            return self.track(&id);
+        }
+        self.tracks().into_iter().find(|track| files::same_content(&self.source(track), path, cancel))
+    }
+
     /// 歌曲數、片段數與佔用的位元組。
     pub fn stats(&self) -> (usize, usize, u64) {
         let tracks = self.tracks();
@@ -893,6 +902,14 @@ mod tests {
         let first = add(&other, Some("網路 歌曲"), Some("abcdefghijk")).unwrap();
         assert_eq!((first.title.as_str(), first.youtube.as_str()), ("網路 歌曲", "abcdefghijk"));
         assert_eq!(add(&song, None, Some("abcdefghijk")).unwrap(), first);
-        assert_eq!(library.find_youtube("abcdefghijk"), Some(first));
+        assert_eq!(library.find_youtube("abcdefghijk"), Some(first.clone()));
+
+        // 專案裡的副本認得出是哪一首，不管代號是怎麼來的。
+        fs::copy(&other, folder.0.join("副本.wav")).unwrap();
+        assert_eq!(library.find_copy(&folder.0.join("副本.wav"), &GO), Some(first));
+        assert_eq!(library.find_copy(&library.source(&track), &GO).map(|found| found.id), Some(track.id));
+        let longer = [fs::read(&other).unwrap(), b"x".to_vec()].concat();
+        assert_eq!(library.find_copy(&folder.file("不同.wav", &longer), &GO), None);
+        assert_eq!(library.find_copy(&folder.0.join("不見了.wav"), &GO), None);
     }
 }

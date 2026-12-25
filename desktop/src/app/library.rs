@@ -50,6 +50,8 @@ pub enum Event {
     Kept(Vec<Kept>),
     /// 要刪除的歌裡專案還在用的原始音源，已經另外複製一份：原本的位置 → 新的位置。
     Moved(HashMap<PathBuf, PathBuf>),
+    /// 時間軸上這些不在素材庫裡的檔案，各是哪一首歌的副本。
+    Matched(Vec<(PathBuf, Option<String>)>),
     /// 音樂可以用，但沒有存進素材庫。
     NotStored(String),
     /// 試聽的聲音，以取消旗標辨認是哪一次。
@@ -108,6 +110,10 @@ pub(super) struct Shelf {
     open: bool,
     /// None 是還沒有讀過。
     tracks: Option<Arc<Vec<Track>>>,
+    /// 專案自己的副本是素材庫裡的哪一首；None 是都不是。專案檔不記這件事，因為素材庫只屬於這台電腦。
+    copies: HashMap<PathBuf, Option<String>>,
+    /// 正在比對的檔案。
+    matching: HashSet<PathBuf>,
     /// 收合起來的歌曲。
     folded: HashSet<String>,
     chosen: Option<Entry>,
@@ -240,10 +246,33 @@ impl Shelf {
         song.library.as_ref().is_some_and(stored) || self.track_of(song).is_some()
     }
 
-    /// 這一段直接用了素材庫裡的哪一首。
+    /// 這一段用的是素材庫裡的哪一首：直接用裡面的檔案，或是專案自己的副本。
     fn track_of(&self, song: &Song) -> Option<&Track> {
         let library = self.library.as_ref()?;
-        self.tracks().iter().find(|track| library.source(track) == song.sound.path)
+        let copy = self.copies.get(&song.sound.path).and_then(Option::as_ref);
+        self.tracks().iter().find(|track| copy == Some(&track.id) || library.source(track) == song.sound.path)
+    }
+
+    /// 這一段在素材庫裡的歌曲與片段。專案重新開啟之後沒有代號，用同一首裡起訖相同的片段。
+    fn place_of(&self, song: &Song) -> Option<(String, Option<String>)> {
+        if let Some((track, clip)) = &song.library {
+            return Some((track.clone(), Some(clip.clone())));
+        }
+        let track = self.track_of(song)?;
+        let is_copy = self.copies.contains_key(&song.sound.path);
+        let clip = track.clips.iter().find(|clip| is_copy && clip.is_at(song.sound.range));
+        Some((track.id.clone(), clip.map(|clip| clip.id.clone())))
+    }
+
+    /// 時間軸上還不知道在不在素材庫裡的檔案。
+    fn unmatched(&self, songs: &[Song]) -> Vec<PathBuf> {
+        let (Some(library), true) = (&self.library, self.tracks.is_some()) else {
+            return Vec::new();
+        };
+        let is_new = |path: &&PathBuf| {
+            !path.starts_with(library.root()) && !self.copies.contains_key(*path) && !self.matching.contains(*path)
+        };
+        songs.iter().map(|song| &song.sound.path).filter(is_new).cloned().collect()
     }
 
     /// 目前列出來的項目，由上到下。
@@ -316,13 +345,14 @@ impl App {
 
     /// 在整首的波形上重新框選時間軸的這一段。
     pub(super) fn trim_again(&mut self, song: u64) {
-        let Some(Song { sound, library, .. }) = self.document.song(song).cloned() else {
+        let Some(known) = self.document.song(song).cloned() else {
             return;
         };
-        let clip = library.and_then(|(track, clip)| {
+        let clip = self.shelf.place_of(&known).and_then(|(track, clip)| {
             let track = self.shelf.library.as_ref()?.track(&track)?;
-            track.clip(&clip).cloned()
+            track.clip(&clip?).cloned()
         });
+        let sound = known.sound;
         let source = Source {
             title: sound.title,
             path: sound.path,
@@ -470,7 +500,9 @@ impl App {
             let report = |text: &str| outbox.send(Message::Stage(text.into()));
             let mut kept = Vec::new();
             for Song { id, sound, .. } in songs {
-                let track = library.add(&sound.path, &program, Some(&sound.title), None, cancel, &report)?;
+                let known = library.find_copy(&sound.path, cancel);
+                let add = || library.add(&sound.path, &program, Some(&sound.title), None, cancel, &report);
+                let track = known.map_or_else(add, Ok)?;
                 audio::extract(&program, &sound.path, sound.range, &piece, cancel)?;
                 let clip = library.save_clip(&track.id, sound.range, &piece, "", None);
                 let _ = std::fs::remove_file(&piece);
@@ -531,7 +563,11 @@ impl App {
     }
 
     pub(super) fn library_event(&mut self, event: Event) {
-        if !matches!(event, Event::Listed(_) | Event::Moved(_) | Event::NotStored(_) | Event::Sound(..)) {
+        let is_aside = matches!(
+            event,
+            Event::Listed(_) | Event::Matched(_) | Event::Moved(_) | Event::NotStored(_) | Event::Sound(..)
+        );
+        if !is_aside {
             self.busy = None;
         }
         match event {
@@ -541,7 +577,16 @@ impl App {
                         first.range.0.total_cmp(&second.range.0).then(first.range.1.total_cmp(&second.range.1))
                     });
                 }
+                if tracks.iter().any(|track| !self.shelf.tracks().iter().any(|old| old.id == track.id)) {
+                    self.shelf.copies.retain(|_, track| track.is_some()); // 多了別的歌，之前找不到的再比對一次。
+                }
                 self.shelf.tracks = Some(Arc::new(tracks));
+            }
+            Event::Matched(found) => {
+                for (path, track) in found {
+                    self.shelf.matching.remove(&path);
+                    self.shelf.copies.insert(path, track);
+                }
             }
             Event::Changed => {}
             Event::Added(count, last, failed) => {
@@ -644,8 +689,26 @@ impl App {
         }
     }
 
+    /// 在背景找出專案的副本各是素材庫裡的哪一首。
+    fn match_copies(&mut self) {
+        let paths = self.shelf.unmatched(&self.document.songs);
+        let (Some(library), false) = (self.shelf.library.clone(), paths.is_empty()) else {
+            return;
+        };
+        self.shelf.matching.extend(paths.iter().cloned());
+        let outbox = self.outbox.clone();
+        thread::spawn(move || {
+            let find = |path: PathBuf| {
+                let track = library.find_copy(&path, &AtomicBool::new(false));
+                (path, track.map(|track| track.id))
+            };
+            outbox.send(Message::Library(Event::Matched(paths.into_iter().map(find).collect())));
+        });
+    }
+
     /// 每一格都要顧的事：試聽與專案的音樂不能疊在一起、播完要收尾、別的視窗可能改過素材庫。
     pub(super) fn watch_library(&mut self, ui: &Ui) {
+        self.match_copies();
         // 輸入框跟著面板或那一列一起消失時，打好的名稱先存起來；不然那一列再出現時會卡在改名的樣子。
         let visible = self.is_library_visible();
         let gone = |renaming: &Renaming| !visible || !self.shelf.is_listed(&renaming.entry);
@@ -819,9 +882,10 @@ impl App {
         }
     }
 
-    /// 時間軸上有還沒收進素材庫的音樂。
+    /// 時間軸上有還沒收進素材庫的音樂。正在比對的先不算，按鈕才不會閃一下。
     fn can_keep(&self) -> bool {
-        self.document.songs.iter().any(|song| !self.shelf.has(song))
+        let is_matching = |song: &Song| self.shelf.matching.contains(&song.sound.path);
+        self.document.songs.iter().any(|song| !is_matching(song) && !self.shelf.has(song))
     }
 
     fn library_rows(&mut self, ui: &mut Ui) {
@@ -829,9 +893,7 @@ impl App {
         if lines.is_empty() {
             ui.weak("找不到符合的音樂或片段");
         }
-        let place = |song: &Song| song.library.clone().map(|(track, clip)| (track, Some(clip)));
-        let whole = |song: &Song| self.shelf.track_of(song).map(|track| (track.id.clone(), None));
-        let used: Vec<_> = self.document.songs.iter().filter_map(|song| place(song).or_else(|| whole(song))).collect();
+        let used: Vec<_> = self.document.songs.iter().filter_map(|song| self.shelf.place_of(song)).collect();
         let tracks = self.shelf.tracks.clone().unwrap_or_default();
         let mut act = None;
         ui.spacing_mut().item_spacing.y = 1.0;

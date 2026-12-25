@@ -557,7 +557,9 @@ fn store(
         return Ok(None);
     };
     let report = |text: &str| outbox.send(Message::Stage(text.into()));
-    match library.add(&source.path, program, Some(&source.title), youtube, cancel, &report) {
+    let known = library.find_copy(&source.path, cancel).filter(|_| youtube.is_none());
+    let add = || library.add(&source.path, program, Some(&source.title), youtube, cancel, &report);
+    match known.map_or_else(add, Ok) {
         Ok(track) => {
             source.path = library.source(&track);
             source.editing = source.editing.take().filter(|editing| track.clip(&editing.clip).is_some());

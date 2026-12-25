@@ -488,3 +488,46 @@ fn deleting_library_music_never_breaks_a_project() {
     settle(&mut window);
     assert_eq!(window.state().document().items.len(), 3, "回到照片分頁，刪除鍵才是移除照片");
 }
+
+#[test]
+fn a_reopened_project_knows_its_music_in_the_library() {
+    if mirrorbeat::ffmpeg::find().is_none() {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    }
+    let folder = Folder::new("known");
+    let mut window = window(&folder);
+    let library = window.state().library().clone();
+    import(&mut window, &folder.0);
+    let path = folder.0.join("作品.mbproj");
+    window.state_mut().save_to(path.clone());
+    wait(&mut window, "存檔", |app| !app.is_busy());
+    press(&mut window, Key::N);
+    window.state_mut().open_files(vec![path]);
+    wait(&mut window, "開啟專案", |app| !app.is_busy());
+    press(&mut window, Key::M);
+    wait(&mut window, "清單", App::is_listed);
+    settle(&mut window);
+    assert!(!main_song(&window).sound.path.starts_with(library.root()), "專案用的是自己的一份");
+    assert!(window.query_by_label_contains("收藏").is_none(), "已經在素材庫裡，不必再收藏");
+    assert!(!window.state().is_dirty());
+
+    // 重新選取時也認得原本的片段，可以選擇覆蓋；預設另存，取了名字也不會改到原本的。
+    window.get_by_role_and_label(Role::Tab, "音樂").click();
+    window.run_steps(2);
+    window.get_by_label("重新選取片段…").click();
+    wait(&mut window, "波形", App::is_trimming);
+    assert!(window.query_by_label("覆蓋原本的片段").is_some() && !window.state().trim().replace);
+    window.state_mut().trim_mut().name = "全曲".into();
+    let range = window.state().trim().range;
+    finish_trim(&mut window, range, "只存到素材庫");
+    let [track] = &library.tracks()[..] else { panic!("同一首歌存了兩份") };
+    let names: Vec<_> = track.clips.iter().map(|clip| clip.name.as_str()).collect();
+    assert_eq!(names, ["片段 1", "全曲"]);
+
+    // 從素材庫刪掉之後才需要收藏。
+    pick(&mut window, "節拍");
+    remove(&mut window, "刪除");
+    settle(&mut window);
+    assert!(window.query_by_label_contains("收藏").is_some());
+}
