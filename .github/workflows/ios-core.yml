@@ -1,0 +1,93 @@
+name: iOS Core
+
+# Builds the algorithms for native iOS apps (src/ffi.rs) as an XCFramework, which only a Mac can do.
+# release.yml calls this with the version, so a release contains exactly what this workflow describes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - Cargo.toml
+      - Cargo.lock
+      - "ffi/**"
+      - .github/workflows/ios-core.yml
+  pull_request:
+    paths:
+      - "src/**"
+      - Cargo.toml
+      - Cargo.lock
+      - "ffi/**"
+      - .github/workflows/ios-core.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Version for the file name, such as 2.0.2. Without it the name has no version.
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# In a called workflow, github.workflow is the name of the caller. Without the prefix, this one and
+# tests.yml would share a group during a release and cancel each other.
+concurrency:
+  group: ios-core-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  xcframework:
+    name: XCFramework
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-ios --target aarch64-apple-ios-sim
+      - run: cargo +stable test --release --locked --no-default-features --features ffi
+      # Apple no longer accepts bitcode, and debug symbols of the standard library only add size.
+      - name: Build the static libraries
+        env:
+          RUSTFLAGS: -C embed-bitcode=no
+        run: |
+          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+            cargo +stable build --release --locked --lib --no-default-features --features ffi --target "$target"
+            strip -S "target/$target/release/libmirrorbeat.a"
+          done
+      - name: Package the XCFramework and the Swift wrapper
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          zip="MirrorBeatCore${VERSION:+-$VERSION}.xcframework.zip"
+          mkdir -p dist/ios
+          xcodebuild -create-xcframework \
+            -library target/aarch64-apple-ios/release/libmirrorbeat.a -headers ffi/include \
+            -library target/aarch64-apple-ios-sim/release/libmirrorbeat.a -headers ffi/include \
+            -output dist/ios/MirrorBeatCore.xcframework
+          cp ffi/swift/MirrorBeatCore.swift dist/ios/
+          cd dist/ios
+          zip -r -y -X "$zip" MirrorBeatCore.xcframework
+          shasum -a 256 "$zip" > "$zip.sha256"
+          shasum -a 256 MirrorBeatCore.swift > MirrorBeatCore.swift.sha256
+      # Compile the wrapper against both slices of the package, so a header that does not match is found here.
+      - name: Check that Swift can use the package
+        run: |
+          mkdir "$RUNNER_TEMP/check"
+          unzip -q dist/ios/MirrorBeatCore*.xcframework.zip -d "$RUNNER_TEMP/check"
+          cd "$RUNNER_TEMP/check/MirrorBeatCore.xcframework"
+          xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios17.0 \
+            -I ios-arm64/Headers "$GITHUB_WORKSPACE/dist/ios/MirrorBeatCore.swift"
+          xcrun --sdk iphonesimulator swiftc -typecheck -target arm64-apple-ios17.0-simulator \
+            -I ios-arm64-simulator/Headers "$GITHUB_WORKSPACE/dist/ios/MirrorBeatCore.swift"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MirrorBeatCore-ios-xcframework
+          path: |
+            dist/ios/MirrorBeatCore*.xcframework.zip
+            dist/ios/MirrorBeatCore*.xcframework.zip.sha256
+            dist/ios/MirrorBeatCore.swift
+            dist/ios/MirrorBeatCore.swift.sha256
+          retention-days: 14
+          if-no-files-found: error

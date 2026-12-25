@@ -104,6 +104,16 @@ cargo test --release --locked -p mirrorbeat-desktop -- --ignored --nocapture off
 gh workflow run tests.yml --ref <分支>
 ```
 
+行動端核心由 [iOS Core 流程](../.github/workflows/ios-core.yml)在 macOS 上測試與建置，產物是 `MirrorBeatCore-ios-xcframework`，同樣保留 14 天。
+只有改到 `src/`、`ffi/`、`Cargo.toml`、`Cargo.lock` 或這個流程時才會自動執行，手動執行時把上面的 `tests.yml` 換成 `ios-core.yml`。
+裡面有：
+
+| 檔案 | 說明 |
+|---|---|
+| `MirrorBeatCore.xcframework.zip` | 實機與 Apple Silicon 模擬器用的靜態函式庫和 C 標頭檔。發行時檔名會加上版本 |
+| `MirrorBeatCore.swift` | [Swift 封裝](../ffi/swift/MirrorBeatCore.swift)，要和同一次建置的函式庫一起使用 |
+| 兩個 `.sha256` | 上面兩個檔案的雜湊值 |
+
 ## 在乾淨的 Windows 11 驗收
 
 用沒有裝過 Rust、Python 與 [Visual C++ 可轉散發套件](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)的 Windows 11 x64，
