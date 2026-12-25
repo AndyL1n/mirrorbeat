@@ -90,7 +90,8 @@ pub(super) fn human(bytes: u64) -> String {
 impl App {
     pub fn is_dirty(&self) -> bool {
         // 還沒加入任何東西時，只調了設定不算作品。
-        self.storage.clean.as_ref() != Some(&self.document) && !(self.document.is_empty() && self.storage.path.is_none())
+        let named = self.storage.path.is_some() || self.storage.suggested.is_some();
+        self.storage.clean.as_ref() != Some(&self.document) && (named || !self.document.is_empty())
     }
 
     /// 離開目前的作品（關閉、開新、開別的）。有變動還沒存就先處理。

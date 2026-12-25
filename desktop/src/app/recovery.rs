@@ -46,6 +46,8 @@ enum Order {
 struct Question {
     /// 由新到舊，一次問一份。
     backups: Vec<Backup>,
+    /// 一開始有幾份。
+    total: usize,
     /// 問完之後要開啟的檔案。
     files: Vec<PathBuf>,
 }
@@ -195,7 +197,7 @@ impl App {
             backups.retain(same);
             self.recovery.others = backups.len() < total;
         }
-        self.ask(Question { backups, files });
+        self.ask(Question { total: backups.len(), backups, files });
     }
 
     /// 專案開好之後才說，不然會被開啟的訊息蓋掉。
@@ -297,9 +299,13 @@ impl App {
     }
 
     pub(super) fn recovery_dialog(&mut self) {
-        let Some(backup) = self.recovery.question.as_ref().and_then(|question| question.backups.first()) else {
+        let Some(question) = &self.recovery.question else {
             return;
         };
+        let Some(backup) = question.backups.first() else {
+            return;
+        };
+        let place = format!("{} / {}", question.total - question.backups.len() + 1, question.total);
         let project = backup.project.as_deref().and_then(Path::file_name);
         let project = project.map_or("未命名專案".into(), |name| name.to_string_lossy());
         let time = chrono::DateTime::<chrono::Local>::from(backup.time).format("%Y-%m-%d %H:%M");
@@ -312,7 +318,12 @@ impl App {
         let modal = egui::Modal::new(egui::Id::unique("recovery")).show(&self.context.clone(), |ui| {
             ui.set_width(420.0);
             ui.heading("還原上次的內容");
-            ui.label("上次沒有正常結束，留有一份還沒存檔的自動備份：");
+            if question.total > 1 {
+                ui.label(format!("上次沒有正常結束，留有 {} 份還沒存檔的自動備份，一份一份決定：", question.total));
+                ui.weak(place);
+            } else {
+                ui.label("上次沒有正常結束，留有一份還沒存檔的自動備份：");
+            }
             ui.add_space(4.0);
             ui.label(RichText::new(project).strong());
             ui.weak(time.to_string());
@@ -329,11 +340,11 @@ impl App {
                 }
             });
         });
-        // 點在外面不算回答，所以不用 should_close。
-        for (key, choice) in [(Key::Enter, Answer::Restore), (Key::Escape, Answer::Later)] {
-            if takes_key(&modal, key) {
-                answer = answer.or(Some(choice));
-            }
+        if takes_key(&modal, Key::Enter) {
+            answer = answer.or(Some(Answer::Restore));
+        }
+        if modal.should_close() {
+            answer = answer.or(Some(Answer::Later));
         }
         let Some(answer) = answer else {
             return;
@@ -344,7 +355,8 @@ impl App {
         let backup = question.backups.remove(0);
         match answer {
             Answer::Restore => {
-                // 已經決定還原，就不再開啟別的專案。
+                // 一次只能編輯一份，其餘的留到下次。已經決定還原，也不再開啟別的專案。
+                self.recovery.others |= !question.backups.is_empty();
                 question.files.retain(|file| !is_project(file));
                 self.recovery.files = question.files;
                 let cancel = self.start("還原上次的內容");
@@ -357,7 +369,7 @@ impl App {
             }
             Answer::Later => {
                 self.say("自動備份還留著，下次開啟程式時會再詢問");
-                self.open_files(question.files);
+                self.ask(question);
             }
         }
     }

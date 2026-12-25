@@ -39,6 +39,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Closing the window while Settings is open keeps the changed settings.
 - The question about unsaved work appears alone. When the window was closed with another dialog open, both were shown on top of
   each other. The other dialog comes back after “取消”.
+- When several backups are left after a crash, the question shows which one it is about, such as “1 / 3”, and “稍後再說” goes on to
+  the next one. It used to skip all of them.
+- The question about a backup can also be closed by clicking beside it, which means “稍後再說”.
 
 ### 繁體中文
 
@@ -66,6 +69,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 輸出影片之後又改過，關閉、開新專案或開啟別的專案時會照一般情況詢問。以前會默默蓋掉專案檔，或在影片旁邊建立新的專案。
 - 開著「設定」直接關閉視窗時，改過的設定會留下來。
 - 詢問要不要存檔時只會出現這一個視窗。以前開著其他對話框關閉程式時，兩個會疊在一起；現在按「取消」就回到原本的對話框。
+- 當機後留有好幾份備份時，會標出現在是第幾份，例如「1 / 3」；按「稍後再說」接著問下一份。以前會連其他幾份一起跳過。
+- 詢問要不要還原時，點視窗外面也算「稍後再說」。
 
 ## [2.0.1] - 2026-12-25
 
