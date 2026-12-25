@@ -1,9 +1,9 @@
 //! 右邊的屬性面板。選了什麼片段就顯示它的設定，也可以從上方的分頁切換到整支影片的設定。
 
-use super::{layout::fold, viewer::percent, App, Pick};
+use super::{layout::fold, viewer::{is_reduced, percent}, App, Pick};
 use crate::{
     icons::Icon,
-    model::{Document, Item, Plan, Song},
+    model::{Document, Item, Plan, Song, MIN_SIDE},
     settings::Settings,
     theme,
     trim::clock,
@@ -800,7 +800,13 @@ impl App {
             ui.weak("在成品上：圈內拖曳移動，圓周拖曳或滾輪縮放。靠近中線會吸住，按住 Alt 暫時不吸。");
             let Circle { x, y, radius } = self.document.target_pixels();
             ui.monospace(format!("圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px"));
-            let subject = self.document.items.get(self.current).and_then(Item::subject);
+            let item = self.document.items.get(self.current);
+            let subject = item.and_then(Item::subject);
+            let missing = match item {
+                None => "還沒有照片或影片",
+                Some(item) if item.shot.whole => "這張是「整張放進畫面」，不對齊主體",
+                Some(_) => "這張還沒有主體的圓，請先在原圖上標出主體",
+            };
             ui.horizontal_wrapped(|ui| {
                 if ui.button("置中 X").on_hover_text("左右置中，上下位置不變").clicked() {
                     self.document.setup.target.x = 0.5;
@@ -812,9 +818,9 @@ impl App {
                     self.document.setup.target = Document::default().setup.target;
                 }
                 let native = ui.add_enabled(subject.is_some(), egui::Button::new("原始大小 100%"));
-                if let Some(subject) = subject.filter(|_| {
-                    native.on_hover_text("讓這張以原始像素呈現，不重新取樣").clicked()
-                }) {
+                // 提示要在停用時也掛上去，不能等有圓才處理這個按鈕。
+                let native = native.on_hover_text("讓這張以原始像素呈現，不重新取樣").on_disabled_hover_text(missing);
+                if let Some(subject) = subject.filter(|_| native.clicked()) {
                     let target = self.document.target_pixels();
                     self.document.set_target_pixels(Circle { radius: subject.radius, ..target });
                 }
@@ -825,11 +831,11 @@ impl App {
             }
             let lowest = scales.iter().copied().fold(f64::MAX, f64::min) * 100.0;
             let highest = scales.iter().copied().fold(0.0, f64::max) * 100.0;
-            let reduced = scales.iter().filter(|&&scale| scale < 0.999).count();
+            let reduced = scales.iter().filter(|&&scale| is_reduced(scale)).count();
             let here = subject.map_or("此張 —".into(), |subject| percent(radius / subject.radius));
             ui.label(format!("縮放（原圖 = 100%）：{here}　｜　全部 {lowest:.0}%～{highest:.0}%"));
             if reduced > 0 {
-                let text = format!("⚠ {reduced} 張被縮小，按「依原圖解析度」放大畫布即可保留細節");
+                let text = format!("⚠ {reduced} 張被縮小，按「依原圖解析度」調整畫布即可保留細節");
                 ui.colored_label(theme::WARN, text);
             } else {
                 ui.weak("✓ 每一張的主體像素都不少於原圖");
@@ -863,19 +869,19 @@ impl App {
                 let Size { width, height } = &mut document.setup.canvas;
                 for (label, side) in [("寬", width), ("高", height)] {
                     // 編碼器只接受偶數的寬高。
-                    if number(ui, label, side, 64..=7680, 2.0, "").changed() {
+                    if number(ui, label, side, MIN_SIDE..=7680, 2.0, "").changed() {
                         *side &= !1;
                     }
                 }
                 let button = ui.button("依原圖解析度");
-                let hover = "維持目前構圖，把畫布放大到剛好每一張都不必縮小";
+                let hover = "維持目前構圖，把畫布換成剛好每一張都不必縮小的大小，可能比現在大，也可能比較小";
                 if !button.on_hover_text(hover).clicked() {
                     return;
                 }
                 match document.native_canvas() {
                     Some(size) if size.width.max(size.height) <= 7680 => {
                         document.setup.canvas = size;
-                        self.status = format!("解析度設為 {}×{}，主體最大的那張剛好 100%", size.width, size.height);
+                        self.status = format!("解析度設為 {}×{}，沒有任何一張被縮小", size.width, size.height);
                     }
                     Some(size) => {
                         let text = format!(

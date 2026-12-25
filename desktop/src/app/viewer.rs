@@ -156,6 +156,11 @@ pub(super) fn percent(scale: f64) -> String {
     format!("此張 {:.0}%{note}", scale * 100.0)
 }
 
+/// 比原圖小就會損失細節；放大或剛好 100% 都不用提醒。
+pub(super) fn is_reduced(scale: f64) -> bool {
+    scale < 0.999
+}
+
 /// 子畫面在螢幕上的位置；shown 是整個成品畫面。
 fn cover_area(cover: &Cover, shown: Rect) -> Rect {
     let Size { width, height } = cover.media.size;
@@ -920,8 +925,7 @@ impl App {
         let space = if shown.width() > 260.0 { "　" } else { "\n" }; // 直式的預覽放不下一整行。
         let place = format!("{width}×{height}{space}圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px");
         let below = caption(painter, shown.min, place, Color32::from_white_alpha(200));
-        let enlarged = radius > native * 1.001;
-        let color = if enlarged { Color32::from_rgb(255, 179, 0) } else { Color32::from_rgb(139, 195, 74) };
+        let color = if is_reduced(radius / native) { theme::WARN } else { Color32::from_rgb(139, 195, 74) };
         caption(painter, below, percent(radius / native), color);
     }
 }

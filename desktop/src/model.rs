@@ -328,9 +328,11 @@ impl Document {
     }
 
     /// 維持構圖，讓主體最大的那張剛好 100% 的畫布；沒有任何一張會被縮小。
+    /// 主體很小時最短邊停在 MIN_SIDE，這時主體會比 100% 大一點。
     pub fn native_canvas(&self) -> Option<Size> {
         let largest = self.active().filter_map(Item::subject).map(|subject| subject.radius).fold(0.0, f64::max);
-        let scale = largest / self.target_pixels().radius;
+        let shortest = f64::from(self.setup.canvas.width.min(self.setup.canvas.height));
+        let scale = (largest / self.target_pixels().radius).max(f64::from(MIN_SIDE) / shortest);
         let side = |length: u32| (f64::from(length) * scale / 2.0).ceil() as u32 * 2;
         (largest > 0.0).then(|| Size {
             width: side(self.setup.canvas.width),
@@ -405,6 +407,9 @@ fn free(taken: impl Iterator<Item = (u32, f64, f64)>, wanted: u32, start: f64, e
         .collect();
     (wanted..).find(|track| !busy.contains(track)).unwrap_or(wanted)
 }
+
+/// 輸出畫布最短的邊長。
+pub const MIN_SIDE: u32 = 64;
 
 /// 復原紀錄。停手一段時間後的樣子才算一步，所以一次拖曳就是一步。
 pub struct History {

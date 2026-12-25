@@ -51,6 +51,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   while it is being changed. The number of beats counts only the part that is used.
 - Without FFmpeg, the panel no longer claims that the computer has no usable GPU encoder.
 - Changing the length of a clip in the inspector no longer changes the length of the others when “fill the whole song” is on: it works like trimming and splitting on the timeline, and all of them say that the option was turned off. Custom seconds stop at the end of the video, and with no clip or several clips selected the inspector describes the clips that are really selected.
+- The scale shown on the result is orange when the subject is made smaller, as in the 「畫面」 page, instead of when it is enlarged. 「依原圖解析度」 no longer makes a canvas below 64 pixels and says that the canvas can also get smaller, and 「原始大小 100%」 explains why it cannot be used.
 
 ### 繁體中文
 
@@ -88,6 +89,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 播放鍵旁的 BPM 是播放頭這裡的那一首，不再固定是第一首，調整「指定 BPM」時也會馬上跟著變；拍點數只計算用到的這一段。
 - 還沒有 FFmpeg 時，不會再說這台電腦沒有可用的顯示卡編碼器。
 - 開著「鋪滿整首」時在屬性面板改一個片段的長度，不再連帶改變其他片段：做法和在時間軸上修剪、分割一樣，而且都會說明這個選項已取消。自訂秒數最長到影片結尾；沒有選取或選取多個片段時，屬性面板說的就是真正選取的那些。
+- 成品上的縮放比例改成主體被縮小時才顯示橘色，和「畫面」分頁一致，不再是放大時。「依原圖解析度」不會再算出小於 64 像素的畫布，也說明畫布可能變小；「原始大小 100%」不能用時會說明原因。
 
 ## [2.0.1] - 2026-12-25
 

@@ -1,15 +1,23 @@
 //! 右邊的屬性面板。
 
 use super::{
-    photo, settle, shot,
+    drag, photo, press, settle, shot,
     timeline::{drag_with, ends, fill, holds},
     video::clip,
     wait, window, Folder, Window,
 };
-use crate::settings::Settings;
-use eframe::egui::{vec2, Event, Key, Modifiers, Role};
+use crate::{
+    model::{Cover, Document, Song},
+    settings::Settings,
+    theme,
+};
+use eframe::egui::{vec2, Color32, Event, Key, Modifiers, Role, Shape};
 use egui_kittest::kittest::{NodeT, Queryable};
-use mirrorbeat::project::Footage;
+use mirrorbeat::{
+    alignment::{Circle, Size},
+    overlay::Title,
+    project::{Footage, Layer},
+};
 
 /// 切到屬性面板的分頁。視窗高一點，整頁才不必捲動。
 fn page(window: &mut Window, name: &str) {
@@ -230,3 +238,67 @@ fn the_panel_follows_the_selection() {
     shot(&mut window, "inspector-nothing");
     assert!(window.query_by_label_contains("還沒有選取片段").is_some() && window.query_by_label("主體定位").is_none());
 }
+
+/// 成品預覽上「此張 …%」的顏色。
+fn scale_color(window: &Window) -> Color32 {
+    fn find(shape: &Shape) -> Option<Color32> {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().find_map(find),
+            Shape::Text(text) if text.galley.job.text.starts_with("此張") => Some(text.galley.job.sections[0].format.color),
+            _ => None,
+        }
+    }
+    window.output().shapes.iter().find_map(|clipped| find(&clipped.shape)).expect("成品上沒有縮放比例")
+}
+
+#[test]
+fn only_a_reduced_subject_is_a_warning() {
+    let folder = Folder::new("scale");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    page(&mut window, "畫面");
+    let native = window.state().document().items[0].subject().unwrap().radius;
+    for (scale, warned) in [(0.5, true), (1.0, false), (2.0, false)] {
+        let document = window.state_mut().document_mut();
+        let target = document.target_pixels();
+        document.set_target_pixels(Circle { radius: native * scale, ..target });
+        settle(&mut window);
+        assert_eq!(scale_color(&window) == theme::WARN, warned, "成品上的顏色：{scale}");
+        assert_eq!(window.query_by_label_contains("張被縮小").is_some(), warned, "屬性面板的提醒：{scale}");
+    }
+}
+
+#[test]
+fn the_native_canvas_keeps_the_shape_when_it_gets_smaller() {
+    let folder = Folder::new("native");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    let document = window.state_mut().document_mut();
+    document.setup.canvas = Size { width: 1080, height: 1920 };
+    for item in &mut document.items {
+        item.shot.found.as_mut().unwrap().circle.radius = 12.0;
+    }
+    page(&mut window, "畫面");
+    window.get_by_label("依原圖解析度").click();
+    settle(&mut window);
+    let document = window.state().document();
+    let Size { width, height } = document.setup.canvas;
+    assert_eq!((width, height), (64, 114), "短邊停在下限，長寬比不變");
+    assert!(document.scales().all(|scale| scale >= 1.0));
+}
+
+#[test]
+fn the_original_size_explains_why_it_is_off() {
+    let folder = Folder::new("reason");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    window.state_mut().document_mut().items[0].shot.whole = true;
+    page(&mut window, "畫面");
+    assert!(!enabled(&window, Role::Button, "原始大小 100%"));
+    let button = window.get_by_label("原始大小 100%").rect().center();
+    window.hover_at(button);
+    settle(&mut window);
+    assert!(window.query_by_label_contains("不對齊主體").is_some());
+}
+
+/
