@@ -432,6 +432,7 @@ impl App {
                 track: kept.track,
                 volume: kept.volume,
                 mute: kept.mute,
+                fade_on: kept.fade_on,
                 fade: kept.fade,
                 leads,
                 ..sound

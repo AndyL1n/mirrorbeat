@@ -1,6 +1,7 @@
 //! 專案檔（`.mbproj`，內容是 JSON）的讀寫。
 //!
-//! 第 5 版開始有好幾條軌道。第 1 到 4 版（Python 版存的）照樣打得開：唯一的音樂和標題各變成軌道上的一段。
+//! 第 5 版開始有好幾條軌道，第 6 版開始每段音樂的淡入淡出有自己的開關。
+//! 第 1 到 4 版（Python 版存的）照樣打得開：唯一的音樂和標題各變成軌道上的一段。
 //!
 //! 專案檔可能是別人給的，裡面的路徑和數值都檢查過才使用。存檔時把素材原檔逐位元組複製到
 //! 旁邊的 `<專案名>_assets` 資料夾，原始檔案之後搬走或刪掉，專案仍然開得起來。
@@ -30,7 +31,7 @@ use std::{
 
 pub const EXTENSION: &str = "mbproj";
 const FORMAT: &str = "mirror-beat-edit";
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 /// 正常的專案檔不到 1 MB。
 pub(crate) const MAX_FILE: u64 = 64 << 20;
 
@@ -206,6 +207,8 @@ pub struct Sound {
     pub volume: f64,
     /// 暫時不出聲，音量留著。照片仍然可以跟著它的拍子換。
     pub mute: bool,
+    /// 要不要淡入淡出；關閉時秒數留著。真正用到的秒數看 [`Self::fading`]。
+    pub fade_on: bool,
     /// 淡入與淡出的秒數。
     pub fade: (f64, f64),
     /// 照片要不要跟著它的拍子換。
@@ -228,6 +231,7 @@ impl Sound {
             track: 0,
             volume: 1.0,
             mute: false,
+            fade_on: false,
             fade: (0.0, 0.0),
             leads: true,
             bpm_hint: 0.0,
@@ -243,6 +247,11 @@ impl Sound {
     /// 在影片中結束的時刻。
     pub fn end(&self) -> f64 {
         self.at + self.seconds()
+    }
+
+    /// 實際的淡入與淡出秒數；關閉時都是 0。
+    pub fn fading(&self) -> (f64, f64) {
+        if self.fade_on { self.fade } else { (0.0, 0.0) }
     }
 }
 
@@ -602,13 +611,16 @@ impl Sound {
     fn read(value: &Value, path: PathBuf) -> Self {
         let title = text(&value["title"], 500).filter(|title| !title.is_empty()).unwrap_or_else(|| file_name(&path));
         let fade = |index: usize| number(&value["fade"][index], 0.0, 60.0).unwrap_or(0.0);
+        let fade = (fade(0), fade(1));
         Self {
             length: second(&value["length"]).filter(|&length| length > 0.0),
             at: second(&value["at"]).unwrap_or(0.0),
             track: whole(&value["track"], 0, 99).unwrap_or(0),
             volume: volume(&value["volume"], 1.0),
             mute: flag(&value["mute"], false),
-            fade: (fade(0), fade(1)),
+            // 第 5 版沒有開關，有秒數就是有淡化。
+            fade_on: flag(&value["fade_on"], fade != (0.0, 0.0)),
+            fade,
             leads: flag(&value["leads"], true),
             bpm_hint: bpm_hint(value),
             pulse: Pulse::read(value),
@@ -657,6 +669,7 @@ impl Sound {
             "track": self.track,
             "volume": self.volume,
             "mute": self.mute,
+            "fade_on": self.fade_on,
             "fade": [self.fade.0, self.fade.1],
             "leads": self.leads,
             "bpm_hint": self.bpm_hint,
@@ -1239,8 +1252,16 @@ mod tests {
                 width: 0.4,
             }],
             sounds: vec![
-                Sound { volume: 0.5, fade: (1.0, 2.0), ..sound(0.0, (0.0, 30.0)) },
-                Sound { track: 1, mute: true, leads: false, bpm_hint: 60.0, pulse: None, ..sound(28.5, (60.0, 65.0)) },
+                Sound { volume: 0.5, fade_on: true, fade: (1.0, 2.0), ..sound(0.0, (0.0, 30.0)) },
+                Sound {
+                    track: 1,
+                    mute: true,
+                    fade: (0.5, 0.0),
+                    leads: false,
+                    bpm_hint: 60.0,
+                    pulse: None,
+                    ..sound(28.5, (60.0, 65.0))
+                },
             ],
             ..Default::default()
         };
@@ -1263,6 +1284,23 @@ mod tests {
         }
         let broken = load(&path).unwrap();
         assert_eq!((broken.project.shots.len(), broken.missing.len()), (1, 2));
+    }
+
+    #[test]
+    fn fades_saved_before_they_had_a_switch_stay_on() {
+        let folder = Folder::new("fades");
+        let song = folder.file("歌.mp3", "歌");
+        let path = folder.0.join("x.mbproj");
+        let open = |version: u32, entry: Value| {
+            let mut music = json!({ "path": song, "sel": [0.0, 9.0] });
+            music.as_object_mut().unwrap().extend(entry.as_object().unwrap().clone());
+            fs::write(&path, json!({ "format": FORMAT, "version": version, "music": [music] }).to_string()).unwrap();
+            let sound = load(&path).unwrap().project.sounds.remove(0);
+            (sound.fade_on, sound.fade, sound.fading())
+        };
+        assert_eq!(open(5, json!({ "fade": [1.0, 2.0] })), (true, (1.0, 2.0), (1.0, 2.0)));
+        assert_eq!(open(5, json!({ "fade": [0.0, 0.0] })), (false, (0.0, 0.0), (0.0, 0.0)));
+        assert_eq!(open(6, json!({ "fade": [1.0, 2.0], "fade_on": false })), (false, (1.0, 2.0), (0.0, 0.0)));
     }
 
     #[test]
