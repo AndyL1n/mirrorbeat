@@ -13,7 +13,7 @@ mod tests;
 mod trim;
 
 use eframe::egui;
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, process::ExitCode, sync::Arc};
 
 /// 介面用系統的中文與符號字型；程式不附字型檔。
 fn use_system_font(context: &egui::Context) {
@@ -35,7 +35,13 @@ fn use_system_font(context: &egui::Context) {
     context.set_fonts(fonts);
 }
 
-fn main() -> eframe::Result {
+/// 視窗打不開時沒有別的地方可以說明，用系統的訊息框。
+fn explain(error: &eframe::Error) {
+    let text = format!("無法開啟視窗：{error}\n\n請更新顯示卡驅動程式後再試一次。");
+    rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("MirrorBeat").set_description(text).show();
+}
+
+fn main() -> ExitCode {
     let files = startup::files();
     let icon = image::load_from_memory(include_bytes!("../../assets/icon.png")).ok().map(|icon| {
         let icon = icon.into_rgba8();
@@ -56,12 +62,19 @@ fn main() -> eframe::Result {
         viewport,
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "MirrorBeat",
         options,
         Box::new(move |creation| {
             use_system_font(&creation.egui_ctx);
             Ok(Box::new(app::App::new(&creation.egui_ctx, settings::Settings::load(), files)))
         }),
-    )
+    );
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            explain(&error);
+            ExitCode::FAILURE
+        }
+    }
 }

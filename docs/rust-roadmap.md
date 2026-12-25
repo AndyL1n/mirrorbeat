@@ -32,6 +32,8 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 - [桌面程式](../desktop/src/app.rs)第一版已接上匯入、偵測、選段、雙預覽、即時對拍、復原與輸出，並有[不開視窗的操作測試](../desktop/src/tests.rs)。素材庫與當機復原尚未移植；效果與文字尚未和 Python 逐格對照。
 - [YouTube 匯入](../src/youtube.rs)改用使用者自行安裝的 yt-dlp，發行包不隨附。連結只取出影片代號再重新組合，
   不讀使用者的 yt-dlp 設定與外掛。[下載測試](../tests/youtube.rs)使用假的 yt-dlp，不連網路；真的從 YouTube 下載待人工驗收。
+- [打包](building.md#rust-版)、授權清單、`--selftest` 自檢與 CI 產物已完成。連結進去的 196 個元件沒有採用 GPL 或 LGPL 的套件，
+  執行檔只依賴 Windows 內建的 DLL。乾淨 Windows 11 的驗收步驟寫在打包文件，待人工執行。
 - [專案檔](../src/project.rs)沿用 Python 版的 `.mbproj` 第 4 版格式，桌面程式與 CLI 都已接上。[專案對照測試](../_test/test_rust_project.py)
   確認兩版互相開啟的內容一致、素材逐位元相同，並涵蓋第 1 至 3 版的舊專案、300 份受損檔案與不可信的路徑。
   寫入順序是先複製素材、再以暫存檔替換專案檔、最後才清掉不用的素材，中途中斷時舊專案仍然完整。

@@ -284,6 +284,7 @@ python mirror_beat.py all --images photos --audio music.mp3 --out out.mp4
     專案本身就放在同一台伺服器上時不受影響。
   - 清理素材時，只刪除檔名符合本程式命名規則的檔案。
 - FFmpeg 只從安裝路徑或 `PATH` 尋找，不會執行目前資料夾裡的同名程式。FFmpeg 也只能讀取本機檔案。
+- Rust 版不會從啟動時所在的資料夾載入 DLL，也不會佔住那個資料夾；雙擊別人給的專案檔時，放在旁邊的 DLL 不會被執行。
 
 相關測試在 [`_test/test_security.py`](_test/test_security.py)，Rust 版的專案檢查在 [`_test/test_rust_project.py`](_test/test_rust_project.py)。發現安全問題時，請用 [GitHub 的私下回報功能](../../security/advisories/new)，不要公開細節。
 
@@ -366,6 +367,10 @@ cargo build --workspace --release --locked
 在終端機執行 `winget install yt-dlp.yt-dlp`，會一併裝好 Deno 與 FFmpeg；不用這個功能就不必安裝。
 每次只下載一支影片的聲音，保留原本的編碼，播放清單、直播與超過 500 MB 的影片會被拒絕。
 請確認你有權使用該音樂，並遵守 [YouTube 服務條款](https://www.youtube.com/t/terms)。
+
+**打包成資料夾版**執行 `python build_rust.py`，會產生 `dist/MirrorBeat-rust/`、壓縮檔與它的 SHA-256，並收集第三方元件的授權全文，
+見[打包說明](docs/building.md#rust-版)。`MirrorBeat.exe --selftest report.json` 用自動產生的素材檢查解碼、偵測、拍點、專案、
+輸出、取消、字型與顯示卡，過程不開視窗、不出聲，也不碰你的設定；必要項目失敗時以非 0 的結束碼結束。`--version` 印出版本。
 
 ### Rust 專案工具
 
@@ -462,4 +467,4 @@ python _test/test_beats.py          # 拍點準確度（與 librosa 對照，需
 ### 授權
 
 原始碼採用 [MIT 授權](LICENSE)。打包好的執行檔另外包含採用其他授權的元件，整包依 GNU GPL 第 3 版散布，
-詳見[第三方元件](THIRD_PARTY_NOTICES.md)。
+詳見[第三方元件](THIRD_PARTY_NOTICES.md)。Rust 版沒有使用 GPL 或 LGPL 的套件，不受這個限制。

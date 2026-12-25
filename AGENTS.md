@@ -112,6 +112,8 @@ English
 
 - Release builds are folder builds (`python build_exe.py`). A single self-extracting file triggers
   antivirus heuristics and leaves files behind when it is killed.
+- Package the Rust version with `python build_rust.py`. After changing Rust dependencies, run
+  `python rust_licenses.py`.
 - Pushing a `v*` tag publishes a release (`.github/workflows/release.yml`). Do that only when the
   maintainer asks for it. Third-party actions stay pinned to a commit hash.
 - Do not try to evade antivirus software. Remove the cause: unpacking, missing version information,
