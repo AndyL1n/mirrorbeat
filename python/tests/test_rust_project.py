@@ -71,6 +71,8 @@ def compare(path):
         assert same_path(a["path"], b["path"])
         assert (a["name"] or Path(a["path"]).name) == b["name"]
         keys = ["cx", "cy", "r", "beats", "skip"] + (["conf"] if a["r"] else [])
+        if a["beats"] == 64 and b["beats"] > 64:                      # 上限放寬了，前一版最多 64 拍
+            b = {**b, "beats": 64}
         assert all(close(a[k], b[k]) for k in keys), (a, b)
         assert not a["r"] or b["method"] == (a["method"] if a["method"] in METHODS else "scored")
     a = want["audio"]

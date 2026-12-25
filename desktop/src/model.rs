@@ -6,7 +6,7 @@ use mirrorbeat::{
     job::Taken,
     overlay::Title,
     planner::Span,
-    project::{Layer, Project, Setup, Shot, Sound},
+    project::{Layer, Project, Setup, Shot, Sound, MAX_HOLD},
     score::{Rhythm, Score},
     video::Info,
 };
@@ -299,7 +299,7 @@ impl Document {
         for ((index, _, used), hold) in plan.places().zip(holds) {
             let shot = &mut self.items[index].shot;
             if used && shot.seconds.is_none() {
-                shot.hold = hold;
+                shot.hold = hold.min(MAX_HOLD);
             }
         }
         self.setup.fit = false;

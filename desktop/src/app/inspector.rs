@@ -16,7 +16,7 @@ use mirrorbeat::{
     fx::{Transition, Trigger},
     overlay::Style,
     photo::TimeSource,
-    project::Footage,
+    project::{Footage, MAX_HOLD, MAX_VOLUME},
 };
 use std::{collections::BTreeSet, ops::RangeInclusive};
 
@@ -131,7 +131,7 @@ fn own_sound(ui: &mut Ui, footage: &mut Footage) -> bool {
             changed = true;
         }
         if on {
-            changed |= share(ui, "音量", &mut footage.volume, 0.0..=4.0, "100% 是原本的音量");
+            changed |= share(ui, "音量", &mut footage.volume, 0.0..=MAX_VOLUME, "100% 是原本的音量");
         }
     });
     changed
@@ -225,7 +225,7 @@ impl App {
                 let uniform = self.document.setup.uniform;
                 let plain = if shot.footage.is_some() && !uniform { "放完為止" } else { "預設拍數" };
                 let field = egui::DragValue::new(&mut hold)
-                    .range(0..=999)
+                    .range(0..=MAX_HOLD)
                     .speed(0.05)
                     .custom_formatter(|value, _| if value < 1.0 { plain.into() } else { format!("停 {value} 拍") })
                     .custom_parser(|text| text.trim_matches(|letter: char| !letter.is_ascii_digit()).parse().ok());
@@ -421,7 +421,7 @@ impl App {
             });
             ui.horizontal_wrapped(|ui| {
                 number(ui, "開始", &mut sound.at, 0.0..=86_400.0, 0.02, " 秒").on_hover_text("從影片的第幾秒開始放");
-                share(ui, "音量", &mut sound.volume, 0.0..=4.0, "100% 是原本的音量");
+                share(ui, "音量", &mut sound.volume, 0.0..=MAX_VOLUME, "100% 是原本的音量");
                 ui.checkbox(&mut sound.mute, "靜音");
             });
             ui.horizontal_wrapped(|ui| {

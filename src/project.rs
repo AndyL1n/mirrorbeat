@@ -33,6 +33,10 @@ use std::{
 pub const EXTENSION: &str = "mbproj";
 const FORMAT: &str = "mirror-beat-edit";
 const VERSION: u32 = 6;
+/// 一個片段最多停幾拍。介面與讀檔用同一個上限，存下來的才不會在重新開啟時變少。
+pub const MAX_HOLD: u32 = 9999;
+/// 音量最多放大到幾倍，介面與讀檔共用。
+pub const MAX_VOLUME: f64 = 4.0;
 /// 正常的專案檔不到 1 MB。
 pub(crate) const MAX_FILE: u64 = 64 << 20;
 
@@ -336,9 +340,9 @@ fn range(value: &Value) -> Option<(f64, f64)> {
     }
 }
 
-/// 音量倍率，最多放大到兩倍。
+/// 音量倍率。
 fn volume(value: &Value, standard: f64) -> f64 {
-    number(value, 0.0, 2.0).unwrap_or(standard)
+    number(value, 0.0, MAX_VOLUME).unwrap_or(standard)
 }
 
 fn named(value: &Value, path: &Path) -> String {
@@ -565,7 +569,7 @@ impl Shot {
                     .unwrap_or(Method::Scored),
                 confidence: number(&value["conf"], 0.0, 1.0).unwrap_or(0.0),
             }),
-            hold: whole(&value["beats"], 0, 64).unwrap_or(0),
+            hold: whole(&value["beats"], 0, MAX_HOLD).unwrap_or(0),
             seconds: number(&value["secs"], 0.05, 86400.0),
             whole: flag(&value["whole"], false),
             skip: flag(&value["skip"], false),
@@ -1377,6 +1381,36 @@ mod tests {
         assert_eq!(read(open(json!({ "length": 4.0, "volume": 0.5, "mute": true }))), (0.5, true, 0.0));
         assert_eq!(read(open(json!({ "length": 4.0, "volume": 0.0, "mute": false }))), (0.0, false, 0.0));
         assert!(open(Value::Null).mute);
+    }
+
+    #[test]
+    fn everything_the_window_allows_survives_saving() {
+        let folder = Folder::new("limits");
+        let [photo, video, song] = ["a.jpg", "a.mp4", "a.mp3"].map(|name| folder.file(name, name));
+        let mut project = project(&[&photo, &video]);
+        project.shots[0].hold = MAX_HOLD;
+        project.shots[1].footage = Some(Footage { volume: MAX_VOLUME, mute: false, ..Footage::new(3.0) });
+        project.sounds = vec![Sound { volume: MAX_VOLUME, ..Sound::new("歌".into(), song, (0.0, 3.0)) }];
+        let path = folder.0.join("x.mbproj");
+        Session::default().save(&project, &path).unwrap();
+        let read = |path: &Path| {
+            let Project { shots, sounds, .. } = load(path).unwrap().project;
+            (shots[0].hold, shots[1].footage.unwrap().volume, sounds[0].volume)
+        };
+        assert_eq!(read(&path), (MAX_HOLD, MAX_VOLUME, MAX_VOLUME));
+
+        // 舊版本存的也一樣；不合理的數值仍然夾住。
+        let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        data["version"] = json!(5);
+        data["photos"][0]["beats"] = json!(200);
+        data["music"][0]["volume"] = json!(3.0);
+        fs::write(&path, data.to_string()).unwrap();
+        assert_eq!(read(&path), (200, MAX_VOLUME, 3.0));
+        data["photos"][0]["beats"] = json!(1e30);
+        data["photos"][1]["video"]["volume"] = json!(1e30);
+        data["music"][0]["volume"] = json!(-1.0);
+        fs::write(&path, data.to_string()).unwrap();
+        assert_eq!(read(&path), (MAX_HOLD, MAX_VOLUME, 0.0));
     }
 
     #[test]
