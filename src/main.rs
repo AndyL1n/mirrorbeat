@@ -13,9 +13,11 @@ use mirrorbeat::detect;
 use mirrorbeat::photo::{capture_time, open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
 use mirrorbeat::project::{self, Opened, Saving};
+use mirrorbeat::tools::{Step, Tool, Toolbox};
 use rayon::prelude::*;
 use serde_json::Value;
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     env,
     fs::File,
@@ -28,7 +30,7 @@ use std::{
 };
 
 const HELP: &str = "\
-MirrorBeat Rust 排程工具
+MirrorBeat 命令列工具
 
 用法
   mirrorbeat plan beats <音樂秒數> <照片張數> <拍點逗號清單> [--offset 拍數] [--fit] [共用選項]
@@ -52,6 +54,7 @@ MirrorBeat Rust 排程工具
   mirrorbeat library-info <素材庫資料夾>
   mirrorbeat library-add [--title 曲名] [--youtube 影片代號] <FFmpeg 絕對路徑> <素材庫資料夾> <音樂檔>
   mirrorbeat library-clip [--name 名稱] [--replace 片段代號] <FFmpeg 絕對路徑> <素材庫資料夾> <歌曲代號> <起點秒數> <終點秒數>
+  mirrorbeat install-tools [--folder 資料夾] <ffmpeg|yt-dlp|deno>...
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
@@ -74,6 +77,8 @@ backups 由新到舊輸出當機前的自動備份：時間、備份與原本的
 hold-session 佔用一個工作資料夾直到標準輸入結束，用來測試當機後的清理與還原。
 library-info 以 JSON 輸出音樂素材庫的內容。library-add 存入整首音樂並輸出歌曲代號；同一首只留一份。
 library-clip 從素材庫的歌曲剪一段、分析拍點後存起來，並輸出片段代號。
+install-tools 從官方的發行頁下載，核對檢查碼後安裝；已經是最新的就不下載。每行輸出名稱、版本、位元組數與執行檔，
+以 Tab 分隔。沒有指定資料夾時，放在桌面版使用的位置。
 提示與錯誤寫入標準錯誤。
 ";
 
@@ -465,6 +470,38 @@ fn library_clip(args: &[String]) -> Result<String, String> {
     Ok(clip.id)
 }
 
+fn install_tools(args: &[String], mut output: impl Write) -> Result<(), String> {
+    let ([folder], names) = options(args, ["--folder"]);
+    let find = |name: &String| Tool::ALL.into_iter().find(|tool| tool.name() == name);
+    let tools: Option<Vec<Tool>> = names.iter().map(find).collect();
+    let tools = tools.filter(|tools| !tools.is_empty()).ok_or("install-tools 需要 ffmpeg、yt-dlp 或 deno，可以一次寫好幾個")?;
+    let toolbox = match folder {
+        Some(folder) => Toolbox::new(std::path::absolute(folder).map_err(|error| error.to_string())?),
+        None => Toolbox::of_user().ok_or("找不到使用者的資料夾，請用 --folder 指定位置")?,
+    };
+    for tool in tools {
+        let shown = Cell::new(String::new());
+        // 進度每多一成才寫一行，紀錄檔才不會太長。
+        let report = |step| {
+            let line = match step {
+                Step::Waiting => "等待另一個視窗安裝完".into(),
+                Step::Checking => "確認最新版".into(),
+                Step::Downloading(done, Some(total)) => format!("下載 {} %", done * 10 / total.max(1) * 10),
+                Step::Downloading(done, None) => format!("下載 {} MB", (done >> 20) / 10 * 10),
+                Step::Unpacking => "檢查碼相符，解壓縮".into(),
+            };
+            if shown.replace(line.clone()) != line {
+                eprintln!("{}：{line}", tool.label());
+            }
+        };
+        let installed = toolbox.install(tool, &AtomicBool::new(false), &report)?;
+        let program = toolbox.program(tool).ok_or("安裝好的程式不見了，可能是防毒軟體刪掉的")?;
+        let (name, version, size) = (tool.name(), installed.version, installed.size);
+        writeln!(output, "{name}\t{version}\t{size}\t{}", program.display()).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn plan(args: &[String]) -> Result<Plan, String> {
     let mut args = args.iter().map(String::as_str);
     let mode = args.next().ok_or("請指定 beats 或 uniform 模式")?;
@@ -650,6 +687,9 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
     if command == "library-add" || command == "library-clip" {
         let id = if command == "library-add" { library_add(rest)? } else { library_clip(rest)? };
         return writeln!(output, "{id}").map_err(|error| error.to_string());
+    }
+    if command == "install-tools" {
+        return install_tools(rest, output);
     }
     if command == "encode-raw" {
         let [ffmpeg, input, output, width, height, fps] = rest else {

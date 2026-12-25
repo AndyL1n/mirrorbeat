@@ -23,6 +23,7 @@ pub mod score;
 pub mod tempo;
 pub mod text;
 pub mod timeline;
+pub mod tools;
 pub mod video;
 mod vision;
 pub mod youtube;

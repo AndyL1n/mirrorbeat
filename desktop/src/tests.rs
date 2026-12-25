@@ -3,8 +3,15 @@
 //! 設定 MIRRORBEAT_SHOTS 資料夾時會把畫面存成 PNG，方便檢查版面。
 
 mod library;
+mod media;
+#[cfg(windows)]
+mod online;
 mod photos;
 mod timeline;
+#[cfg(windows)]
+mod setup;
+#[path = "../../tests/support/mod.rs"]
+mod support;
 mod trim;
 mod video;
 mod youtube;
@@ -96,9 +103,11 @@ fn window(folder: &Folder) -> Window {
     window_with(folder, Vec::new())
 }
 
-/// files 是跟著程式一起開啟的檔案。
+/// files 是跟著程式一起開啟的檔案。在沒有 FFmpeg 的電腦上，略過啟動時要不要安裝的詢問。
 fn window_with(folder: &Folder, files: Vec<PathBuf>) -> Window {
-    launch(Settings::in_folder(&folder.0), files)
+    let mut window = launch(Settings::in_folder(&folder.0), files);
+    window.state_mut().skip_setup();
+    window
 }
 
 fn launch(settings: Settings, files: Vec<PathBuf>) -> Window {
@@ -537,11 +546,12 @@ fn clears_only_what_nobody_uses() {
     let temporary = folder.0.join("暫存");
     let trash = temporary.join("mirrorbeat_trash_0123456789");
     let old = temporary.join("mirrorbeat_audio/舊的片段.wav");
+    let tool = folder.0.join("使用者資料/tools/deno/deno.exe");
     let mut window = window(&folder);
     settle(&mut window);
     let session = inside(temporary.join("mirrorbeat_work")).remove(0);
     let [undone, current, unused] = ["復原用的.wav", "目前的.wav", "沒人用的.wav"].map(|name| session.join(name));
-    for file in [&trash.join("x"), &old, &undone, &current, &unused] {
+    for file in [&trash.join("x"), &old, &undone, &current, &unused, &tool] {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, vec![0; 2 << 20]).unwrap();
     }
@@ -566,6 +576,7 @@ fn clears_only_what_nobody_uses() {
         settle(&mut window);
     }
     assert!(window.query_by_label("沒有可以清除的暫存").is_some());
-    assert!([&trash, &old, &unused].iter().all(|path| !path.exists()) && undone.exists() && current.exists());
+    assert!([&trash, &old, &unused].iter().all(|path| !path.exists()));
+    assert!([&undone, &current, &tool].iter().all(|path| path.exists()), "還在用的，以及安裝的程式都要留著");
     shot(&mut window, "12-cleared");
 }

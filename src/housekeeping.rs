@@ -57,7 +57,7 @@ pub fn temporary() -> PathBuf {
 }
 
 /// 不會重複的代號。RandomState 的種子取自系統的亂數，不必為此多帶一個套件。
-fn identifier() -> String {
+pub(crate) fn identifier() -> String {
     let half = || RandomState::new().build_hasher().finish();
     format!("{:016x}{:016x}", half(), half())
 }

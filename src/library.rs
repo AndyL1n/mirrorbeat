@@ -103,7 +103,7 @@ fn random(length: usize) -> String {
     format!("{number:016x}")[..length].to_owned()
 }
 
-fn hexadecimal(digest: &[u8]) -> String {
+pub(crate) fn hexadecimal(digest: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

@@ -100,6 +100,8 @@ pub(super) struct Shelf {
     pub library: Option<Library>,
     /// 等照片讀完再匯入的音樂。
     pub waiting: Vec<PathBuf>,
+    /// 裡面有影片、要等裝好 FFmpeg 才能加入的檔案。
+    pub dropped: Vec<PathBuf>,
     /// 等使用者確認要不要刪除。
     pub asking: Option<Entry>,
     /// 左側顯示的是素材庫，不是照片。
@@ -252,6 +254,10 @@ impl App {
 
     /// 匯入音樂：一首就接著選取片段，很多首就先整首收進素材庫。
     pub(super) fn import_music(&mut self, files: Vec<PathBuf>) {
+        if !files.is_empty() && self.need_ffmpeg().is_none() {
+            self.shelf.waiting = files; // 裝好 FFmpeg 之後接著匯入。
+            return;
+        }
         match &files[..] {
             [] => {}
             [file] => {

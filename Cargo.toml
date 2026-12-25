@@ -24,13 +24,18 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # float_roundtrip：存檔再開啟，拍點秒數要一個位元都不差。
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = { version = "=0.11.3", default-features = false }
+flate2 = "1"
+
+# 下載交給系統內建的 WinHTTP，不必多帶一整套網路與加密的套件。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinHttp"] }
 
 [workspace]
 members = ["desktop"]
 
 # 版本號只寫在這裡；執行檔的內容資訊、--version、自檢報告與壓縮檔名都從這裡來。
 [workspace.package]
-version = "0.1.0"
+version = "2.0.0"
 
 [profile.release]
 strip = true

@@ -92,7 +92,14 @@ fn publish(output: &Path, overwrite: bool, encode: impl FnOnce(&Staging) -> Resu
         return Err("輸出檔已存在".into());
     }
     let staging = Staging::beside(&output)?;
-    encode(&staging).and_then(|()| deliver(&staging.file, &output, overwrite))
+    encode(&staging)?;
+    if !staging.file.is_file() {
+        // 有的防毒軟體不讓剛安裝的程式寫入受保護的資料夾，而且 FFmpeg 不會回報失敗。
+        return Err("FFmpeg 沒有寫出影片，可能是防毒軟體保護了這個資料夾。\
+                    請換個存檔位置，或在防毒軟體裡允許 FFmpeg，再試一次。"
+            .into());
+    }
+    deliver(&staging.file, &output, overwrite)
 }
 
 fn deliver(staged: &Path, output: &Path, overwrite: bool) -> Result<(), String> {

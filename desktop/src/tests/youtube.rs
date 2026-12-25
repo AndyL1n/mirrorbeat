@@ -1,19 +1,32 @@
 //! 從 YouTube 匯入的操作流程，用假的 yt-dlp，不連網路。
 
-#[path = "../../../tests/support/mod.rs"]
-mod support;
-
-use super::{launch, settle, shot, song, wait, window, Folder, Window};
+use super::{
+    launch, settle, shot, song,
+    support::{compiled, FakeYtDlp},
+    wait, Folder, Window,
+};
 use crate::{app::App, settings::Settings};
 use eframe::egui::{accesskit::Role, Event, ViewportCommand, ViewportId};
 use egui_kittest::kittest::{NodeT, Queryable};
-use std::fs;
-use support::FakeYtDlp;
+use mirrorbeat::tools::Tool;
+use std::{fs, path::Path};
 
-const LINK: &str = "https://youtu.be/abcdefghijk?si=x";
+pub const LINK: &str = "https://youtu.be/abcdefghijk?si=x";
+
+/// 電腦上已經有 FFmpeg、Deno 和假的 yt-dlp。
+fn settings(folder: &Folder, fake: &FakeYtDlp) -> Settings {
+    let program = fake.program.clone();
+    let mut settings = Settings::in_folder(&folder.0);
+    settings.search = Box::new(move |tool| match tool {
+        Tool::Ffmpeg => mirrorbeat::ffmpeg::find(),
+        Tool::YtDlp => Some(program.clone()),
+        Tool::Deno => Some(compiled().into()),
+    });
+    settings
+}
 
 /// 打開視窗；剪貼簿的內容會在下一個畫面送到。
-fn open(window: &mut Window, clipboard: &str) {
+pub fn open(window: &mut Window, clipboard: &str) {
     window.get_by_role_and_label(Role::Tab, "音樂").click();
     window.run_steps(2);
     window.get_by_label("從 YouTube…").click();
@@ -27,7 +40,7 @@ fn link(window: &Window) -> String {
     window.get_by_role_and_label(Role::TextInput, "貼上影片的連結").accesskit_node().value().unwrap_or_default()
 }
 
-fn press(window: &mut Window, label: &str) {
+pub fn press(window: &mut Window, label: &str) {
     window.get_by_label(label).click();
     window.run_steps(5); // 內容換了，視窗要幾個畫面才會重新置中。
 }
@@ -42,21 +55,8 @@ fn imports_music_from_youtube() {
     let installed = folder.0.join("程式");
     let fake = FakeYtDlp::new(&installed);
     song(&installed, 8);
-    let mut window = window(&folder);
+    let mut window = launch(settings(&folder, &fake), Vec::new());
     settle(&mut window);
-
-    // 沒有安裝時說明怎麼裝；裝好後不必重開。
-    window.state_mut().use_yt_dlp(None);
-    open(&mut window, LINK);
-    window.get_by_label("winget install yt-dlp.yt-dlp");
-    press(&mut window, "再找一次");
-    window.get_by_label("還是找不到 yt-dlp。");
-    settle(&mut window);
-    shot(&mut window, "youtube-1-install");
-    window.state_mut().use_yt_dlp(Some(fake.program.clone()));
-    press(&mut window, "再找一次");
-    assert_eq!(link(&window), LINK);
-    press(&mut window, "取消");
 
     // 剪貼簿的其他內容和這裡無關，不能顯示出來。
     open(&mut window, "https://example.com/watch?v=abcdefghijk");
@@ -66,11 +66,12 @@ fn imports_music_from_youtube() {
     window.get_by_label_contains("單一影片");
     assert!(window.get_by_label("下載").accesskit_node().is_disabled());
     settle(&mut window);
-    shot(&mut window, "youtube-2-refused");
+    shot(&mut window, "youtube-1-refused");
     press(&mut window, "取消");
     open(&mut window, LINK);
+    assert_eq!(link(&window), LINK);
     settle(&mut window);
-    shot(&mut window, "youtube-3-link");
+    shot(&mut window, "youtube-2-link");
 
     // 卡住的下載可以取消。
     fake.plan("plan", &["progress 2500000 8100000", "wait"]);
@@ -78,7 +79,7 @@ fn imports_music_from_youtube() {
     wait(&mut window, "下載進度", |_| fake.calls().len() == 1);
     settle(&mut window);
     window.get_by_label_contains("2.4 / 7.7 MB");
-    shot(&mut window, "youtube-4-downloading");
+    shot(&mut window, "youtube-3-downloading");
     press(&mut window, "取消");
     wait(&mut window, "取消", |app| !app.is_busy());
     assert!(window.state().status().contains("已取消"), "{}", window.state().status());
@@ -89,7 +90,7 @@ fn imports_music_from_youtube() {
     wait(&mut window, "失敗", |app| !app.is_busy());
     window.get_by_label_contains("yt-dlp 的訊息：ERROR: [youtube] abcdefghijk: Private video");
     settle(&mut window);
-    shot(&mut window, "youtube-5-failed");
+    shot(&mut window, "youtube-4-failed");
     press(&mut window, "知道了");
 
     fake.plan("plan", &[r#"info {"title": "合成的\n節拍"}"#, "progress 1 2", "copy 節拍.wav"]);
@@ -97,13 +98,15 @@ fn imports_music_from_youtube() {
     press(&mut window, "下載");
     wait(&mut window, "波形", App::is_trimming);
     settle(&mut window);
-    shot(&mut window, "youtube-6-trim");
+    shot(&mut window, "youtube-5-trim");
     press(&mut window, "使用這段");
     wait(&mut window, "拍點", |app| !app.is_busy() && app.document().bpm().is_some());
     let music = window.state().document().songs[0].clone();
     assert_eq!(music.sound.title, "合成的 節拍");
     let bpm = window.state().document().bpm().unwrap();
     assert!((bpm - 120.0).abs() < 3.0, "{bpm}");
+    let runtime = format!("deno:{}", compiled().display());
+    assert!(fake.calls().iter().all(|call| call.lines().any(|line| line == runtime)), "一定要指定 Deno 的位置");
 
     // 整首連同影片代號存進素材庫，下載用的資料夾不留著。
     let library = window.state().library().clone();
@@ -111,8 +114,7 @@ fn imports_music_from_youtube() {
     assert_eq!((track.title.as_str(), track.youtube.as_str(), track.clips.len()), ("合成的 節拍", "abcdefghijk", 1));
     assert_eq!(fs::read(library.source(&track)).unwrap(), fs::read(installed.join("節拍.wav")).unwrap());
     assert_eq!((music.sound.path, music.library.unwrap().0), (library.source(&track), track.id.clone()));
-    let mut session = fs::read_dir(window.state().session()).unwrap().map(|entry| entry.unwrap().path());
-    assert!(!session.any(|path| path.is_dir()));
+    assert!(!has_folder(window.state().session()));
 
     // 同一支影片再貼一次，連結寫法不同也不重新下載；重新開啟程式也一樣。
     let calls = fake.calls().len();
@@ -122,10 +124,9 @@ fn imports_music_from_youtube() {
     assert_eq!(fake.calls().len(), calls);
     press(&mut window, "取消");
     drop(window);
-    let mut window = self::window(&folder);
+    let mut window = launch(settings(&folder, &fake), Vec::new());
     settle(&mut window);
     press(&mut window, "捨棄"); // 剛才的作品沒有存檔，會先詢問要不要還原。
-    window.state_mut().use_yt_dlp(Some(fake.program.clone()));
     open(&mut window, LINK);
     press(&mut window, "下載");
     wait(&mut window, "再選一次", App::is_trimming);
@@ -144,10 +145,11 @@ fn imports_music_from_youtube() {
     press(&mut window, "設定");
     settle(&mut window);
     window.get_by_label_contains("音樂素材庫：1 首、0 個片段，共 ");
-    window.get_by_label("指定 yt-dlp 位置…");
-    shot(&mut window, "youtube-7-settings");
-    press(&mut window, "完成");
-    assert_eq!(Settings::in_folder(&folder.0).yt_dlp, Some(fake.program));
+}
+
+/// 下載用的資料夾有沒有留著。
+fn has_folder(session: &Path) -> bool {
+    fs::read_dir(session).unwrap().any(|entry| entry.unwrap().path().is_dir())
 }
 
 /// 沒有素材庫，或素材庫寫不進去時，下載好的音樂還是要能用。
@@ -163,7 +165,7 @@ fn youtube_music_works_without_a_library() {
         let fake = FakeYtDlp::new(&installed);
         song(&installed, 8);
         fake.plan("plan", &[r#"info {"title": "節拍"}"#, "copy 節拍.wav"]);
-        let mut settings = Settings::in_folder(&folder.0);
+        let mut settings = settings(&folder, &fake);
         let unwritable = name == "youtube-unwritable";
         if unwritable {
             let root = settings.folder.as_ref().unwrap();
@@ -174,7 +176,6 @@ fn youtube_music_works_without_a_library() {
         }
         let mut window = launch(settings, Vec::new());
         settle(&mut window);
-        window.state_mut().use_yt_dlp(Some(fake.program.clone()));
         open(&mut window, LINK);
         press(&mut window, "下載");
         wait(&mut window, "波形", App::is_trimming);

@@ -24,6 +24,7 @@ use mirrorbeat::{
     planner::Span,
     project::{self, Layer, Project, Pulse, Saving, Setup, Shot, Sound},
     text,
+    tools::{Tool, Toolbox},
 };
 use serde_json::{json, Value};
 use std::{
@@ -75,7 +76,7 @@ struct Bench {
 
 impl Bench {
     fn ffmpeg(&self) -> Result<&Path, String> {
-        self.ffmpeg.as_deref().ok_or_else(|| "找不到 FFmpeg，請先安裝，或把 ffmpeg.exe 放在程式旁邊".into())
+        self.ffmpeg.as_deref().ok_or_else(|| "找不到 FFmpeg，請先開啟 MirrorBeat 按「一鍵安裝」，或把 ffmpeg.exe 放在程式旁邊".into())
     }
 
     fn write(&self, name: &str, data: &[u8]) -> Result<PathBuf, String> {
@@ -95,7 +96,8 @@ impl Bench {
 pub fn run(report: &Path) -> i32 {
     let started = Instant::now();
     let folder = env::temp_dir().join(format!("mirrorbeat_selftest_{}", std::process::id()));
-    let ffmpeg = ffmpeg::find();
+    let ours = Toolbox::of_user().and_then(|toolbox| toolbox.program(Tool::Ffmpeg));
+    let ffmpeg = ours.or_else(ffmpeg::find);
     let mut steps = Vec::new();
     let mut ok = true;
     let write = |ok: bool, running: Option<&str>, steps: &[Value]| {
@@ -245,7 +247,7 @@ fn subject_picture() -> RgbImage {
 /// 每塊 128 像素見方的純色。
 const PATCHES: [[u8; 3]; 4] = [[200, 100, 80], [90, 170, 100], [70, 90, 180], [210, 180, 150]];
 const PATCHES_SIZE: Size = Size { width: 512, height: 128 };
-/// 同樣的數值當成 Display P3 時，轉成 sRGB 的結果，由 _test/make_selftest_photos.py 算出。
+/// 同樣的數值當成 Display P3 時，轉成 sRGB 的結果，由 scripts/make_selftest_photos.py 算出。
 const PATCHES_FROM_P3: [[u8; 3]; 4] = [[215, 93, 73], [52, 172, 92], [64, 91, 186], [216, 179, 146]];
 
 fn patches_picture() -> RgbImage {

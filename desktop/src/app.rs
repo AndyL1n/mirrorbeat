@@ -11,6 +11,7 @@ mod recovery;
 mod studio;
 mod timeline;
 mod viewer;
+pub mod setup;
 mod youtube;
 
 use self::{
@@ -22,6 +23,7 @@ use self::{
     studio::Studio,
     timeline::Timeline,
     viewer::Viewer,
+    setup::Setup,
     youtube::Import,
 };
 use crate::{
@@ -101,6 +103,7 @@ pub struct App {
     outbox: Outbox,
     inbox: Receiver<Message>,
     settings: Settings,
+    setup: Setup,
     ffmpeg: Option<PathBuf>,
     encoders: Option<Report>,
     probing: bool,
@@ -150,7 +153,6 @@ impl App {
     pub fn new(context: &egui::Context, settings: Settings, files: Vec<PathBuf>) -> Self {
         let (sender, inbox) = channel();
         theme::apply(context);
-        let ffmpeg = settings.ffmpeg.clone().filter(|path| path.is_file()).or_else(mirrorbeat::ffmpeg::find);
         let document = Document::default();
         let outbox = Outbox {
             sender,
@@ -162,8 +164,9 @@ impl App {
             context: context.clone(),
             outbox,
             inbox,
-            ffmpeg,
             settings,
+            setup: Setup::default(),
+            ffmpeg: None,
             encoders: None,
             probing: false,
             history: History::new(&document),
@@ -200,11 +203,10 @@ impl App {
             clips: 0,
             materials: true,
         };
-        app.status = match &app.ffmpeg {
-            Some(_) => "把照片、影片或音樂拖進視窗就可以開始".into(),
-            None => "找不到 FFmpeg，請到「設定」指定".into(),
-        };
-        app.find_encoders();
+        app.start_setup();
+        if app.ffmpeg.is_some() {
+            app.status = "把照片、影片或音樂拖進視窗就可以開始".into();
+        }
         app.start_up(files);
         app
     }
@@ -240,13 +242,6 @@ impl App {
             cancel: cancel.clone(),
         });
         cancel
-    }
-
-    fn need_ffmpeg(&mut self) -> Option<PathBuf> {
-        if self.ffmpeg.is_none() {
-            self.warn("缺少 FFmpeg", "找不到 FFmpeg。請到「設定」指定 ffmpeg.exe 的位置。");
-        }
-        self.ffmpeg.clone()
     }
 
     /// 排好的時間表；內容變了才重排。
@@ -302,6 +297,7 @@ impl App {
                 }
                 Message::Picked(picked) => self.use_picked(*picked),
                 Message::Library(event) => self.library_event(event),
+                Message::Setup(event) => self.setup_event(event),
                 Message::Wave(path, cancel, decoded) => self.use_wave(path, &cancel, decoded),
                 Message::Pulse(path, bpm_hint, pulse) => self.use_pulse(&path, bpm_hint, pulse),
                 Message::Found(id, found) => {
@@ -491,6 +487,8 @@ impl App {
             return self.import_music(music);
         }
         if pictures.iter().any(|path| is_video(path)) && self.need_ffmpeg().is_none() {
+            pictures.extend(music);
+            self.shelf.dropped = pictures;
             return;
         }
         self.shelf.waiting = music; // 一次做一件事，讀完照片再處理音樂。
@@ -672,7 +670,7 @@ impl App {
                     self.project_menu(ui, frame);
                     self.edit_menu(ui);
                     self.view_menu(ui);
-                    self.tools_menu(ui, frame);
+                    self.tools_menu(ui);
                     ui.add_space(10.0);
                     let name = RichText::new(self.project_name()).weak();
                     ui.add(egui::Label::new(name).truncate().selectable(false));
@@ -717,7 +715,7 @@ impl App {
         self.remove_dialog();
         self.leave_dialog(frame);
         self.recovery_dialog();
-        self.youtube_dialog(frame);
+        self.youtube_dialog();
         self.busy_dialog(&context);
         if let Some(path) = self.exported.clone() {
             let mut close = false;
@@ -760,6 +758,7 @@ impl App {
                 self.show_log = false;
             }
         }
+        self.setup_dialogs(frame);
         if let Some((title, text)) = &self.notice {
             let mut close = false;
             let modal = egui::Modal::new(egui::Id::unique("notice")).show(&context, |ui| {
@@ -882,6 +881,7 @@ impl eframe::App for App {
             || self.recovery.is_asking()
             || self.shelf.asking.is_some()
             || self.youtube.open
+            || self.setup.is_asking()
             || self.show_settings
             || self.show_log;
         if !dropped.is_empty() && !modal {

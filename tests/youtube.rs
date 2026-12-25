@@ -4,7 +4,8 @@ mod support;
 
 use mirrorbeat::{
     ffmpeg,
-    youtube::{self, Step},
+    tools::{self, Tool, Toolbox},
+    youtube::{self, Failure, Programs, Step},
     CANCELLED,
 };
 use std::{
@@ -45,19 +46,33 @@ impl Drop for Folder {
 }
 
 /// 不需要轉檔的測試用不到真的 FFmpeg，只要是存在的檔案就好。
-fn run(folder: &Folder, fake: &FakeYtDlp) -> (Result<youtube::Download, String>, Vec<Step>) {
+fn programs(fake: &FakeYtDlp) -> Programs {
+    Programs {
+        yt_dlp: fake.program.clone(),
+        ffmpeg: fake.program.clone(),
+        deno: None,
+    }
+}
+
+fn run(folder: &Folder, fake: &FakeYtDlp) -> (Result<youtube::Download, Failure>, Vec<Step>) {
     let steps = RefCell::new(Vec::new());
     let report = |step| steps.borrow_mut().push(step);
     let cancel = AtomicBool::new(false);
-    let result = youtube::download(&fake.program, &fake.program, LINK, &folder.target(), &cancel, &report);
+    let result = youtube::download(&programs(fake), LINK, &folder.target(), &cancel, &report);
     (result, steps.into_inner())
+}
+
+fn reason(folder: &Folder, fake: &FakeYtDlp) -> String {
+    run(folder, fake).0.unwrap_err().reason
 }
 
 #[test]
 fn the_current_directory_is_never_searched() {
     // 目前目錄與環境變數是整個程序共用的，所以在另一個程序裡找。
     if let Some(expected) = env::var_os("MIRRORBEAT_EXPECTED") {
-        assert_eq!(youtube::find().unwrap_or_default(), PathBuf::from(expected));
+        assert_eq!(tools::search(Tool::YtDlp).unwrap_or_default(), PathBuf::from(expected));
+        let local = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap());
+        assert_eq!(Toolbox::of_user().is_some(), local.is_absolute());
         return;
     }
     let folder = Folder::new("search");
@@ -117,7 +132,8 @@ fn downloads_only_the_sound_of_one_video() {
     let calls = fake.calls();
     assert_eq!(calls.len(), 1);
     let temp = folder.target().join("temp").display().to_string();
-    for line in ["--ignore-config", "YTDLP_NO_PLUGINS=1", &format!("TEMP={temp}")] {
+    let deno = format!("DENO_DIR={}", Path::new(&temp).join("deno").display());
+    for line in ["--ignore-config", "YTDLP_NO_PLUGINS=1", &format!("TEMP={temp}"), &deno] {
         assert!(calls[0].lines().any(|other| other == line), "{line}\n{}", calls[0]);
     }
     // 目前目錄是剛建立的資料夾，網址是重新組合的。
@@ -153,7 +169,7 @@ fn other_connections_are_tried_only_when_they_may_help() {
     fs::remove_dir_all(folder.target()).unwrap();
 
     fake.plan("plan-chrome", &["error ERROR: [youtube] abcdefghijk: Video unavailable", "exit 1"]);
-    assert!(run(&folder, &fake).0.unwrap_err().contains("找不到這支影片"));
+    assert!(reason(&folder, &fake).contains("找不到這支影片"));
     assert_eq!(browsers(), ["chrome"]);
 }
 
@@ -162,13 +178,13 @@ fn failures_leave_nothing_behind() {
     let folder = Folder::new("failure");
     let fake = folder.fake();
     fake.plan("plan", &["progress 10 20", "error ERROR: [youtube] abcdefghijk: Private video. Sign in", "exit 1"]);
-    let error = run(&folder, &fake).0.unwrap_err();
+    let error = reason(&folder, &fake);
     assert!(error.contains("私人") && error.contains("Private video"), "{error}");
     assert!(!folder.target().exists());
 
     // 直播與太大的檔案會正常結束，只是沒有檔案。
     fake.plan("plan", &["print [download] song does not pass filter (!is_live), skipping .."]);
-    assert!(run(&folder, &fake).0.unwrap_err().contains("直播"));
+    assert!(reason(&folder, &fake).contains("直播"));
     fake.plan("plan", &[]);
     assert!(run(&folder, &fake).0.is_err());
     assert!(!folder.target().exists());
@@ -186,12 +202,16 @@ fn failures_leave_nothing_behind() {
 fn bad_links_and_programs_are_refused_before_anything_runs() {
     let folder = Folder::new("refuse");
     let fake = folder.fake();
-    let download = |program: &Path, link: &str| {
-        youtube::download(program, &fake.program, link, &folder.target(), &AtomicBool::new(false), &|_| {})
+    let refused = |programs: Programs, link: &str, expected: &str| {
+        let result = youtube::download(&programs, link, &folder.target(), &AtomicBool::new(false), &|_| {});
+        let Failure { reason, outdated } = result.unwrap_err();
+        assert!(reason.contains(expected) && !outdated, "{reason}");
     };
-    assert!(download(&fake.program, "https://example.com/watch?v=abcdefghijk").unwrap_err().contains("YouTube"));
-    assert!(download(&fake.program, "https://www.youtube.com/playlist?list=PL123").unwrap_err().contains("單一影片"));
-    assert!(download(Path::new(&format!("yt-dlp{EXE}")), LINK).unwrap_err().contains("絕對路徑"));
+    refused(programs(&fake), "https://example.com/watch?v=abcdefghijk", "YouTube");
+    refused(programs(&fake), "https://www.youtube.com/playlist?list=PL123", "單一影片");
+    let relative = PathBuf::from(format!("yt-dlp{EXE}"));
+    refused(Programs { yt_dlp: relative.clone(), ..programs(&fake) }, LINK, "yt-dlp 執行檔的絕對路徑");
+    refused(Programs { ffmpeg: relative, ..programs(&fake) }, LINK, "FFmpeg 執行檔的絕對路徑");
     assert!(fake.calls().is_empty() && !folder.target().exists());
 }
 
@@ -208,8 +228,8 @@ fn stuck_downloads_can_be_cancelled() {
             cancel.store(true, Ordering::Relaxed);
         }
     };
-    let result = youtube::download(&fake.program, &fake.program, LINK, &folder.target(), &cancel, &report);
-    assert_eq!(result, Err(CANCELLED.into()));
+    let result = youtube::download(&programs(&fake), LINK, &folder.target(), &cancel, &report);
+    assert_eq!(result, Err(CANCELLED.to_owned().into()));
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
     // 還有程式在執行的話，Windows 不讓人刪掉它的目前目錄。
     assert!(!folder.target().exists());
@@ -221,7 +241,7 @@ fn huge_downloads_are_stopped() {
     let fake = folder.fake();
     fake.plan("plan", &["progress 1024 600000000.5", "wait"]);
     let started = Instant::now();
-    assert!(run(&folder, &fake).0.unwrap_err().contains("500 MB"));
+    assert!(reason(&folder, &fake).contains("500 MB"));
     assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
     assert!(!folder.target().exists());
 }
@@ -251,7 +271,8 @@ fn sound_is_taken_out_of_videos_without_encoding_it_again() {
         let target = folder.target();
         let steps = RefCell::new(Vec::new());
         let report = |step| steps.borrow_mut().push(step);
-        let download = youtube::download(&fake.program, &program, LINK, &target, &cancel, &report).unwrap();
+        let programs = Programs { ffmpeg: program.clone(), ..programs(&fake) };
+        let download = youtube::download(&programs, LINK, &target, &cancel, &report).unwrap();
         assert_eq!(download.path, target.join(format!("abcdefghijk.{extension}")));
         assert_eq!(packets(&download.path), packets(&folder.0.join("程式").join(file)));
         assert_eq!(fs::read_dir(&target).unwrap().count(), 1, "影片用完就要刪掉");
