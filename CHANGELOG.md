@@ -5,61 +5,78 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-25
+
 ### English
 
-- Add an experimental native Rust CLI for beat-aligned and fixed-tempo photo schedules.
-- Add a Rust CLI command that encodes raw BGR24 frames to silent H.264 MP4.
-- Add a Rust CLI command to scale and align a raw BGR24 frame to a target canvas.
-- Decode local JPEG and PNG photos in the Rust CLI with EXIF orientation and embedded ICC conversion.
-- Stream aligned JPEG and PNG slides to a silent MP4 at a fixed pace from the Rust CLI.
-- Allow a local WAV soundtrack in Rust slideshow exports.
-- Analyse local WAV tempo and beat timestamps from the Rust CLI.
-- Use detected WAV beat timestamps to schedule slideshow cuts.
-- Open WebP, BMP, TIFF, HEIC and AVIF photos in the Rust version and read their capture time.
-- Add the blurred background to the Rust version and resample only the visible part of a photo.
-- Find the round subject automatically in the Rust version, with the same result as before in less time.
-- Correct half or double tempo detection with `--bpm` in the Rust beat commands.
-- Add beat effects, titles, capture dates, music fades and hardware encoding to the Rust export.
-- Add a first Rust desktop program: import, detection, music trimming, live preview, undo and export.
-- Open and save projects in the Rust version, in the same format as before, including projects from older versions.
-- Import music from YouTube in the Rust version through a separately installed yt-dlp.
-- Add the music library to the Rust version. Both versions share the same songs, clips and analysed beats.
-- Complete the Rust desktop interface: four photo list views, drag sorting, menus, shortcuts, settings and the full
-  clip window.
-- The Rust version restores unsaved work after a crash and removes leftover temporary files. Both versions can clean up
-  and restore what the other left behind.
-- Export a project from the command line of the Rust version with `render-project`.
-- Titles and dates in the Rust version now use the same font, size, weight and position as the Python version.
-- Package the Rust desktop program as a folder and zip file, with license texts and a `--selftest` option.
-- Keep DLLs next to an opened project from being loaded by the Rust version.
-- Fix exports that never finished with FFmpeg 9.1 when a mono song had bass right after silence.
+MirrorBeat has been rewritten in Rust. The window, the projects and the music library work the way you know them.
+
+**New**
+
+- The download is much smaller (about 9 MB instead of 108 MB) and consists of a single program file. The `_internal`
+  folder is gone.
+- 「▶ 預覽」 plays at once. It no longer renders a trial video first.
+- Large photos need about half the memory during the export.
+- Right-click a photo to detect it again, mark it as fine, leave it out of the video, show it in Explorer or remove it.
+- `Space` plays and pauses, `Ctrl+E` exports the video.
+- The new command line tool `mirrorbeat.exe` exports, checks and copies projects without opening the window. For now it
+  has to be built from the source code.
+
+**Changed**
+
+- Importing from YouTube uses the [yt-dlp](https://github.com/yt-dlp/yt-dlp) installed on your computer, so it can be
+  updated at any time: `winget install yt-dlp.yt-dlp`
+- The preferences in 「設定」 start with their default values and have to be set once more.
+- The program runs on 64-bit Windows only. The previous version can still be started from its source code on other systems.
+- The Python command line (`mirror_beat.py`) gets no further updates.
+- The complete package is MIT now. 1.1.0 had to be distributed under GPL-3.0 because of the HEIC decoder it contained.
+
+**Fixed**
+
+- With FFmpeg 9.1, the export never finished when a mono song had bass right after silence.
+- DLL files lying next to an opened project are never loaded.
+
+**Installing and upgrading**
+
+- [FFmpeg](https://ffmpeg.org/download.html) is required: `winget install Gyan.FFmpeg`
+- Unzip into a new folder and run `MirrorBeat.exe`. The folder of 1.1.0 can be deleted afterwards.
+- Projects, the music library and the crash backups are used as they are. 1.1.0 can also open projects saved by 2.0.0.
+- The program is not code-signed yet, so Windows SmartScreen or antivirus software may show a warning. The
+  [README](https://github.com/AndyL1n/mirrorbeat#防毒軟體跳出警告) explains why and how to verify the download.
 
 ### 繁體中文
 
-- 新增實驗性 Rust 原生命令列工具，可計算拍點對齊與固定節奏的照片排程。
-- 新增 Rust 命令，可將 BGR24 原始畫格編碼為無聲 H.264 MP4。
-- 新增 Rust 命令，可縮放 BGR24 原始畫格並對齊到指定尺寸的畫布。
-- Rust 命令列可解碼本機 JPEG 和 PNG，套用 EXIF 方向並轉換內嵌 ICC 色彩。
-- Rust 命令列可依固定節奏串流輸出已對齊的 JPEG 與 PNG 照片序列，產生無聲 MP4。
-- Rust 照片影片輸出支援選用本機 WAV 音軌。
-- Rust 命令列可分析本機 WAV 的速度與拍點時間。
-- 照片影片可依本機 WAV 偵測到的拍點切換畫面。
-- Rust 版可開啟 WebP、BMP、TIFF、HEIC 與 AVIF 照片，並讀取拍攝時間。
-- Rust 版新增模糊底圖，縮放時只計算畫面看得到的部分。
-- Rust 版可自動找出圓形主體，結果與原本相同，時間更短。
-- Rust 的拍點命令可用 `--bpm` 修正半速或倍速的誤判。
-- Rust 輸出新增節拍效果、標題、拍攝日期、音樂淡化與顯示卡編碼。
-- 新增 Rust 桌面程式的第一版：匯入、偵測、音樂選段、即時預覽、復原與輸出。
-- Rust 版可以開啟與儲存專案，格式與原本相同，也能開啟舊版本的專案。
-- Rust 版可以從 YouTube 匯入音樂，需要另外安裝 yt-dlp。
-- Rust 版新增音樂素材庫，兩個版本共用同一份歌曲、片段與分析好的拍點。
-- 補齊 Rust 桌面介面：四種照片檢視、拖曳排序、選單、快捷鍵、設定與完整的選段視窗。
-- Rust 版可以在當機後還原還沒存的內容，並清掉殘留的暫存。兩個版本能清理、還原彼此留下的東西。
-- Rust 版的命令列可以用 `render-project` 輸出專案。
-- Rust 版的標題與日期，字型、大小、粗細與位置都和 Python 版一致。
-- Rust 桌面程式可打包成資料夾版與壓縮檔，附上授權全文，並可用 `--selftest` 自我檢查。
-- Rust 版不會載入放在專案旁邊的 DLL。
-- 修正使用 FFmpeg 9.1 時，單聲道音樂在靜音後接低音會讓輸出永遠不結束的問題。
+MirrorBeat 改以 Rust 寫成。視窗、專案和音樂素材庫的用法都和原本一樣。
+
+**新增**
+
+- 下載檔案小了很多（約 9 MB，原本 108 MB），程式只有一個檔案，不再有 `_internal` 資料夾。
+- 「▶ 預覽」按下去就開始播放，不必先試算整支影片。
+- 使用大尺寸照片時，輸出需要的記憶體約是原本的一半。
+- 在照片上按右鍵，可以重新偵測、標記沒問題、設為不輸出、在檔案總管中顯示或移除。
+- 按 `Space` 播放與暫停，按 `Ctrl+E` 產生影片。
+- 新的命令列工具 `mirrorbeat.exe` 不開視窗就能輸出、檢查與複製專案，目前需要從原始碼建置。
+
+**變更**
+
+- 從 YouTube 匯入時，改用電腦上安裝的 [yt-dlp](https://github.com/yt-dlp/yt-dlp)，之後可以隨時自行更新：`winget install yt-dlp.yt-dlp`
+- 「設定」裡的偏好會回到預設值，需要重新設定一次。
+- 只能在 64 位元的 Windows 上執行。其他系統仍然可以從原始碼執行前一版。
+- Python 版的命令列（`mirror_beat.py`）不再更新。
+- 整個發行包都採用 MIT 授權。1.1.0 因為附帶的 HEIC 解碼器，需要依 GPL-3.0 散布。
+
+**修正**
+
+- 使用 FFmpeg 9.1 時，單聲道音樂在靜音後接低音會讓輸出永遠不結束。
+- 放在專案旁邊的 DLL 不會被載入。
+
+**安裝與更新**
+
+- 需要 [FFmpeg](https://ffmpeg.org/download.html)：`winget install Gyan.FFmpeg`
+- 解壓縮到新的資料夾，執行 `MirrorBeat.exe`。之後就可以刪除 1.1.0 的資料夾。
+- 專案、音樂素材庫與當機備份都直接沿用，1.1.0 也打得開 2.0.0 存的專案。
+- 程式還沒有數位簽章，Windows SmartScreen 或防毒軟體可能會跳出警告。原因與驗證下載檔案的方法見
+  [README](https://github.com/AndyL1n/mirrorbeat#防毒軟體跳出警告)。
 
 ## [1.1.0] - 2026-12-24
 

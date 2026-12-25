@@ -1,15 +1,17 @@
 # Third-party notices / 第三方元件
 
-## Rust version / Rust 版
+MirrorBeat is distributed under the [MIT License](LICENSE). It contains no GPL or LGPL code. Every component
+below may be used this way as long as its copyright and license notice stays with the program, so the
+`licenses` folder of each package contains the complete texts.
 
-The Rust program is distributed under the [MIT License](LICENSE). It contains no GPL or LGPL code. Every
-component below may be used this way as long as its copyright and license notice stays with the program,
-so the `licenses` folder of each package contains the complete texts.
-
-Rust 版依 [MIT 授權](LICENSE)散布，不含 GPL 或 LGPL 的程式碼。下列元件都允許這樣使用，條件是保留各自的著作權與授權聲明，
+MirrorBeat 依 [MIT 授權](LICENSE)散布，不含 GPL 或 LGPL 的程式碼。下列元件都允許這樣使用，條件是保留各自的著作權與授權聲明，
 因此每個發行包的 `licenses` 資料夾都附有全文。
 
-### Conditions to keep in mind / 需要留意的條件
+[FFmpeg](https://ffmpeg.org/) and [yt-dlp](https://github.com/yt-dlp/yt-dlp) are **not** included. The program runs the
+copies installed on the computer.
+發行包**不含** [FFmpeg](https://ffmpeg.org/) 與 [yt-dlp](https://github.com/yt-dlp/yt-dlp)，程式使用電腦上已安裝的那一份。
+
+## Conditions to keep in mind / 需要留意的條件
 
 | Component / 元件 | License / 授權 | Condition / 條件 |
 |---|---|---|
@@ -21,11 +23,7 @@ Rust 版依 [MIT 授權](LICENSE)散布，不含 GPL 或 LGPL 的程式碼。下
 | [Rust standard library](https://github.com/rust-lang/rust) / Rust 標準函式庫 | MIT OR Apache-2.0, and others / 及其他 | The copyright document of the toolchain is part of the package.<br>發行包附上工具鏈的著作權文件。 |
 | C runtime / C 執行階段 | MSVC build: [Microsoft Visual Studio terms](https://visualstudio.microsoft.com/license-terms/)<br>GNU build: [MinGW-w64](https://www.mingw-w64.org/) notices, and GPL-3.0 with the [GCC Runtime Library Exception](https://www.gnu.org/licenses/gcc-exception-3.1.html) | Linked statically. The exception allows any license for the finished program.<br>靜態連結；例外條款允許成品採用任何授權。 |
 
-[FFmpeg](https://ffmpeg.org/) and [yt-dlp](https://github.com/yt-dlp/yt-dlp) are **not** included. The program runs the
-copies installed on the computer.
-發行包**不含** [FFmpeg](https://ffmpeg.org/) 與 [yt-dlp](https://github.com/yt-dlp/yt-dlp)，程式使用電腦上已安裝的那一份。
-
-### Complete list / 完整清單
+## Complete list / 完整清單
 
 Where a component offers a choice of licenses, the table shows the one this project uses. Exact versions are in
 [Cargo.lock](Cargo.lock). The table is generated: run [`python rust_licenses.py`](rust_licenses.py) after changing
@@ -52,18 +50,15 @@ dependencies. It stops when a license has not been reviewed yet.
 | MPL-2.0 | 1 | [avif-parse](https://crates.io/crates/avif-parse) |
 <!-- rust_licenses.py: end -->
 
-## Python distribution / Python 發行版
+## Previous Python version / 前一版（Python）
 
-The source code in this repository is licensed under the [MIT License](LICENSE).
+This part only concerns the package of version 1.1.0 and builds made with [`build_exe.py`](build_exe.py). The source
+code is MIT like the rest of this repository, but these packages also contain the components below. One of them, x265
+(used by the HEIC decoder), is licensed under the GNU GPL version 2 or later. The packages as a whole are therefore
+distributed under the terms of the [GNU GPL version 3](licenses/GPL-3.0.txt).
 
-**The packaged Windows build also contains the components below.** One of them, x265 (used by the HEIC
-decoder), is licensed under the GNU GPL version 2 or later. The packaged build as a whole is therefore
-distributed under the terms of the [GNU GPL version 3](licenses/GPL-3.0.txt). The MIT License still
-applies to this project's own source code.
-
-本專案的原始碼採用 [MIT 授權](LICENSE)。**打包好的 Windows 執行檔另外包含下列元件**，其中 HEIC 解碼使用的 x265
-採用 GNU GPL 第 2 版或更新版本，因此整包執行檔依 [GNU GPL 第 3 版](licenses/GPL-3.0.txt)的條款散布。
-本專案自己的原始碼仍然是 MIT 授權。
+這一段只和 1.1.0 的發行包，以及用 [`build_exe.py`](build_exe.py) 打包的檔案有關。原始碼和整個專案一樣是 MIT，但打包好的檔案另外包含下列元件，
+其中 HEIC 解碼使用的 x265 採用 GNU GPL 第 2 版或更新版本，因此整包依 [GNU GPL 第 3 版](licenses/GPL-3.0.txt)的條款散布。
 
 | Component / 元件 | License / 授權 | Source code / 原始碼 |
 |---|---|---|
