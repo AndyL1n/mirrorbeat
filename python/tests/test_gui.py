@@ -37,7 +37,7 @@ w = G.Main()
 assert w.ffmpeg, "找不到 ffmpeg"
 print("ffmpeg:", w.ffmpeg)
 
-photos = sorted((ROOT/"_test"/"photos").glob("*.jpg"))
+photos = sorted((ROOT/"tests"/"photos").glob("*.jpg"))
 assert len(photos) == 8, photos
 # 刻意用打亂的順序丟進去，看會不會依 EXIF 拍攝時間排好
 import random; shuffled = photos[:]; random.Random(9).shuffle(shuffled)
@@ -250,16 +250,16 @@ ov.repaint(); w.src_view.repaint()
 print(f"停手後原圖重繪 OK: 右側 {ov._pix.width()}x{ov._pix.height()}，左側原圖 {cur.size}")
 
 # --- 音樂 + 拍點
-w._set_audio(str(ROOT/"_test"/"click.wav"))
+w._set_audio(str(ROOT/"tests"/"click.wav"))
 pump(lambda: w.beat_times is not None, 180, "拍點分析")
 print(f"BPM={w.bpm:.1f} 拍點={len(w.beat_times)} 長度={w.audio_dur:.1f}s")
 assert 110 < w.bpm < 130, w.bpm
 
 # 沒有原始音源時不能按「重新選取片段」，有了才可以
 assert not w.b_retrim.isEnabled(), "沒有原始音源就不該能重新選取"
-w.audio_src = str(ROOT/"_test"/"click.wav")
+w.audio_src = str(ROOT/"tests"/"click.wav")
 w.audio_sel = (3.0, 9.0)
-w._set_audio(str(ROOT/"_test"/"click.wav"))
+w._set_audio(str(ROOT/"tests"/"click.wav"))
 pump(lambda: w.beat_times is not None, 180, "拍點分析2")
 assert w.b_retrim.isEnabled(), "有原始音源就該能重新選取片段"
 print("重新選取片段按鈕 OK")
@@ -311,7 +311,7 @@ assert "8 張" in w.lb_plan.text(), w.lb_plan.text()
 w.cb_mode.setCurrentIndex(0)
 QApplication.processEvents()
 
-out = ROOT/"_test"/"gui_out.mp4"
+out = ROOT/"tests"/"gui_out.mp4"
 opts = {"size": (720, 1280), "target": (260.0, 400.0, 180.0),
         "fill": "blur", "fps": 30, "crf": 23}
 print("輸出目標圓:", opts["target"])
@@ -413,7 +413,7 @@ print("預覽暫存已清除")
 
 
 # --- 專案存檔 / 開啟
-proj = ROOT/"_test"/"roundtrip.mbproj"
+proj = ROOT/"tests"/"roundtrip.mbproj"
 w.cb_mode.setCurrentIndex(1); w.sp_bpi.setValue(3); w.sp_step.setValue(0.75)
 w.sp_off.setValue(2); w.cb_fit.setChecked(False); w.cb_last.setChecked(True)
 w.sp_w.setValue(1080); w.sp_h.setValue(1920); w._set_target(500.0, 700.0, 400.0)
@@ -471,7 +471,7 @@ assert au["bundled"] == len(before) + 2 and not au["missing"] and au["external"]
 print(f"素材打包 OK: {adir.name}/ 共 {au['bundled']} 個檔案")
 
 # 把原始素材搬走（等同刪掉／改名／清暫存），專案仍要完整開起來
-stash = ROOT/"_test"/"_stash"
+stash = ROOT/"tests"/"_stash"
 stash.mkdir(exist_ok=True)
 moved = []
 # 注意：PR.load 會把 path 換成實際解析到的檔案，所以原始位置要直接讀 json
@@ -510,8 +510,8 @@ _sh.rmtree(stash, ignore_errors=True)
 
 # 雙擊 .mbproj（路徑當命令列參數）要認得出來，其他參數不能誤認
 assert PR.from_argv([str(proj)]) == [str(proj)]
-assert PR.from_argv(["--selftest", "a.json", str(ROOT/"_test"/"nope.mbproj")]) == []
-assert PR.from_argv([str(ROOT/"_test"/"click.wav")]) == []
+assert PR.from_argv(["--selftest", "a.json", str(ROOT/"tests"/"nope.mbproj")]) == []
+assert PR.from_argv([str(ROOT/"tests"/"click.wav")]) == []
 print("命令列開檔參數 OK")
 # 專案檔拖進視窗也要能開
 w.new_project(); QApplication.processEvents()
@@ -564,7 +564,7 @@ assert w.is_dirty()
 _ask.pop("text", None)
 _ask["reply"] = G.QMessageBox.StandardButton.Cancel      # 如果跳問就會變成不可關
 w._rendered = True
-w._last_out = str(ROOT/"_test"/"gui_out.mp4")
+w._last_out = str(ROOT/"tests"/"gui_out.mp4")
 ev = QCloseEvent(); w.closeEvent(ev)
 assert ev.isAccepted() and "text" not in _ask, "輸出過就不該再問"
 assert not w.is_dirty(), "應該已經自動存檔"
@@ -575,7 +575,7 @@ w2_path = w.project_path
 w.project_path = None
 w.sp_crf.setValue(w.sp_crf.value() + 1)
 QApplication.processEvents()
-auto = Path(ROOT/"_test"/"gui_out").with_suffix(PR.SUFFIX)
+auto = Path(ROOT/"tests"/"gui_out").with_suffix(PR.SUFFIX)
 auto.unlink(missing_ok=True)
 ev = QCloseEvent(); w.closeEvent(ev)
 assert ev.isAccepted() and auto.exists(), auto
@@ -612,7 +612,7 @@ dlg.close()
 print("輸出檔名格式 OK:", w.default_name() + ".mp4")
 
 # --- 進度視窗與取消
-_old = ROOT/"_test"/"cancel_me.mp4"
+_old = ROOT/"tests"/"cancel_me.mp4"
 _old.write_bytes(b"old video")
 _clips, _spans2 = w._prepare()
 w._start_render(_clips, _spans2, preview=False, out=str(_old))
@@ -626,7 +626,7 @@ assert pd.isVisible() and pd.lb_stage.text() == "取消中…"
 pump(lambda: w._progress is None, 30, "取消")
 w.worker.wait()
 assert _old.read_bytes() == b"old video", "取消不能毀掉同名舊檔"
-assert not list((ROOT/"_test").glob("*.part.mp4")), "取消後要清掉暫存影片"
+assert not list((ROOT/"tests").glob("*.part.mp4")), "取消後要清掉暫存影片"
 assert w.b_render.isEnabled()
 assert _seen == sorted(_seen) and 0 < max(_seen) <= 1000, _seen
 print("取消輸出 OK，階段:", _stages[0], "→", _stages[-1])
@@ -916,9 +916,9 @@ w._mark_clean()
 # 找不到的照片要被略過並回報，不是整個開檔失敗
 import json as _json
 d = _json.loads(proj.read_text(encoding="utf-8"))
-d["photos"].append({"path": str(ROOT/"_test"/"does_not_exist.jpg"), "rel": None,
+d["photos"].append({"path": str(ROOT/"tests"/"does_not_exist.jpg"), "rel": None,
                     "cx": 1, "cy": 1, "r": 1, "method": "x", "conf": 0.5})
-bad = ROOT/"_test"/"broken.mbproj"
+bad = ROOT/"tests"/"broken.mbproj"
 bad.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
 _, miss2 = PR.load(bad)
 assert len(miss2) == 1 and "does_not_exist" in miss2[0], miss2

@@ -9,10 +9,10 @@ import tempfile
 import wave
 import zlib
 from pathlib import Path
+
 from PIL import ImageCms
 
-ROOT = Path(__file__).resolve().parent.parent
-EXE = ".exe" if sys.platform == "win32" else ""
+from rust_program import PROGRAM
 
 
 def png_chunk(kind, data):
@@ -138,5 +138,4 @@ def main(binary):
 
 
 if __name__ == "__main__":
-    binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "target" / "release" / f"mirrorbeat{EXE}"
-    main(binary)
+    main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else PROGRAM)

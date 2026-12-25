@@ -1,5 +1,5 @@
 """
-產生 README 用的圖片與動圖：  python docs/make_media.py [名稱 …]
+產生 README 用的圖片與動圖：  python scripts/make_media.py [名稱 …]
 
 照片、音樂和文字全部由程式產生，不使用任何人的素材。畫面則是真正的程式介面：
 在背景開一個不顯示的視窗，用模擬的滑鼠操作它，再逐格擷取。介面改版後重跑一次就會更新。
@@ -17,8 +17,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = Path(__file__).resolve().parent / "media"
-sys.path.insert(0, str(ROOT))
+OUT = ROOT / "docs" / "media"
+sys.path.insert(0, str(ROOT / "python"))      # 目前仍是操作前一版的視窗
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSettings, Qt

@@ -8,7 +8,7 @@
 |---|---|
 | ![成品示意](docs/media/result.gif) | <ul><li>自動找出每張照片的圓形主體，等比對齊，絕不變形</li><li>自動分析拍點，切換點落在拍子上</li><li>播放音樂就能即時預覽，不必先輸出</li><li>節拍放大、閃光、轉場、標題與拍攝日期</li><li>可使用顯示卡編碼，不支援時自動改用處理器</li><li>音樂素材庫：匯入過的音樂和剪好的片段都能重複使用</li><li>當機後可以還原，專案連同素材一起保存</li></ul> |
 
-> 本頁的照片、音樂與文字全部由[程式](docs/make_media.py)產生，不含任何真人或實際素材。
+> 本頁的照片、音樂與文字全部由[程式](scripts/make_media.py)產生，不含任何真人或實際素材。
 > 圖片與動圖錄自 1.1 版，操作方式相同，按鈕的樣子和位置略有不同。
 
 ## 目錄
@@ -199,7 +199,7 @@ winget install yt-dlp.yt-dlp
 - **使用顯示卡編碼**：依序試 NVIDIA NVENC、AMD AMF、Intel Quick Sync、Vulkan。
   程式不看顯示卡型號，而是實際試編一小段，成功才使用；輸出途中失敗會自動改用處理器重來。
 
-實際速度依電腦與素材而異，可以用 [`_test/bench_render.py`](_test/bench_render.py) 自行測量比較。
+實際速度依電腦與素材而異，可以用 [`bench_render.py`](python/tests/bench_render.py) 自行測量比較。
 
 > NVENC、AMF 與 Quick Sync 的參數已備好，但還沒有在這些顯示卡上實機測試。
 
@@ -365,7 +365,7 @@ cargo build --workspace --release --locked
 .\target\release\mirrorbeat.exe --help       # 命令列
 ```
 
-`python build_rust.py` 會打包成資料夾與壓縮檔，見[打包說明](docs/building.md)。
+`python scripts/build.py` 會打包成資料夾與壓縮檔，見[打包說明](docs/building.md)。
 
 ### 原始碼
 
@@ -383,7 +383,9 @@ cargo build --workspace --release --locked
 | ├ [`files`](src/files.rs)、[`lock`](src/lock.rs) | 安全地寫入與鎖定檔案 |
 | └ [`main`](src/main.rs) | 命令列 |
 | [`desktop/src/`](desktop/src) | 桌面程式。[`app`](desktop/src/app.rs) 是主視窗，[`trim`](desktop/src/trim.rs) 是選取片段的視窗，[`selftest`](desktop/src/selftest.rs) 是自檢 |
-| [`build_rust.py`](build_rust.py)、[`rust_licenses.py`](rust_licenses.py)、[`make_icon.py`](make_icon.py) | 打包、第三方授權清單、程式圖示 |
+| [`tests/`](tests) | 核心的測試 |
+| [`scripts/`](scripts) | [打包](scripts/build.py)、[第三方授權清單](scripts/licenses.py)、[程式圖示](scripts/make_icon.py)與[說明用的圖片](scripts/make_media.py) |
+| [`python/`](python) | [前一版](#前一版python)，只用來對照結果 |
 
 ### 測試
 
@@ -393,27 +395,14 @@ cargo test --workspace --release --locked
 
 測試使用自動產生的素材，不會動到你的設定與專案，也不會播放聲音或顯示視窗。沒有安裝 FFmpeg 時，會略過需要它的項目。
 
-另外有九支腳本拿同一份輸入比較目前的程式和[前一版](#前一版python)。先用 release 建置，再安裝前一版的套件：
-
-```powershell
-python -m pip install -r requirements.txt
-python _test/test_rust_parity.py       # 照片的排程
-python _test/test_rust_pixels.py       # 縮放、補邊、色彩與照片格式
-python _test/test_rust_detect.py       # 圓形主體的偵測
-python _test/test_rust_beats.py        # 速度、拍點與影片的切點
-python _test/test_rust_encode.py       # 影片的長度與色彩標記
-python _test/test_rust_effects.py      # 整支影片：效果、文字與聲音
-python _test/test_rust_project.py      # 專案檔，包含受損與不可信任的檔案
-python _test/test_rust_library.py      # 音樂素材庫，包含兩個版本同時使用
-python _test/test_rust_recovery.py     # 當機備份與暫存清理
-```
+另外有九支腳本拿同一份輸入比較目前的程式和前一版，作法見[對照測試](python/README.md#對照測試)。
 
 每次推送到 `main` 與 pull request，都會在 Windows 上[自動執行](.github/workflows/tests.yml)全部的測試，再打包並自檢。
 
 ### 前一版（Python）
 
-MirrorBeat 原本用 Python 寫成，最後的發行版是 [v1.1.0](../../releases/tag/v1.1.0)，不會再更新。根目錄其他的 `.py` 檔就是它的原始碼，
-目前留著當作對照測試的基準。安裝 `requirements.txt` 裡的套件後，仍然可以用 `python gui.py` 開啟。它自己的測試只在[需要時手動執行](.github/workflows/python.yml)。
+MirrorBeat 原本用 Python 寫成，最後的發行版是 [v1.1.0](../../releases/tag/v1.1.0)，不會再更新。
+原始碼在 [`python/`](python/README.md)，留著當作對照測試的基準，也還能執行。
 
 ### 使用的專案
 

@@ -1,7 +1,6 @@
 """對照 Rust 與 Python 的音樂素材庫：同一個資料夾兩邊都讀得到、寫得進去、用得了。只用合成素材。"""
 
 import json
-import os
 import random
 import shutil
 import subprocess
@@ -20,8 +19,8 @@ sys.path.insert(0, str(ROOT))
 import audiolib as A
 import musiclib as ML
 import pipeline as P
+from rust_program import PROGRAM
 
-PROGRAM = ROOT / "target" / "release" / ("mirrorbeat.exe" if os.name == "nt" else "mirrorbeat")
 FF = P.find_ffmpeg()
 TMP = Path(tempfile.mkdtemp(prefix="mb_test_"))
 

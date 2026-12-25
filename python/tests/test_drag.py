@@ -26,7 +26,7 @@ def go(sec):
     while time.time() - t < sec:
         app.processEvents(); time.sleep(0.005)
 
-w._add([str(p) for p in sorted((ROOT/"_test"/"photos").glob("*.jpg"))])
+w._add([str(p) for p in sorted((ROOT/"tests"/"photos").glob("*.jpg"))])
 go(0.7); w._reset_history()
 
 def drag(a, b, frac):

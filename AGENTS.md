@@ -10,8 +10,10 @@ the beat of a song. It is written in Rust and meant to be used by the public.
   tool `mirrorbeat.exe`. The crate in [`desktop/`](desktop) contains the interface (egui) and builds
   `MirrorBeat.exe`.
 - FFmpeg and yt-dlp are separate programs on the user's computer. They are not part of the package.
-- The Python files in the root folder are the previous version, 1.1.0. It gets no further updates. It
-  stays as the reference for `_test/test_rust_*.py`, so do not change what it produces.
+- [`python/`](python) contains the previous version, 1.1.0. It gets no further updates. It stays as the
+  reference for `python/tests/test_rust_*.py`, so do not change what it produces.
+- [`scripts/`](scripts) packages the program and generates the license list, the icon and the pictures.
+- Keep the root folder tidy: only files that have to be there. Everything else goes into a folder.
 - macOS is paused since 2026-12-24. Do not work on it until the maintainer asks for it.
 
 ## 1. Communication
@@ -47,11 +49,11 @@ English
 - Every change to a feature, option, shortcut, default or file format updates the README and any
   other affected document **in the same commit**.
 - Add user-visible changes to `Unreleased` in `CHANGELOG.md`, in English and Traditional Chinese.
-- If the change is visible in the UI, regenerate the pictures. `docs/make_media.py` still records the
+- If the change is visible in the UI, regenerate the pictures. `scripts/make_media.py` still records the
   interface of version 1.1; it has to drive the current program before it can be used again.
 - **Never use the maintainer's or any user's own photos, music, project files, file names, places,
   dates or measurements** in documents, pictures, tests, commit messages or examples.
-  Use generated material only (`docs/make_media.py`, `make_test_assets.py`, `desktop/src/selftest.rs`).
+  Use generated material only (`scripts/make_media.py`, `desktop/src/selftest.rs`).
 - Link to files, sections and external tools instead of only naming them.
 
 ## 4. Privacy and security
@@ -116,7 +118,7 @@ English
 
 ## 9. Building and testing
 
-- Release builds are folder builds (`python build_rust.py`), described in
+- Release builds are folder builds (`python scripts/build.py`), described in
   [docs/building.md](docs/building.md). A single self-extracting file triggers antivirus heuristics and
   leaves files behind when it is killed.
 - The version number is written in one place: `[workspace.package]` in `Cargo.toml`.
@@ -125,9 +127,10 @@ English
 - Do not try to evade antivirus software. Remove the cause: unpacking, missing version information,
   missing signature, unused components.
 - Before handing over a change, run `cargo test --workspace --release --locked`,
-  `cargo clippy --workspace --all-targets` and every `_test/test_rust_*.py`. Before handing over a build,
-  also run `MirrorBeat.exe --selftest report.json`; `build_rust.py` does that with the package it made.
-- The other scripts in `_test/` test the previous version. They only matter when its files change.
+  `cargo clippy --workspace --all-targets` and every `python/tests/test_rust_*.py`. Before handing over
+  a build, also run `MirrorBeat.exe --selftest report.json`; `scripts/build.py` does that with the package
+  it made.
+- The other scripts in `python/tests/` test the previous version. They only matter when its files change.
 - Tests must not touch the user's settings, temp files or projects, must not play sound and must not
   open windows on the desktop.
 - Measure before and after a performance change and report both numbers.
@@ -141,5 +144,5 @@ English
 - Prefer the standard library and existing dependencies. `Cargo.lock` fixes every version; build with
   `--locked`.
 - The source and the package are MIT, so nothing that would put the package under the GPL or LGPL may be
-  linked in. After changing a dependency, run `python rust_licenses.py`: it updates
+  linked in. After changing a dependency, run `python scripts/licenses.py`: it updates
   `THIRD_PARTY_NOTICES.md` and stops at licenses nobody has checked yet.

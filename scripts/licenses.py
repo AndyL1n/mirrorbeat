@@ -1,9 +1,9 @@
-"""收集 Rust 桌面版實際連結進去的套件與授權。
+"""收集桌面程式實際連結進去的套件與授權。
 
-  python rust_licenses.py           更新 THIRD_PARTY_NOTICES.md 裡的清單
-  python rust_licenses.py --check   只確認清單是最新的（CI 使用）
+  python scripts/licenses.py           更新 THIRD_PARTY_NOTICES.md 裡的清單
+  python scripts/licenses.py --check   只確認清單是最新的（CI 使用）
 
-build_rust.py 用同一份資料產生發行包裡的授權全文。出現清單以外的授權時會停止，
+build.py 用同一份資料產生發行包裡的授權全文。出現清單以外的授權時會停止，
 先確認它能和 MIT 一起散布、需要附上什麼，再加進 ACCEPTED。
 """
 import json
@@ -13,10 +13,10 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 NOTICES = ROOT / "THIRD_PARTY_NOTICES.md"
 RELEASE_TARGET = "x86_64-pc-windows-msvc"
-BEGIN, END = "<!-- rust_licenses.py: begin -->", "<!-- rust_licenses.py: end -->"
+BEGIN, END = "<!-- scripts/licenses.py: begin -->", "<!-- scripts/licenses.py: end -->"
 
 # 可以選擇時，用排在前面的。沒有 GPL 與 LGPL：只能走那條路的套件不能放進來。
 ACCEPTED = ["MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "BSL-1.0", "0BSD", "Apache-2.0", "Unlicense", "CC0-1.0",
@@ -119,7 +119,7 @@ class Component:
             missing -= kinds
             found.append(text)
         # 原始碼開頭提到別人的授權，套件卻沒有附上的，全文另外放在這裡。
-        extra = ROOT / "licenses" / "rust" / f"{self.name}.txt"
+        extra = ROOT / "licenses" / f"{self.name}.txt"
         if extra.is_file():
             found.append(extra.read_text("utf-8").strip())
         return found, missing
@@ -138,13 +138,13 @@ def components(target):
 
 
 def standard_text(kind, authors):
-    """標準文本先用 Rust 工具鏈附的，它沒有的放在 licenses/rust。"""
+    """標準文本先用 Rust 工具鏈附的，它沒有的放在 licenses。"""
     toolchain = Path(run("rustc", "--print", "sysroot").strip()) / "share" / "doc" / "rust" / "licenses"
-    for folder in (toolchain, ROOT / "licenses" / "rust"):
+    for folder in (toolchain, ROOT / "licenses"):
         path = folder / f"{kind}.txt"
         if path.is_file():
             return path.read_text("utf-8").strip().replace("<year> <copyright holders>", ", ".join(authors))
-    sys.exit(f"沒有 {kind} 的標準文本，請放到 licenses/rust/{kind}.txt")
+    sys.exit(f"沒有 {kind} 的標準文本，請放到 licenses/{kind}.txt")
 
 
 def full_text(target):
@@ -186,7 +186,7 @@ def main():
     if new == old:
         return print("授權清單是最新的")
     if "--check" in sys.argv:
-        sys.exit("THIRD_PARTY_NOTICES.md 的 Rust 清單過期了，請執行 python rust_licenses.py")
+        sys.exit("THIRD_PARTY_NOTICES.md 的清單過期了，請執行 python scripts/licenses.py")
     NOTICES.write_text(new, "utf-8", newline="\n")
     print("已更新 THIRD_PARTY_NOTICES.md")
 

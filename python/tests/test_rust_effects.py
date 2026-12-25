@@ -37,11 +37,11 @@ import housekeeping as HK
 import overlay as OV
 import pipeline as P
 import project as PR
+from rust_program import PROGRAM
 
 app = QApplication([])
 import gui as G
 
-PROGRAM = ROOT / "target" / "release" / ("mirrorbeat.exe" if WINDOWS else "mirrorbeat")
 TMP = Path(tempfile.mkdtemp(prefix="mb_test_")).resolve()
 FF = P.find_ffmpeg()
 G.QSettings = lambda *a: QSettings(str(TMP / "s.ini"), QSettings.Format.IniFormat)

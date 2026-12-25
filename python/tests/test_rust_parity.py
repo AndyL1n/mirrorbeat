@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import pipeline
+from rust_program import PROGRAM
 
 
 def check(binary, args, reference):
@@ -77,9 +78,7 @@ def benchmark():
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    name = "mirrorbeat.exe" if sys.platform == "win32" else "mirrorbeat"
     if sys.argv[1:] == ["--bench"]:
         benchmark()
     else:
-        binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "target" / "release" / name
-        main(binary)
+        main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else PROGRAM)

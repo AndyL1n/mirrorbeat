@@ -1,7 +1,6 @@
 """
-打包前一版（Python 版）的執行檔：  python build_exe.py
-（現在的程式改用 build_rust.py 打包）
-產出：dist/MirrorBeat/（整個資料夾）與 dist/MirrorBeat-<版本>-<平台>.zip、.sha256
+打包前一版（Python）的執行檔：  python python/build_exe.py　（現在的程式用 scripts/build.py 打包）
+產出：python/dist/MirrorBeat/（整個資料夾）與 python/dist/MirrorBeat-<版本>-<平台>.zip、.sha256
 
 預設是資料夾版。單一執行檔每次啟動都要把上百個 DLL 解壓到暫存再執行，
 防毒軟體會把這種行為當成來路不明的安裝程式，被強制關閉時還會留下殘骸。
@@ -23,6 +22,7 @@ from pathlib import Path
 from version import __version__
 
 ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parent
 NAME = "MirrorBeat"
 WIN = sys.platform == "win32"
 
@@ -53,7 +53,7 @@ DROP = [r"opencv_videoio_ffmpeg", r"opengl32sw", r"Qt6(Pdf|Quick|Qml|VirtualKeyb
 SPEC = '''# 由 build_exe.py 產生，不要直接修改
 import re
 from PyInstaller.utils.hooks import collect_all, collect_submodules
-datas = [({assets!r} + "/icon.ico", "assets"), ({assets!r} + "/mirrorbeat.marker", "assets")]
+datas = [({assets!r} + "/icon.ico", "assets"), ({root!r} + "/mirrorbeat.marker", "assets")]
 binaries = {extra!r}
 hidden = collect_submodules("yt_dlp")
 d, b, h = collect_all("curl_cffi")
@@ -99,8 +99,8 @@ def add_licenses(dst):
     """附上本專案與所有內含套件的授權條款；散布執行檔時必須一起提供。"""
     from importlib.metadata import distributions
     shutil.copytree(ROOT / "licenses", dst)
-    for f in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-        shutil.copy2(ROOT / f, dst)
+    for f in (REPO / "LICENSE", ROOT / "THIRD_PARTY_NOTICES.md"):
+        shutil.copy2(f, dst)
     for p in (Path(sys.base_prefix) / "LICENSE.txt", Path(sys.base_prefix) / "LICENSE"):
         if p.is_file():
             shutil.copy2(p, dst / "Python.txt")
@@ -134,9 +134,9 @@ def main():
         version.write_text(VERSION_INFO.format(t=nums, v=__version__, n=NAME), encoding="utf-8")
     spec = BUILD / f"{NAME}.spec"
     spec.write_text(SPEC.format(
-        assets=(ROOT / "assets").as_posix(), entry=str(ROOT / "gui.py"), root=str(ROOT),
+        assets=(REPO / "assets").as_posix(), entry=str(ROOT / "gui.py"), root=str(ROOT),
         extra=ffmpeg_files() if "--with-ffmpeg" in sys.argv else [], excludes=EXCLUDES, drop=DROP,
-        name=NAME, icon=str(ROOT / "assets" / "icon.ico"), onefile=ONEFILE,
+        name=NAME, icon=str(REPO / "assets" / "icon.ico"), onefile=ONEFILE,
         version=str(version) if version else None), encoding="utf-8")
     code = subprocess.call([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                             "--distpath", str(DIST), "--workpath", str(BUILD), str(spec)], cwd=ROOT)

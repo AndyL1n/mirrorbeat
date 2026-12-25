@@ -1,9 +1,8 @@
 """
 輸出速度基準：全部使用程式產生的素材，任何人都能重跑比較。先執行 cargo build --release --locked。
-    python _test/bench_render.py [張數，預設 40]
+    python python/tests/bench_render.py [張數，預設 40]
 """
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -18,8 +17,8 @@ import cv2
 import numpy as np
 
 import pipeline as P
+from rust_program import PROGRAM
 
-PROGRAM = ROOT / "target" / "release" / ("mirrorbeat.exe" if os.name == "nt" else "mirrorbeat")
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 40
 W, H = 1080, 1920
 

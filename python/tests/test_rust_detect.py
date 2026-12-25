@@ -11,6 +11,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import pipeline
+from rust_program import PROGRAM
 
 
 def photo(size, circle, seed, hand=True, noise=6.0):
@@ -76,5 +77,4 @@ def main(binary):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    name = "mirrorbeat.exe" if sys.platform == "win32" else "mirrorbeat"
-    main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "target" / "release" / name)
+    main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else PROGRAM)

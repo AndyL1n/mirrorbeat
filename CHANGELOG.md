@@ -27,7 +27,8 @@ MirrorBeat has been rewritten in Rust. The window, the projects and the music li
 - Importing from YouTube uses the [yt-dlp](https://github.com/yt-dlp/yt-dlp) installed on your computer, so it can be
   updated at any time: `winget install yt-dlp.yt-dlp`
 - The preferences in 「設定」 start with their default values and have to be set once more.
-- The program runs on 64-bit Windows only. The previous version can still be started from its source code on other systems.
+- The program runs on 64-bit Windows only. The previous version can still be started from its
+  [source code](https://github.com/AndyL1n/mirrorbeat/tree/v1.1.0) on other systems.
 - The Python command line (`mirror_beat.py`) gets no further updates.
 - The complete package is MIT now. 1.1.0 had to be distributed under GPL-3.0 because of the HEIC decoder it contained.
 
@@ -61,7 +62,7 @@ MirrorBeat 改以 Rust 寫成。視窗、專案和音樂素材庫的用法都和
 
 - 從 YouTube 匯入時，改用電腦上安裝的 [yt-dlp](https://github.com/yt-dlp/yt-dlp)，之後可以隨時自行更新：`winget install yt-dlp.yt-dlp`
 - 「設定」裡的偏好會回到預設值，需要重新設定一次。
-- 只能在 64 位元的 Windows 上執行。其他系統仍然可以從原始碼執行前一版。
+- 只能在 64 位元的 Windows 上執行。其他系統仍然可以從[原始碼](https://github.com/AndyL1n/mirrorbeat/tree/v1.1.0)執行前一版。
 - Python 版的命令列（`mirror_beat.py`）不再更新。
 - 整個發行包都採用 MIT 授權。1.1.0 因為附帶的 HEIC 解碼器，需要依 GPL-3.0 散布。
 

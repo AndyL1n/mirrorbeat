@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 import beats
 import fx
 import pipeline
+from rust_program import PROGRAM
 
 RATE = 44100
 FPS = 30
@@ -155,5 +156,4 @@ def main(binary):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    name = "mirrorbeat.exe" if sys.platform == "win32" else "mirrorbeat"
-    main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "target" / "release" / name)
+    main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else PROGRAM)

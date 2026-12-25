@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-OUT = Path(__file__).parent / "_test"
+OUT = Path(__file__).parent / "tests"
 PH = OUT / "photos"
 PH.mkdir(parents=True, exist_ok=True)
 

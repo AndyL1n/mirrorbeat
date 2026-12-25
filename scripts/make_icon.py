@@ -1,5 +1,5 @@
 """
-產生程式圖示：  python make_icon.py
+產生程式圖示：  python scripts/make_icon.py
 產出：assets/icon.ico（16~256 各尺寸）與 assets/icon.png
 
 圖案是「對位圓 + 節拍長條」。每個尺寸各自重畫，小尺寸用較粗的線、較少的長條，
@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-OUT = Path(__file__).resolve().parent / "assets"
+OUT = Path(__file__).resolve().parent.parent / "assets"
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 SS = 8                                         # 超取樣倍率
 TOP, BOTTOM = (38, 50, 92), (14, 124, 138)     # 底色漸層：深藍 -> 青綠

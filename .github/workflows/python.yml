@@ -19,6 +19,9 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     env:
       PYTHONUTF8: "1"
+    defaults:
+      run:
+        working-directory: python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +30,7 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: requirements-build.txt
+          cache-dependency-path: python/requirements-build.txt
       - name: Install FFmpeg (Windows)
         if: runner.os == 'Windows'
         run: choco install ffmpeg --no-progress -y
@@ -41,17 +44,17 @@ jobs:
       - name: Create test material
         run: python make_test_assets.py
       # Each script is a separate step, so one failure does not hide the others.
-      - run: python _test/test_security.py
+      - run: python tests/test_security.py
         if: "!cancelled()"
-      - run: python _test/test_features.py
+      - run: python tests/test_features.py
         if: "!cancelled()"
-      - run: python _test/test_gui.py
+      - run: python tests/test_gui.py
         if: "!cancelled()"
-      - run: python _test/test_drag.py
+      - run: python tests/test_drag.py
         if: "!cancelled()"
-      - run: python _test/test_trim.py
+      - run: python tests/test_trim.py
         if: "!cancelled()"
-      - run: python _test/test_music.py
+      - run: python tests/test_music.py
         if: "!cancelled()"
       - name: Self-test
         if: "!cancelled()"

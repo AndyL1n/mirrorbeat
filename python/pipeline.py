@@ -24,10 +24,10 @@ AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma", "
 # ---------------------------------------------------------------- ffmpeg
 
 def _bundled_dir():
-    """PyInstaller 打包後的資源目錄。"""
+    """放 assets 的地方：打包後是 PyInstaller 的資源目錄，從原始碼執行時是 repo 的根目錄。"""
     if getattr(sys, "frozen", False):
         return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
-    return Path(__file__).resolve().parent
+    return Path(__file__).resolve().parent.parent
 
 
 def _which(exe):

@@ -1,4 +1,4 @@
-# Exact versions used for release builds. Update on purpose, then run every test in _test/.
+# Exact versions used for release builds. Update on purpose, then run every test in tests/.
 PySide6_Essentials==6.12.1
 PySide6_Addons==6.12.1
 shiboken6==6.12.1

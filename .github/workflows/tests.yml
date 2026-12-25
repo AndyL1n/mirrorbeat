@@ -42,30 +42,30 @@ jobs:
         run: >-
           python -m pip install numpy==2.5.5 pillow==13.0.0 opencv-python-headless==5.1.0.95 pillow_heif==1.9.0
           PySide6_Essentials==6.12.1 shiboken6==6.12.1
-      - run: python _test/test_rust_parity.py
+      - run: python python/tests/test_rust_parity.py
         if: "!cancelled()"
-      - run: python _test/test_rust_pixels.py
+      - run: python python/tests/test_rust_pixels.py
         if: "!cancelled()"
-      - run: python _test/test_rust_detect.py
+      - run: python python/tests/test_rust_detect.py
         if: "!cancelled()"
-      - run: python _test/test_rust_encode.py
+      - run: python python/tests/test_rust_encode.py
         if: "!cancelled()"
-      - run: python _test/test_rust_beats.py
+      - run: python python/tests/test_rust_beats.py
         if: "!cancelled()"
-      - run: python _test/test_rust_project.py
+      - run: python python/tests/test_rust_project.py
         if: "!cancelled()"
-      - run: python _test/test_rust_effects.py
+      - run: python python/tests/test_rust_effects.py
         if: "!cancelled()"
-      - run: python _test/test_rust_recovery.py
+      - run: python python/tests/test_rust_recovery.py
         if: "!cancelled()"
-      - run: python _test/test_rust_library.py
+      - run: python python/tests/test_rust_library.py
         if: "!cancelled()"
       - name: Check that the license list is complete
         if: "!cancelled()"
-        run: python rust_licenses.py --check
+        run: python scripts/licenses.py --check
       # Everything below runs only after all of the above passed, so a package that can be downloaded is a tested one.
       - name: Package the program
-        run: python build_rust.py
+        run: python scripts/build.py
       - name: Self-test the package the way the documentation describes
         shell: pwsh
         run: |

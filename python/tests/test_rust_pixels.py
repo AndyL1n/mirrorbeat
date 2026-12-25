@@ -11,8 +11,10 @@ import numpy as np
 from PIL import Image, ImageCms
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT), str(ROOT.parent / "scripts")]
 import pipeline
+from make_selftest_photos import display_p3
+from rust_program import PROGRAM
 
 # 整數與浮點運算的進位方式不同，相差一階以內視為相同。
 ROUNDING = 1
@@ -24,28 +26,6 @@ def pattern(width, height, kind, seed=5):
     y, x = np.mgrid[0:height, 0:width]
     return np.stack([x * 255 / width, y * 255 / height, 127 + 120 * np.sin(x / 9) * np.cos(y / 7)],
                     -1).astype(np.uint8)
-
-
-def display_p3():
-    """以矩陣與曲線組成的 Display P3 描述檔，和手機照片內嵌的相同原理。"""
-    def tag_xyz(values):
-        return b"XYZ \0\0\0\0" + b"".join(struct.pack(">i", round(v * 65536)) for v in values)
-
-    curve = b"para\0\0\0\0\0\3\0\0" + b"".join(
-        struct.pack(">i", round(v * 65536)) for v in (2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045))
-    name = "Display P3".encode("utf-16-be")
-    text = b"mluc\0\0\0\0" + struct.pack(">II", 1, 12) + b"enUS" + struct.pack(">II", len(name), 28) + name
-    tags = {b"desc": text, b"wtpt": tag_xyz((0.9642, 1.0, 0.8249)), b"rXYZ": tag_xyz((0.51512, 0.2412, -0.00105)),
-            b"gXYZ": tag_xyz((0.29198, 0.69225, 0.04189)), b"bXYZ": tag_xyz((0.1571, 0.06657, 0.78407)),
-            b"rTRC": curve, b"gTRC": curve, b"bTRC": curve}
-    table, body, offset = struct.pack(">I", len(tags)), b"", 132 + 12 * len(tags)
-    for key, data in tags.items():
-        table += key + struct.pack(">II", offset + len(body), len(data))
-        body += data + bytes(-len(data) % 4)
-    size = 128 + len(table) + len(body)
-    head = struct.pack(">I4sI4s4s4s", size, b"\0\0\0\0", 0x04000000, b"mntr", b"RGB ", b"XYZ ")
-    head += bytes(12) + b"acsp" + bytes(28) + struct.pack(">iii", 63190, 65536, 54061) + bytes(48)
-    return head + table + body
 
 
 def align(binary, path, canvas, circle, fill):
@@ -223,5 +203,4 @@ def main(binary):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    name = "mirrorbeat.exe" if sys.platform == "win32" else "mirrorbeat"
-    main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "target" / "release" / name)
+    main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else PROGRAM)

@@ -15,8 +15,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import project as PR
+from rust_program import PROGRAM
 
-PROGRAM = ROOT / "target" / "release" / ("mirrorbeat.exe" if os.name == "nt" else "mirrorbeat")
 TMP = Path(tempfile.mkdtemp(prefix="mb_test_"))
 METHODS = ("clicked", "manual")
 MISSING = object()

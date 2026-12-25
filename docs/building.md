@@ -8,12 +8,11 @@
 - [在乾淨的 Windows 11 驗收](#在乾淨的-windows-11-驗收)
 - [發行新版本](#發行新版本)
 - [程式碼簽章](#程式碼簽章)・[回報誤判](#回報誤判)
-- [前一版（Python）](#前一版python)
 
 ## 打包
 
 ```powershell
-python build_rust.py
+python scripts/build.py
 ```
 
 | 產出 | 說明 |
@@ -24,7 +23,7 @@ python build_rust.py
 
 版本號碼只寫在 [`Cargo.toml`](../Cargo.toml) 的 `[workspace.package]`，執行檔的內容資訊與壓縮檔名稱都從那裡來。
 
-[`build_rust.py`](../build_rust.py) 會確認執行檔只需要 Windows 內建的 DLL，再把壓縮檔解開，用裡面的程式執行一次[自檢](#自檢與結束碼)。
+[`build.py`](../scripts/build.py) 會確認執行檔只需要 Windows 內建的 DLL，再把壓縮檔解開，用裡面的程式執行一次[自檢](#自檢與結束碼)。
 任何一步沒有通過就停止，上一次的產出不會被換掉。輸出資料夾裡不是它產生的檔案也不會更動。
 
 程式以資料夾散布，不做成會自行解壓縮的單一檔案。那種檔案每次啟動都要先把內容解到暫存資料夾再執行，
@@ -49,11 +48,11 @@ Rust 會把原始碼的位置寫進執行檔，自己打包的版本因此可能
 
 ### 授權清單
 
-增加、更換或升級套件後，執行 [`python rust_licenses.py`](../rust_licenses.py) 更新[第三方元件](../THIRD_PARTY_NOTICES.md)的清單。
+增加、更換或升級套件後，執行 [`python scripts/licenses.py`](../scripts/licenses.py) 更新[第三方元件](../THIRD_PARTY_NOTICES.md)的清單。
 CI 用 `--check` 檢查清單有沒有過期。
 
 遇到還沒確認過的授權時，腳本會停止。先確認它能和 MIT 一起散布，再加進腳本的 `ACCEPTED`，有條件的寫進第三方元件的說明。
-套件沒有附上的聲明與標準文本放在 [`licenses/rust`](../licenses/rust)。
+套件沒有附上的聲明與標準文本放在 [`licenses`](../licenses)。
 
 ## 自檢與結束碼
 
@@ -136,12 +135,3 @@ gh workflow run tests.yml --ref <分支>
 - [Trend Micro 重新評估](https://www.trendmicro.com/en_us/about/legal/detection-reevaluation.html)
 
 每次重新打包，檔案的雜湊值都會改變，沒有簽章的版本要重新累積信譽。
-
-## 前一版（Python）
-
-1.1.0 是最後一個用 Python 寫的版本，不會再發行新的。它的打包腳本 [`build_exe.py`](../build_exe.py) 和固定版本的
-[`requirements-build.txt`](../requirements-build.txt) 還留著，用法寫在腳本開頭。打包好的檔案含有採用 GPL 的元件，要依 GNU GPL 第 3 版散布，
-見[第三方元件](../THIRD_PARTY_NOTICES.md#previous-python-version--前一版python)。
-
-完整的說明（包含自行編譯 bootloader）在 [v1.1.0 的打包文件](https://github.com/AndyL1n/mirrorbeat/blob/v1.1.0/docs/building.md)。
-兩支腳本都會輸出到 `dist/MirrorBeat/`，要同時留著兩個版本時，請用 `--dist` 分開。

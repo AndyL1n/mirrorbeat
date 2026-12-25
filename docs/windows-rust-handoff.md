@@ -9,7 +9,7 @@
 每次推送到 `main` 與 pull request，[Tests 流程](../.github/workflows/tests.yml)都會在 Windows 上：
 
 - 執行全部的 Rust 測試，包含[不開視窗的介面操作](../desktop/src/tests.rs)。
-- 用九支[對照測試](../README.md#測試)和前一版比較，包含第 1 至 3 版的舊專案、受損的檔案、不可信任的路徑，以及兩個版本同時使用。
+- 用九支[對照測試](../python/README.md#對照測試)和前一版比較，包含第 1 至 3 版的舊專案、受損的檔案、不可信任的路徑，以及兩個版本同時使用。
 - 檢查[第三方授權清單](../THIRD_PARTY_NOTICES.md)、打包，再把壓縮檔解開執行自檢。
 
 ## 還沒驗證的部分

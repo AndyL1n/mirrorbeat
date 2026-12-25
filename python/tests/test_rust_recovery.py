@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import housekeeping as HK
 import project as PR
+from rust_program import PROGRAM
 
 WIN = os.name == "nt"
-PROGRAM = ROOT / "target" / "release" / ("mirrorbeat.exe" if WIN else "mirrorbeat")
 TMP = Path(tempfile.mkdtemp(prefix="mb_test_")).resolve()       # 專案檔記的是完整路徑，展開縮短的名稱才比得起來
 root, backups = TMP / "temp folder", TMP / "recovery"
 work = root / HK.WORK

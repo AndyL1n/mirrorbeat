@@ -25,7 +25,7 @@ def pump(cond, t=120, label=""):
 
 app = QApplication([])
 ff = P.find_ffmpeg(); assert ff, "找不到 ffmpeg"
-src = ROOT/"_test"/"click.wav"          # 16s, 120 BPM
+src = ROOT/"tests"/"click.wav"          # 16s, 120 BPM
 
 dlg = AudioTrimDialog(None, ff, source=str(src))
 pump(lambda: dlg.wave.peaks is not None, 120, "波形載入")

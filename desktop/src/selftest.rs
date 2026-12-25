@@ -244,7 +244,7 @@ fn subject_picture() -> RgbImage {
 /// 每塊 128 像素見方的純色。
 const PATCHES: [[u8; 3]; 4] = [[200, 100, 80], [90, 170, 100], [70, 90, 180], [210, 180, 150]];
 const PATCHES_SIZE: Size = Size { width: 512, height: 128 };
-/// 同樣的數值當成 Display P3 時，轉成 sRGB 的結果，由 _test/make_selftest_photos.py 算出。
+/// 同樣的數值當成 Display P3 時，轉成 sRGB 的結果，由 scripts/make_selftest_photos.py 算出。
 const PATCHES_FROM_P3: [[u8; 3]; 4] = [[215, 93, 73], [52, 172, 92], [64, 91, 186], [216, 179, 146]];
 
 fn patches_picture() -> RgbImage {

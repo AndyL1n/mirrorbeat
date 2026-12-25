@@ -1,5 +1,5 @@
 """
-打包桌面版：  python build_rust.py
+打包桌面程式：  python scripts/build.py
 產出：dist/MirrorBeat/（整個資料夾）與 dist/MirrorBeat-<版本>-windows-<架構>.zip、.sha256
 
 有 Microsoft 的 C++ 建置工具就用它，否則用目前的 GNU 工具鏈。壓縮檔會先解開並執行自檢，通過了才放進 dist。
@@ -24,9 +24,9 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-import rust_licenses
+import licenses
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 NAME = "MirrorBeat"
 
 # 每一台 Windows 10 與 11 都有的 DLL。出現清單以外的名稱時，先確認它是 Windows 內建的再加進來；
@@ -126,9 +126,9 @@ def check_privacy(data):
         print("注意：執行檔裡有這台電腦的使用者名稱。要公開發行時，請用 CI 打包的版本")
 
 
-def licenses(target):
+def license_texts(target):
     """授權全文。GNU 工具鏈另外要附上 MinGW-w64 執行階段的聲明。"""
-    text, filled = rust_licenses.full_text(target)
+    text, filled = licenses.full_text(target)
     print(f"用標準文本補上授權的套件：{', '.join(filled) or '沒有'}")
     toolchain = Path(run("rustc", "--print", "sysroot").strip())
     files = {
@@ -171,9 +171,9 @@ def selftest(program, work, version):
 
 
 def check_folder(program):
-    """輸出位置能不能放。Python 版的 build_exe.py 也用同一個資料夾，兩個版本不能混在一起。"""
+    """輸出位置能不能放。前一版（Python）以前也打包到這個資料夾，兩個版本不能混在一起。"""
     if (program.parent / "_internal").exists():
-        sys.exit(f"{program.parent} 裡是 Python 版。請先把它移走，或用 --dist 換個輸出位置")
+        sys.exit(f"{program.parent} 裡是前一版（Python）。請先把它移走，或用 --dist 換個輸出位置")
     try:
         if program.exists():
             program.open("r+b").close()
@@ -182,7 +182,7 @@ def check_folder(program):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="打包桌面版")
+    parser = argparse.ArgumentParser(description="打包桌面程式")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist", help="輸出位置")
     parser.add_argument("--target", help="Rust 的編譯目標")
     chosen = parser.parse_args()
@@ -201,7 +201,7 @@ def main():
         "MirrorBeat.exe": data,
         "README.txt": README.format(version=version).replace("\n", "\r\n").encode("utf-8-sig"),
         "LICENSE.txt": (ROOT / "LICENSE").read_bytes(),
-        **licenses(target),
+        **license_texts(target),
     }
     machine = {"x86_64": "x64", "aarch64": "arm64"}.get(target.split("-")[0], target.split("-")[0])
     archive = f"{NAME}-{version}-windows-{machine}.zip"

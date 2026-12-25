@@ -13,7 +13,7 @@ MirrorBeat 從 2.0.0 起全部以 Rust 寫成，日常使用不需要 Python。�
 
 | 階段 | 狀態 |
 |---|---|
-| 排程、照片、偵測、音樂與輸出 | 完成，九支[對照測試](../README.md#測試)確認和前一版一致 |
+| 排程、照片、偵測、音樂與輸出 | 完成，九支[對照測試](../python/README.md#對照測試)確認和前一版一致 |
 | 專案檔、音樂素材庫與當機復原 | 完成，和前一版共用同一種格式與同一個資料夾 |
 | 桌面程式與命令列 | 完成，前一版視窗裡的功能都在 |
 | Windows 打包、自檢與發行流程 | 完成，見[打包說明](building.md) |
@@ -45,8 +45,8 @@ MirrorBeat 從 2.0.0 起全部以 Rust 寫成，日常使用不需要 Python。�
 可以重跑的量測：
 
 ```powershell
-python _test/bench_render.py                 # 整支影片的輸出時間與檔案大小
-python _test/test_rust_parity.py --bench     # 前一版的排程時間
+python python/tests/bench_render.py                 # 整支影片的輸出時間與檔案大小
+python python/tests/test_rust_parity.py --bench     # 前一版的排程時間
 cargo test --release --locked --test planner benchmark_planner -- --ignored --nocapture
 ```
 
