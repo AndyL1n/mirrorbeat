@@ -1,6 +1,6 @@
 //! 專案的開啟與存檔，以及離開目前的作品之前的詢問。
 
-use super::{file_dialog, App, NAME};
+use super::{file_dialog, takes_key, App, NAME};
 use crate::{
     model::{Cover, Document, History, Item, Song},
     tasks::{self, Opening, SaveJob},
@@ -350,8 +350,7 @@ impl App {
             ui.label("這個專案有變動還沒存檔，要先儲存嗎？");
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let enter = ui.input(|input| input.key_pressed(Key::Enter));
-                if ui.button(egui::RichText::new("儲存").strong()).clicked() || enter {
+                if ui.button(egui::RichText::new("儲存").strong()).clicked() {
                     answer = Some(Answer::Save);
                 }
                 if ui.button("不儲存").clicked() {
@@ -362,6 +361,9 @@ impl App {
                 }
             });
         });
+        if takes_key(&modal, Key::Enter) {
+            answer = answer.or(Some(Answer::Save));
+        }
         if modal.should_close() {
             answer = answer.or(Some(Answer::Cancel));
         }

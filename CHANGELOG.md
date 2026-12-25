@@ -28,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Ctrl+Z` and `Ctrl+Y` in the search and name fields of the music library change the typed text, not the project.
 - Every press of `S`, `Delete`, `T` or `F4` is its own undo step. Fast presses used to be undone together.
 - Undo names the latest edit immediately, and splitting a title, picture-in-picture or song is no longer called adding one.
+- `Enter` and `Esc` answer only the dialog on top, not also the question about unsaved work or the backup below it.
+- `Enter` after typing the start or the end of a clip confirms the number. It used to accept the clip and close the window.
 
 ### 繁體中文
 
@@ -48,6 +50,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 在音樂素材庫的搜尋欄和改名時，`Ctrl+Z` 與 `Ctrl+Y` 復原的是正在打的字，不是專案。
 - 每按一次 `S`、`Delete`、`T` 或 `F4` 都是獨立的一步。以前按得快會一起被復原。
 - 復原會立刻顯示最新一步的名稱；分割標題、子畫面或音樂不會再顯示成「加入」。
+- `Enter` 與 `Esc` 只回答最上面的對話框，不會連底下的「尚未儲存」或「還原上次的內容」一起回答。
+- 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
 
 ## [2.0.1] - 2026-12-25
 

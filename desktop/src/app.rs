@@ -836,6 +836,12 @@ impl App {
     }
 }
 
+/// 對話框在最上面時才收按鍵，收下之後別的視窗就看不到了。要在按鈕都畫完之後才問，按鈕自己先用。
+fn takes_key<T>(modal: &egui::ModalResponse<T>, key: Key) -> bool {
+    let context = &modal.response.ctx;
+    modal.is_top_modal && context.input_mut(|input| input.consume_key(Modifiers::NONE, key))
+}
+
 /// 系統的選檔視窗。測試時不能打開：它會等人操作，也會蓋在使用者的畫面上。
 fn file_dialog(frame: &eframe::Frame) -> rfd::FileDialog {
     if cfg!(test) {
@@ -973,6 +979,11 @@ impl App {
     /// 時間軸上這支影片已經有幾張小圖。
     pub fn film(&self, media: &Media) -> usize {
         self.films.count(&media.path)
+    }
+
+    /// 跳出一個訊息視窗。
+    pub fn tell(&mut self, title: &str) {
+        self.warn(title, "內容");
     }
 
     pub fn picked(&self) -> Option<Pick> {

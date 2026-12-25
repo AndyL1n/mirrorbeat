@@ -5,7 +5,7 @@ use crate::{
     app::{App, Pick},
     model::{Cover, Item},
 };
-use eframe::egui::{pos2, vec2, Event, Key, Pos2, Role};
+use eframe::egui::{pos2, vec2, Event, Key, Modifiers, Pos2, Role};
 use egui_kittest::kittest::Queryable;
 
 fn key(window: &mut Window, key: Key) {
@@ -362,4 +362,77 @@ fn splits_are_named_after_their_track() {
     document.items.insert(1, Item::new(item.media, item.shot));
     window.run_steps(1);
     assert_eq!(window.state().undo_name(), Some("移到主畫面"));
+}
+
+#[test]
+fn only_the_top_dialog_gets_the_keys() {
+    let folder = Folder::new("focus_dialogs");
+    let mut window = window(&folder);
+    window.state_mut().open_files(vec![photo(&folder.0, 0)]);
+    wait(&mut window, "照片", |app| !app.is_busy());
+    settle(&mut window);
+    let asks = |window: &Window| window.query_by_label("還原上次的內容").is_some();
+    press(&mut window, Key::N);
+    assert!(window.state().is_asking());
+    for pressed in [Key::Enter, Key::Escape] {
+        window.state_mut().tell("上面的訊息");
+        window.run_steps(3);
+        key(&mut window, pressed);
+        assert!(window.query_by_label("上面的訊息").is_none() && window.state().is_asking(), "{pressed:?}");
+    }
+    key(&mut window, Key::Escape);
+    assert!(!window.state().is_asking() && window.state().document().items.len() == 1);
+
+    // 沒有正常關閉，下次開啟會問要不要還原。
+    drop(window);
+    let mut window = self::window(&folder);
+    settle(&mut window);
+    assert!(asks(&window));
+    for pressed in [Key::Enter, Key::Escape] {
+        window.state_mut().tell("上面的訊息");
+        window.run_steps(3);
+        key(&mut window, pressed);
+        assert!(window.query_by_label("上面的訊息").is_none() && asks(&window), "{pressed:?}");
+    }
+    key(&mut window, Key::Enter);
+    wait(&mut window, "還原", |app| !app.is_busy() && app.document().items.len() == 1);
+}
+
+#[test]
+fn keys_in_the_trim_window_respect_its_fields() {
+    if mirrorbeat::ffmpeg::find().is_none() {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    }
+    let folder = Folder::new("focus_trim");
+    let mut window = window(&folder);
+    let open = |window: &mut Window| {
+        window.state_mut().open_files(vec![tune(&folder.0, "主題曲", 12, 880.0)]);
+        wait(window, "波形", App::is_trimming);
+        settle(window);
+    };
+    open(&mut window);
+    // 在起點輸入數字後按 Enter 是確認數字，不是採用這段。
+    window.get_by_role_and_label(Role::SpinButton, "起點").click();
+    window.run_steps(3);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.event(Event::Text("2".into()));
+    window.run_steps(2);
+    key(&mut window, Key::Enter);
+    assert!(window.state().is_trimming(), "數字欄的 Enter 關掉了視窗");
+    assert_eq!(window.state().trim().range, (2.0, 12.0));
+
+    // 不在欄位裡的時候，Enter 就是使用這段。
+    key(&mut window, Key::Enter);
+    wait(&mut window, "拍點", |app| !app.is_busy());
+    assert!(!window.state().is_trimming() && window.state().document().songs[0].sound.range == (2.0, 12.0));
+
+    // 名稱打到一半，按一次 Esc 就取消。
+    open(&mut window);
+    window.get_by_role_and_label(Role::TextInput, "片段名稱").focus();
+    window.run_steps(2);
+    window.event(Event::Text("副歌".into()));
+    window.run_steps(2);
+    key(&mut window, Key::Escape);
+    assert!(!window.state().is_trimming());
 }
