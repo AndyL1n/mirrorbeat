@@ -8,10 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### English
 
 - Gate desktop-only Rust modules, dependencies, binary, and CLI/desktop tests behind the default `desktop` feature so the pure algorithm core builds without image, font, or media-decoding crates under `--no-default-features --lib`.
+- Add the opt-in `ffi` feature with a panic-safe C ABI (`src/ffi.rs`, `ffi/include/mirrorbeat_core.h`) and a Swift wrapper (`ffi/swift/MirrorBeatCore.swift`) for native mobile apps.
 
 ### 繁體中文
 
 - 將 Rust 桌面限定模組、依賴套件、執行檔與桌面／CLI 測試改由預設啟用的 `desktop` feature 控制，讓純演算法核心可在 `--no-default-features --lib` 下不帶入影像、字型與影音解碼套件編譯。
+- 新增選用的 `ffi` feature，提供會攔截 panic 的 C ABI（`src/ffi.rs`、`ffi/include/mirrorbeat_core.h`）與 Swift 封裝（`ffi/swift/MirrorBeatCore.swift`），供原生行動端 App 呼叫純演算法核心。
 
 ## [2.0.1] - 2026-12-25
 

@@ -438,7 +438,9 @@ cargo build --workspace --release --locked
 | ├ [`tools`](src/tools.rs)、[`ffmpeg`](src/ffmpeg.rs)、[`youtube`](src/youtube.rs) | 一鍵安裝影音元件、執行 FFmpeg 與 yt-dlp |
 | ├ [`project`](src/project.rs)、[`library`](src/library.rs)、[`housekeeping`](src/housekeeping.rs) | 專案檔、音樂素材庫、當機備份與暫存清理 |
 | ├ [`files`](src/files.rs)、[`lock`](src/lock.rs) | 安全地寫入與鎖定檔案 |
+| ├ [`ffi`](src/ffi.rs) | 給原生 App（例如 iOS Swift）呼叫的 C ABI 介面（需啟用 `ffi` feature） |
 | └ [`main`](src/main.rs) | 命令列 |
+| [`ffi/`](ffi) | C 標頭檔、module map 與 Swift 封裝 |
 | [`desktop/src/`](desktop/src) | 桌面程式。[`app`](desktop/src/app.rs) 是主視窗，[`app/timeline`](desktop/src/app/timeline.rs) 是多軌時間軸，[`reels`](desktop/src/reels.rs) 準備影片的即時預覽，[`trim`](desktop/src/trim.rs) 是選取片段的視窗，[`selftest`](desktop/src/selftest.rs) 是自檢 |
 | [`tests/`](tests) | 核心的測試 |
 | [`scripts/`](scripts) | [打包](scripts/build.py)、[第三方授權清單](scripts/licenses.py)、[程式圖示](scripts/make_icon.py)與[說明用的圖片](scripts/make_media.py) |

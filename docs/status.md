@@ -6,7 +6,7 @@ MirrorBeat 從 2.0.0 起全部以 Rust 寫成。要接手開發，先看 README 
 
 - [驗證過的部分](#驗證過的部分)・[還沒驗證的部分](#還沒驗證的部分)・[已知的限制](#已知的限制)
 - [改寫時的決定](#改寫時的決定)・[量測](#量測)
-- [macOS 計畫](#macos-計畫)
+- [macOS 計畫](#macos-計畫)・[行動端核心與 `.xcframework`](#行動端核心與-xcframework)
 
 ## 驗證過的部分
 
@@ -92,7 +92,7 @@ cargo test --release --locked --test audio benchmark_sound -- --ignored --nocapt
 
 | 階段 | 內容 | 狀態 |
 | --- | --- | --- |
-| Core feature 拆分 | `Cargo.toml` 與 `src/lib.rs` 加入 `desktop`、`ffi` feature，桌面／CLI 測試標記 `required-features = ["desktop"]` | 已在 `feat/ios-core` 分支實作，由 `ios-core.yml` 在 `macos-15` 驗證 |
-| C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已在 `feat/ios-core` 分支實作，待 CI 驗證 |
-| 自動建置與發布 | [`.github/workflows/ios-core.yml`](../.github/workflows/ios-core.yml) 於 `core-v*` tag 發布 `MirrorBeatCore.xcframework.zip`、`.sha256` 與 Swift 封裝 | 已新增，待實測 |
+| Core feature 拆分 | `Cargo.toml` 與 `src/lib.rs` 加入 `desktop`、`ffi` feature，桌面／CLI 測試標記 `required-features = ["desktop"]` | 已在 `feat/ios-core` 分支實作；本機已通過 24 項 Rust 純核心測試，尚未於 `macos-15` CI 實測 |
+| C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已在 `feat/ios-core` 分支實作；本機已通過 24 項 Rust 純核心測試與 4/4 iOS Simulator XCTest，待 CI 驗證 |
+| 自動建置與發布 | `.github/workflows/ios-core.yml` 於 `core-v*` tag 發布 `MirrorBeatCore.xcframework.zip`、`.sha256` 與 Swift 封裝 | 尚未加入本 PR、尚未於 `macos-15` 實測（因推送 workflow 檔受權限限制，目前先備份於本機分支） |
 | 圓形偵測純緩衝介面 | 讓 `detect.rs` 可接收原始像素與尺寸，而不綁定 `photo::Photo` | 待辦 |
