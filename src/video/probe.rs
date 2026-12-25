@@ -2,7 +2,7 @@
 
 use super::{
     color::{is_rgb, Colors, Curve, Layout},
-    Info, Pixels, MAX_PIXELS, MAX_SECONDS, MAX_SIDE,
+    Info, Pixels, HEAVY, MAX_PIXELS, MAX_SECONDS, MAX_SIDE,
 };
 use crate::{alignment::Size, ffmpeg};
 use chrono::{DateTime, Datelike, Local, NaiveDateTime};
@@ -19,7 +19,7 @@ pub fn probe(program: &Path, path: &Path, cancel: &AtomicBool) -> Result<Info, S
     ffmpeg::check(program)?;
     let mut command = ffmpeg::command(program);
     command
-        .args(["-hide_banner", "-nostdin", "-max_pixels", &MAX_PIXELS.to_string()])
+        .args(["-hide_banner", "-nostdin", "-threads", "1", "-max_pixels", &MAX_PIXELS.to_string()])
         .args(ffmpeg::media_input(path)?)
         .args(["-map", "0:V:0", "-frames:v", "1", "-vf", "showinfo", "-f", "null", "-"]);
     let (_, _, message) = ffmpeg::run(&mut command, cancel, Some(LIMIT))?;
@@ -61,6 +61,7 @@ pub fn probe(program: &Path, path: &Path, cancel: &AtomicBool) -> Result<Info, S
             scaled: Layout::scaled(frame.format),
             interlaced: frame.interlaced,
             colors,
+            heavy: f64::from(frame.width) * f64::from(frame.height) * rate > HEAVY,
         },
     })
 }

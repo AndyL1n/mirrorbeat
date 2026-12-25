@@ -72,7 +72,15 @@ pub struct Pixels {
     scaled: Layout,
     interlaced: bool,
     colors: Colors,
+    /// 每秒的像素很多，即時預覽值得用顯示卡解碼。
+    heavy: bool,
 }
+
+/// 每秒的像素超過這麼多，也就是 4K 30 fps 以上，顯示卡解碼才划算：處理器只需要三分之一的時間。
+/// 較小的影片用處理器本來就很快，啟動顯示卡反而讓第一格慢兩三倍。
+const HEAVY: f64 = 2e8;
+/// 每條解碼執行緒都要留住好幾格，4K 每條大約 50 MB。預覽可能同時開好幾支影片，不能用滿所有核心。
+const LIVE_THREADS: usize = 8;
 
 impl Info {
     /// 一格開始之前這麼多秒就算到了。
@@ -91,6 +99,11 @@ impl Info {
     /// 最後一格開始的時間。
     pub fn last_moment(&self) -> f64 {
         (self.seconds - 1.0 / self.rate.max(1.0)).max(0.0)
+    }
+
+    /// 之後不再用顯示卡解碼，回傳本來會不會用。驅動程式有問題時，預覽可以馬上改用處理器再試一次。
+    pub fn avoid_graphics(&mut self) -> bool {
+        std::mem::take(&mut self.pixels.heavy)
     }
 
     /// 等比縮放到指定高度，至少兩個像素寬。
@@ -114,10 +127,12 @@ pub struct Reader {
 impl Reader {
     /// 第 k 格是 start + k ÷ fps 那個時刻的畫面。size 等於 [`Info::size`] 時像素不重新取樣。
     pub fn open(program: &Path, path: &Path, info: &Info, start: f64, fps: u32, size: Size) -> Result<Self, String> {
-        Self::start(program, path, info, Request { start, fps: f64::from(fps), size, hardware: false })
+        Self::start(program, path, info, Request { start, fps: f64::from(fps), size, threads: 0, graphics: false })
     }
 
     /// 從第 first 格開始，每 step 格取一格，見 [`Info::frame_at`]。即時預覽用這個，才知道哪幾格已經有了。
+    ///
+    /// 很大的影片會用顯示卡解碼；不支援時 FFmpeg 會自己改用處理器。
     pub fn open_frames(
         program: &Path,
         path: &Path,
@@ -127,7 +142,8 @@ impl Reader {
         size: Size,
     ) -> Result<Self, String> {
         let (start, fps) = (first as f64 / info.rate, info.rate / f64::from(step));
-        Self::start(program, path, info, Request { start, fps, size, hardware: false })
+        let threads = thread::available_parallelism().map_or(LIVE_THREADS, |cores| cores.get().min(LIVE_THREADS));
+        Self::start(program, path, info, Request { start, fps, size, threads, graphics: info.pixels.heavy })
     }
 
     fn start(program: &Path, path: &Path, info: &Info, request: Request) -> Result<Self, String> {
@@ -210,7 +226,10 @@ struct Request {
     start: f64,
     fps: f64,
     size: Size,
-    hardware: bool,
+    /// 解碼的執行緒數，0 是由 FFmpeg 決定。
+    threads: usize,
+    /// 能用的話以顯示卡解碼。
+    graphics: bool,
 }
 
 impl Request {
@@ -230,7 +249,8 @@ impl Request {
         self.check()?;
         let mut arguments: Vec<OsString> = ["-hide_banner", "-v", "error", "-nostdin"].map(Into::into).into();
         let mut add = |values: &[&str]| arguments.extend(values.iter().map(OsString::from));
-        if self.hardware {
+        add(&["-threads", &self.threads.to_string()]);
+        if self.graphics {
             add(&["-hwaccel", "auto"]);
         }
         // 時間軸的零點移到第一格要看的時刻。從它前面的關鍵畫格開始解，並全部留著：
@@ -284,7 +304,10 @@ pub fn frame(
     let mut buffer = Vec::new();
     // 長度不準的檔案可能在那之前就沒有畫面了，往前找最後一格。
     for back in [0.0, 0.5, 5.0] {
-        let request = Request { start: (time - back).max(0.0), fps: info.rate.max(1.0), size, hardware: false };
+        let start = (time - back).max(0.0);
+        // 第一格是關鍵畫格，一條執行緒最快，也只要四分之一的記憶體；同時匯入很多影片時很重要。
+        let threads = if start > 0.0 { 4 } else { 1 };
+        let request = Request { start, fps: info.rate.max(1.0), size, threads, graphics: false };
         let mut reader = Reader::start(program, path, info, request)?;
         let found = reader.next_unless(&mut buffer, cancel)?;
         if found && back == 0.0 {
@@ -331,7 +354,7 @@ pub fn strip(
     if area * info.rate * info.seconds > QUICK {
         return strip_of_key_pictures(program, path, info, (count, step), size, cancel, sink);
     }
-    let request = Request { start: 0.0, fps: 1.0 / step, size, hardware: false };
+    let request = Request { start: 0.0, fps: 1.0 / step, size, threads: LIVE_THREADS, graphics: false };
     let mut reader = Reader::start(program, path, info, request)?;
     for index in 0..count {
         let mut picture = Vec::new();

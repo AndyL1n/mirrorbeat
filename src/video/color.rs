@@ -5,6 +5,7 @@
 
 use crate::alignment::Size;
 use rayon::prelude::*;
+use std::f32::consts::{LN_2, LOG2_E};
 
 /// YUV 的定義。[`Matrix::Rgb`] 是本來就存成 RGB 的影片。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -150,149 +151,143 @@ impl Layout {
 }
 
 /// 參考白的亮度。HLG 75%、PQ 58% 的白紙應該和 SDR 的白紙差不多亮（ITU-R BT.2408）。
-const WHITE: f64 = 203.0;
+const WHITE: f32 = 203.0;
 /// HLG 的標稱峰值，手機與多數內容的 PQ 也是以它為準。
-const PEAK: f64 = 1000.0;
+const PEAK: f32 = 1000.0;
 /// 參考白的一半以下完全照原本的亮度，膚色與中間調才不會變暗；以上逐漸收進 SDR 的範圍。
-const KNEE: f64 = 0.5;
+const KNEE: f32 = 0.5;
 
-/// 把相對於參考白的亮度收進 0 到 1，越亮收得越多，到峰值剛好是 1。
-fn shoulder(light: f64) -> f64 {
-    if light <= KNEE {
-        return light;
-    }
-    let room = 1.0 - KNEE;
-    let (over, end) = ((light - KNEE) / room, (PEAK / WHITE - KNEE) / room);
-    (KNEE + room * over * (1.0 + over / (end * end)) / (1.0 + over)).min(1.0)
+// 以下每個函式一格 4K 都要算上千萬次，所以沒有查表也沒有真正的分支：編譯器才能一次算好幾個像素，
+// 比逐一查表快好幾倍。max 與 min 也因此直接寫成比較，除以常數寫成乘上倒數。
+
+#[inline(always)]
+fn at_least(value: f32, least: f32) -> f32 {
+    if value > least { value } else { least }
 }
 
-fn srgb_to_linear(value: f64) -> f64 {
-    if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
-    }
+/// 以 2 為底的對數，value 要大於零。
+#[inline(always)]
+fn log2(value: f32) -> f32 {
+    /// 二分之根號二的位元。
+    const LOW: u32 = 0x3f35_04f3;
+    // 拆成 2 的整數次方，與 0.71 到 1.41 之間的尾數。
+    let bits = value.to_bits().wrapping_sub(LOW);
+    let whole = (bits.cast_signed() >> 23) as f32;
+    let part = f32::from_bits((bits & 0x007f_ffff) + LOW);
+    // 尾數的部分用 atanh 的級數，誤差小於百萬分之二。
+    let ratio = (part - 1.0) / (part + 1.0);
+    let square = ratio * ratio;
+    whole + ratio * (2.885_39 + square * (0.961_796_7 + square * 0.577_078))
 }
 
-fn linear_to_srgb(value: f64) -> f64 {
-    if value <= 0.003_130_8 {
-        value * 12.92
-    } else {
-        1.055 * value.powf(1.0 / 2.4) - 0.055
-    }
+/// 2 的次方；太小的一律當成 2⁻¹²⁶。
+#[inline(always)]
+fn exp2(value: f32) -> f32 {
+    /// 加上它之後小數會被捨入，整數則留在最低的幾個位元。
+    const ROUND: f32 = 12_582_912.0;
+    let value = at_least(value, -126.0);
+    let shifted = value + ROUND;
+    let rest = value - (shifted - ROUND);
+    let whole = f32::from_bits((shifted.to_bits() << 23).wrapping_add(0x3f80_0000));
+    let series = 0.240_226_5 + rest * (0.055_504_1 + rest * (0.009_618_13 + rest * 0.001_333_36));
+    whole * (1.0 + rest * (LN_2 + rest * series))
+}
+
+#[inline(always)]
+fn power(value: f32, exponent: f32) -> f32 {
+    exp2(log2(value) * exponent)
+}
+
+#[inline(always)]
+fn srgb_to_linear(value: f32) -> f32 {
+    let bright = power((value + 0.055) * (1.0 / 1.055), 2.4);
+    if value <= 0.04045 { value * (1.0 / 12.92) } else { bright }
+}
+
+#[inline(always)]
+fn linear_to_srgb(value: f32) -> f32 {
+    let bright = 1.055 * power(value, 1.0 / 2.4) - 0.055;
+    if value <= 0.003_130_8 { value * 12.92 } else { bright }
 }
 
 /// HLG 訊號還原成場景的光，0 到 1（ITU-R BT.2100）。
-fn hlg_to_scene(value: f64) -> f64 {
-    const A: f64 = 0.178_832_77;
-    const B: f64 = 0.284_668_92;
-    const C: f64 = 0.559_910_73;
-    if value <= 0.5 {
-        value * value / 3.0
-    } else {
-        (((value - C) / A).exp() + B) / 12.0
+#[inline(always)]
+fn hlg_to_scene(value: f32) -> f32 {
+    const A: f32 = 0.178_832_77;
+    const B: f32 = 0.284_668_92;
+    const C: f32 = 0.559_910_7;
+    let value = at_least(value, 0.0);
+    let bright = (exp2((value - C) * (LOG2_E / A)) + B) * (1.0 / 12.0);
+    if value <= 0.5 { value * value * (1.0 / 3.0) } else { bright }
+}
+
+/// PQ 訊號對應的亮度，單位是參考白（SMPTE ST 2084）。
+#[inline(always)]
+fn pq_to_light(value: f32) -> f32 {
+    const M1: f32 = 2610.0 / 16384.0;
+    const M2: f32 = 2523.0 / 32.0;
+    const C1: f32 = 3424.0 / 4096.0;
+    const C2: f32 = 2413.0 / 128.0;
+    const C3: f32 = 2392.0 / 128.0;
+    let root = power(at_least(value, 0.0), 1.0 / M2);
+    10_000.0 / WHITE * power(at_least(root - C1, 0.0) / (C2 - C3 * root), 1.0 / M1)
+}
+
+/// 把相對於參考白的亮度收進 0 到 1 要乘上的倍率，越亮收得越多，到峰值剛好是 1。
+#[inline(always)]
+fn shoulder(light: f32) -> f32 {
+    const ROOM: f32 = 1.0 - KNEE;
+    const END: f32 = (PEAK / WHITE - KNEE) / ROOM;
+    let over = (light - KNEE) * (1.0 / ROOM);
+    let mapped = KNEE + ROOM * over * (1.0 + over * (1.0 / (END * END))) / (1.0 + over);
+    let mapped = if mapped < 1.0 { mapped } else { 1.0 };
+    if light <= KNEE { 1.0 } else { mapped / light }
+}
+
+/// 轉成 BT.709 的線性矩陣，由原色與白點依 SMPTE RP 177 算出。
+fn to_709(gamut: Gamut) -> [[f32; 3]; 3] {
+    match gamut {
+        Gamut::Bt709 => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        Gamut::Bt2020 => [
+            [1.660_491, -0.587_641, -0.072_850],
+            [-0.124_550, 1.1329, -0.008_349],
+            [-0.018_151, -0.100_579, 1.11873],
+        ],
+        Gamut::DisplayP3 => [
+            [1.22494, -0.22494, 0.0],
+            [-0.042_057, 1.042_057, 0.0],
+            [-0.019_638, -0.078_636, 1.098_274],
+        ],
+        // 白點不同，以 Bradford 轉成 D65，白色才會維持白色。
+        Gamut::DciP3 => [
+            [1.157_516, -0.154_962, -0.002_554],
+            [-0.041_500, 1.045_568, -0.004_068],
+            [-0.018_050, -0.078_578, 1.096_628],
+        ],
     }
 }
 
-/// PQ 訊號對應的亮度，單位是 nit（SMPTE ST 2084）。
-fn pq_to_nits(value: f64) -> f64 {
-    const M1: f64 = 2610.0 / 16384.0;
-    const M2: f64 = 2523.0 / 32.0;
-    const C1: f64 = 3424.0 / 4096.0;
-    const C2: f64 = 2413.0 / 128.0;
-    const C3: f64 = 2392.0 / 128.0;
-    let root = value.max(0.0).powf(1.0 / M2);
-    10_000.0 * ((root - C1).max(0.0) / (C2 - C3 * root)).powf(1.0 / M1)
-}
-
-/// 對照表的大小。以平方根或原本的訊號當索引，暗部才夠細。
-const STEPS: usize = 4096;
-const LAST: f32 = (STEPS - 1) as f32;
-/// 色調對照表涵蓋的最大亮度，單位是參考白；更亮的都是 1。
-const BRIGHTEST: f64 = 10.0;
-
-type Table = Box<[f32; STEPS]>;
-
-fn table(value: impl Fn(f64) -> f64) -> Table {
-    Box::new(std::array::from_fn(|index| value(index as f64 / f64::from(LAST)) as f32))
-}
-
-fn at<T: Copy>(table: &[T; STEPS], place: f32) -> T {
-    table[((place * LAST + 0.5) as usize).min(STEPS - 1)]
-}
-
-/// 廣色域或 HDR 要先還原成光，才能換色域與收亮度。
-struct Light {
-    linear: Table,
-    gamut: [[f32; 3]; 3],
-    /// HLG 在螢幕上的亮度要再乘上整個像素亮度的 0.2 次方。
-    system: Option<Table>,
-    /// 亮度的倍率；SDR 不需要。
-    tone: Option<Table>,
-    encoded: Box<[u8; STEPS]>,
-}
-
-impl Light {
-    fn new(colors: Colors) -> Option<Self> {
-        if colors.curve == Curve::Sdr && colors.gamut == Gamut::Bt709 {
-            return None; // 和播放器一樣直接當成 sRGB，像素不必再動。
-        }
-        // 由原色與白點依 SMPTE RP 177 算出的線性轉換矩陣，目的地是 BT.709。
-        let gamut = match colors.gamut {
-            Gamut::Bt709 => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            Gamut::Bt2020 => [
-                [1.660_491, -0.587_641, -0.072_850],
-                [-0.124_550, 1.1329, -0.008_349],
-                [-0.018_151, -0.100_579, 1.11873],
-            ],
-            Gamut::DisplayP3 => [
-                [1.22494, -0.22494, 0.0],
-                [-0.042_057, 1.042_057, 0.0],
-                [-0.019_638, -0.078_636, 1.098_274],
-            ],
-            // 白點不同，以 Bradford 轉成 D65，白色才會維持白色。
-            Gamut::DciP3 => [
-                [1.157_516, -0.154_962, -0.002_554],
-                [-0.041_500, 1.045_568, -0.004_068],
-                [-0.018_050, -0.078_578, 1.096_628],
-            ],
-        };
-        let hdr = colors.curve != Curve::Sdr;
-        Some(Self {
-            linear: table(|value| match colors.curve {
-                Curve::Sdr => srgb_to_linear(value),
-                Curve::Hlg => hlg_to_scene(value),
-                Curve::Pq => pq_to_nits(value) / WHITE,
-            }),
-            gamut,
-            system: (colors.curve == Curve::Hlg).then(|| table(|root| PEAK / WHITE * (root * root).powf(0.2))),
-            tone: hdr.then(|| {
-                table(|root| {
-                    let light = root * root * BRIGHTEST;
-                    if light > 0.0 { shoulder(light) / light } else { 1.0 }
-                })
-            }),
-            encoded: Box::new(std::array::from_fn(|index| {
-                let root = index as f64 / f64::from(LAST);
-                (linear_to_srgb(root * root) * 255.0).round() as u8
-            })),
-        })
-    }
-
-    fn apply(&self, [red, green, blue]: [f32; 3]) -> [u8; 3] {
-        let [red, green, blue] = [at(&self.linear, red), at(&self.linear, green), at(&self.linear, blue)];
-        let mix = |row: &[f32; 3]| row[0] * red + row[1] * green + row[2] * blue;
-        let color = [mix(&self.gamut[0]), mix(&self.gamut[1]), mix(&self.gamut[2])];
-        let mut gain = 1.0;
-        if let Some(system) = &self.system {
-            gain = at(system, (0.2627 * red + 0.678 * green + 0.0593 * blue).sqrt());
-        }
-        if let Some(tone) = &self.tone {
-            // 三個顏色用同一個倍率，色相才不會變；以最亮的為準，才不會有顏色被切掉。
-            let brightest = color[0].max(color[1]).max(color[2]) * gain;
-            gain *= at(tone, (brightest / BRIGHTEST as f32).max(0.0).sqrt());
-        }
-        color.map(|value| at(&self.encoded, (value * gain).max(0.0).sqrt()))
+/// 廣色域或 HDR 的一列：還原成光，換色域、收亮度，再存回 sRGB 的數值。
+///
+/// decode 把訊號變成光；system 是 HLG 依整個像素的亮度另外乘上的倍率；tone 是收亮度的倍率。
+#[inline(always)]
+fn relight(
+    [red, green, blue]: [&mut [f32]; 3],
+    gamut: &[[f32; 3]; 3],
+    decode: impl Fn(f32) -> f32,
+    system: impl Fn(f32) -> f32,
+    tone: impl Fn(f32) -> f32,
+) {
+    for ((red, green), blue) in red.iter_mut().zip(green).zip(blue) {
+        let (r, g, b) = (decode(*red), decode(*green), decode(*blue));
+        let mix = |row: &[f32; 3]| row[0] * r + row[1] * g + row[2] * b;
+        let color = [mix(&gamut[0]), mix(&gamut[1]), mix(&gamut[2])];
+        let gain = system(0.2627 * r + 0.678 * g + 0.0593 * b);
+        // 三個顏色用同一個倍率，色相才不會變；以最亮的為準，才不會有顏色被切掉。
+        let brightest = at_least(at_least(color[0], color[1]), color[2]);
+        let gain = gain * tone(brightest * gain);
+        let shown = |light: f32| linear_to_srgb(at_least(light * gain, 0.0));
+        (*red, *green, *blue) = (shown(color[0]), shown(color[1]), shown(color[2]));
     }
 }
 
@@ -306,7 +301,9 @@ pub(super) struct Converter {
     chroma: (f32, f32),
     /// 紅色的 Cr、綠色的 Cb 與 Cr、藍色的 Cb。
     weights: [f32; 4],
-    light: Option<Light>,
+    curve: Curve,
+    /// 換成 BT.709 的矩陣。一般的影片和播放器一樣直接當成 sRGB，不必再動。
+    gamut: Option<[[f32; 3]; 3]>,
 }
 
 impl Converter {
@@ -340,7 +337,8 @@ impl Converter {
             luma: single(luma),
             chroma: single(if rgb { luma } else { chroma }),
             weights: weights.map(|weight| weight as f32),
-            light: Light::new(colors),
+            curve: colors.curve,
+            gamut: (colors.curve != Curve::Sdr || colors.gamut != Gamut::Bt709).then(|| to_709(colors.gamut)),
         }
     }
 
@@ -362,26 +360,45 @@ impl Converter {
         let planes = self.layout.planes(self.size).map(|bytes| bytes / size_of::<S>());
         let (first, rest) = raw.split_at(planes[0]);
         let (second, third) = rest.split_at(planes[1]);
+        let planes = [first, second, third];
         // 一次交給一條執行緒的列數；太少會把時間花在分配工作。
         let rows = (32_768 / width).clamp(1, 64) * 2;
         output.par_chunks_mut(width * 3 * rows).enumerate().for_each_init(
             || Lines::new(width),
             |lines, (band, output)| {
-                for (index, output) in output.chunks_exact_mut(width * 3).enumerate() {
-                    let row = band * rows + index;
-                    scale(&first[row * width..][..width], self.luma, &mut lines.first);
-                    self.spread(second, row, &mut lines.narrow, &mut lines.second);
-                    self.spread(third, row, &mut lines.narrow, &mut lines.third);
-                    self.finish(lines, output);
+                #[cfg(target_arch = "x86_64")]
+                if is_x86_feature_detected!("avx2") {
+                    // SAFETY: 剛剛確認過處理器支援。
+                    return unsafe { self.rows_with_avx2(planes, band * rows, lines, output) };
                 }
+                self.rows(planes, band * rows, lines, output);
             },
         );
+    }
+
+    /// 內容和 [`Self::rows`] 相同，只是讓編譯器一次算八個像素而不是四個。
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn rows_with_avx2<S: Sample>(&self, planes: [&[S]; 3], first: usize, lines: &mut Lines, output: &mut [u8]) {
+        self.rows(planes, first, lines, output);
+    }
+
+    #[inline(always)]
+    fn rows<S: Sample>(&self, planes: [&[S]; 3], first: usize, lines: &mut Lines, output: &mut [u8]) {
+        let width = self.size.width as usize;
+        for (row, output) in (first..).zip(output.chunks_exact_mut(width * 3)) {
+            scale(&planes[0][row * width..][..width], self.luma, &mut lines.first);
+            self.spread(planes[1], row, &mut lines.narrow, &mut lines.second);
+            self.spread(planes[2], row, &mut lines.narrow, &mut lines.third);
+            self.finish(lines, output);
+        }
     }
 
     /// 取出一列色度，補成和亮度一樣多。
     ///
     /// H.264 與 HEVC 預設的取樣位置：水平對齊亮度的偶數欄，垂直在兩列亮度的正中間。
     /// 用三次內插，重新編碼成 4:2:0 時顏色的邊緣才不會越來越糊。
+    #[inline(always)]
     fn spread<S: Sample>(&self, plane: &[S], row: usize, narrow: &mut [f32], line: &mut [f32]) {
         let width = if self.layout.half.0 { line.len().div_ceil(2) } else { line.len() };
         let last = plane.len() / width - 1;
@@ -412,6 +429,7 @@ impl Converter {
         }
     }
 
+    #[inline(always)]
     fn finish(&self, lines: &mut Lines, output: &mut [u8]) {
         let Lines { first, second, third, .. } = lines;
         if self.rgb {
@@ -427,18 +445,20 @@ impl Converter {
                 *v = luma + blue_u * cb;
             }
         }
-        let pixels = output.as_chunks_mut::<3>().0.iter_mut();
+        if let Some(gamut) = &self.gamut {
+            let colors = [&mut first[..], &mut second[..], &mut third[..]];
+            match self.curve {
+                Curve::Sdr => relight(colors, gamut, srgb_to_linear, |_| 1.0, |_| 1.0),
+                Curve::Hlg => {
+                    relight(colors, gamut, hlg_to_scene, |light| PEAK / WHITE * power(light, 0.2), shoulder);
+                }
+                Curve::Pq => relight(colors, gamut, pq_to_light, |_| 1.0, shoulder),
+            }
+        }
+        let byte = |value: f32| (value * 255.0 + 0.5) as u8;
         let colors = first.iter().zip(second.iter()).zip(third.iter());
-        if let Some(light) = &self.light {
-            for (pixel, ((&red, &green), &blue)) in pixels.zip(colors) {
-                let [red, green, blue] = light.apply([red, green, blue]);
-                *pixel = [blue, green, red];
-            }
-        } else {
-            let byte = |value: f32| (value * 255.0 + 0.5) as u8;
-            for (pixel, ((&red, &green), &blue)) in pixels.zip(colors) {
-                *pixel = [byte(blue), byte(green), byte(red)];
-            }
+        for (pixel, ((&red, &green), &blue)) in output.as_chunks_mut::<3>().0.iter_mut().zip(colors) {
+            *pixel = [byte(blue), byte(green), byte(red)];
         }
     }
 }
@@ -477,6 +497,7 @@ impl Sample for [u8; 2] {
     }
 }
 
+#[inline(always)]
 fn scale<S: Sample>(source: &[S], (start, by): (f32, f32), line: &mut [f32]) {
     for (value, sample) in line.iter_mut().zip(source) {
         *value = (sample.value() - start) * by;
@@ -484,6 +505,7 @@ fn scale<S: Sample>(source: &[S], (start, by): (f32, f32), line: &mut [f32]) {
 }
 
 /// 每兩個值中間補一個；奇數位置是前後四個的三次內插。
+#[inline(always)]
 fn double(narrow: &[f32], line: &mut [f32]) {
     let last = narrow.len() - 1;
     let between = |index: usize| {
@@ -503,4 +525,17 @@ fn double(narrow: &[f32], line: &mut [f32]) {
             *value = between(index);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn quick_powers_are_as_good_as_the_exact_ones() {
+    for value in (1..=5000).map(|step| step as f32 * 0.001) {
+        for exponent in [1.0 / 78.84, 0.2, 1.0 / 2.4, 2.4, 6.277] {
+            let exact = f64::from(value).powf(f64::from(exponent));
+            let error = f64::from(power(value, exponent)) / exact - 1.0;
+            assert!(error.abs() < 3e-5, "{value} 的 {exponent} 次方差了 {error}");
+        }
+    }
+    assert!(power(0.0, 0.2) < 1e-7 && linear_to_srgb(0.0) == 0.0);
 }
