@@ -22,9 +22,11 @@
 | 打包 | [build_rust.py](../build_rust.py) 產生資料夾版、壓縮檔與授權全文，壓縮檔會先解開並通過 `--selftest` 才交付。[CI](../.github/workflows/tests.yml) 用 MSVC 打包並保留產物 14 天。 | 乾淨 Windows 11 的[驗收步驟](building.md#在乾淨的-windows-11-驗收)待人工執行，沒有數位簽章。 |
 | YouTube | [youtube](../src/youtube.rs) 透過使用者安裝的 yt-dlp 下載單一影片的聲音，可取消並回報進度。 | [測試](../tests/youtube.rs)使用假的 yt-dlp。官方執行檔、WinGet 安裝與實際連線待人工驗收。 |
 
-Windows Server runner 上的基線 CI 建置並執行 release CLI。它驗證排程對照、照片對齊、色彩標記、中文路徑、無聲與 AAC 音軌輸出、防覆寫及失敗後清除暫存。拍點模式的整合測試目前涵蓋拒絕靜音輸入。Windows 11 實體桌面工作流程、正式 `MirrorBeat.exe`、硬體編碼和 macOS 桌面發行包均待驗收。
+[Windows CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51709983043) 執行全部 Rust 測試與九組 Python 對照，再用 MSVC 打包、解開並通過自檢。runner 沒有顯示卡編碼器，也不出聲。
 
 ## 接手順序
+
+第 1 至 4 項已完成，內容留作參考。目前在第 5 項：CI 打包的版本已可下載，等待在實機與乾淨的 Windows 11 驗收。
 
 1. **先補拍點與畫質的成功案例。** 用同一份可合法使用的測試 WAV 比較 [Python 音訊分析](../beats.py) 與 Rust 的 BPM、拍點秒數、片長及實際影片切點。納入靜音、短音訊、淡出、半速或倍速誤判、拍點不足和指定 WAV 時的片尾。照片使用合成素材驗證原尺寸像素、縮小／放大及 EXIF／ICC。效能取樣依 [roadmap](rust-roadmap.md#效能與相容性) 記錄兩版同設定的結果。
 2. **完成媒體管線。** 以 [Python pipeline](../pipeline.py)、[效果](../fx.py)、[文字疊圖](../overlay.py)、[編碼器](../encoders.py) 為參照，補圓形自動偵測、其他既有格式、模糊、效果、淡化、文字與日期。將 [main.rs](../src/main.rs) 的照片序列匯出拆出可供 CLI 與桌面共用的入口，再接進度、取消、硬體能力試編與 CPU 備援。保留安全的本機媒體解析和輸出防覆寫。

@@ -30,6 +30,7 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 - Windows x64 已通過 Rust CLI 編譯、執行與 360 組排程對照。[Windows CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51552148316)
 - Rust 已接上 [原始畫格編碼](../README.md#rust-原始畫格輸出)。[共用輸出](../src/export.rs)提供進度、取消、[節拍效果](../src/fx.rs)、[文字](../src/overlay.rs)、音樂淡化與[硬體編碼](../src/encoders.rs)，失敗時改用處理器。
 - [桌面程式](../desktop/src/app.rs)已接上 Python 版的全部功能，並有[不開視窗的操作測試](../desktop/src/tests.rs)，待使用者在實機驗收。
+  以 103 張照片的專案量測，開啟約 1.1 秒，期間介面最慢的一格約 5 ms；即時預覽最慢的一格約 3 ms，記憶體約 180 MB。
 - [音樂素材庫](../src/library.rs)和 Python 版共用同一個資料夾、索引格式與鎖。[對照測試](../_test/test_rust_library.py)
   輪流並同時讀寫，另以 400 個被改過的索引確認兩版採用相同的內容。
 - [當機復原與暫存清理](../src/housekeeping.rs)沿用 Python 版的資料夾、鎖與備份格式。[對照測試](../_test/test_rust_recovery.py)
