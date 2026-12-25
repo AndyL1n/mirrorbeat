@@ -42,6 +42,15 @@ typedef struct MbPlacementResult {
     char *error;
 } MbPlacementResult;
 
+typedef struct MbDetectResult {
+    bool found;
+    double x;
+    double y;
+    double radius;
+    double confidence;
+    char *error;
+} MbDetectResult;
+
 /**
  * 回傳核心版本字串（UTF-8、以 NUL 結尾，靜態生命週期）。
  * 呼叫端不可對回傳指標呼叫 free() 或任何釋放函式。
@@ -133,12 +142,33 @@ int32_t mb_compute_placement(
     MbPlacementResult *out
 );
 
+/**
+ * 從緊密排列的 RGBA8888 原始像素自動偵測圓形主體。
+ *
+ * - rgba 為緊密排列的 sRGB RGBA8888 像素緩衝區（每像素 4 位元組，依序為 R、G、B、A，無列尾填充），
+ *   len 必須等於 width * height * 4；單邊上限為 65,535、總像素上限為 178,956,970。
+ * - 找不到圓形主體時仍回傳 MB_OK，並將 out->found 設為 false。
+ * - out 可指向未初始化記憶體；若重複使用同一個 MbDetectResult，再次呼叫前必須先呼叫
+ *   mb_free_detect_result()，否則會造成記憶體洩漏。
+ * - 使用完畢後須呼叫 mb_free_detect_result() 釋放 error；
+ *   不可直接對內部欄位呼叫系統 free()。
+ */
+int32_t mb_detect_circle(
+    const uint8_t *rgba,
+    size_t len,
+    uint32_t width,
+    uint32_t height,
+    MbDetectResult *out
+);
+
 /** 釋放 MbBeatsResult 內部由核心配置的記憶體並將欄位歸零；傳入 NULL 或重複呼叫皆安全。 */
 void mb_free_beats_result(MbBeatsResult *result);
 /** 釋放 MbPlanResult 內部由核心配置的記憶體並將欄位歸零；傳入 NULL 或重複呼叫皆安全。 */
 void mb_free_plan_result(MbPlanResult *result);
 /** 釋放 MbPlacementResult 內部由核心配置的記憶體並將欄位歸零；傳入 NULL 或重複呼叫皆安全。 */
 void mb_free_placement_result(MbPlacementResult *result);
+/** 釋放 MbDetectResult 內部由核心配置的記憶體並將欄位歸零；傳入 NULL 或重複呼叫皆安全。 */
+void mb_free_detect_result(MbDetectResult *result);
 
 #ifdef __cplusplus
 }
