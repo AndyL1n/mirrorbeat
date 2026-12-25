@@ -1,10 +1,14 @@
 //! 尋找並執行外部的 FFmpeg。所有子程序都從這裡建立，才會有相同的限制。
 
+mod stream;
+
+pub use stream::{Stopper, Stream};
+
 use std::{
     env,
     ffi::OsString,
     fs,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -16,6 +20,9 @@ const EXECUTABLE: &str = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
 
 /// 只接受一般的影音容器。播放清單類的格式能讓 FFmpeg 再去開別的檔案或網址。
 const CONTAINERS: &str = "aac,ac3,eac3,aiff,asf,avi,caf,flac,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,mp3,ogg,wav,w64";
+
+/// 執行到結束的 FFmpeg 最多留下這麼多訊息。
+const MESSAGE: u64 = 4 << 20;
 
 /// 依序找程式旁邊、PATH 的絕對路徑與 WinGet 的安裝位置。
 ///
@@ -73,7 +80,7 @@ pub fn command(ffmpeg: &Path) -> Command {
 pub fn media_input(path: &Path) -> Result<Vec<OsString>, String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
     if !path.is_file() {
-        return Err(format!("找不到音訊檔：{}", path.display()));
+        return Err(format!("找不到檔案：{}", path.display()));
     }
     let mut url = OsString::from("file:");
     url.push(path);
@@ -109,6 +116,21 @@ pub fn capture(
     cancel: &AtomicBool,
     timeout: Option<Duration>,
 ) -> Result<Vec<u8>, String> {
+    let (success, output, message) = run(command, cancel, timeout)?;
+    if success {
+        Ok(output)
+    } else {
+        Err(tail(&message))
+    }
+}
+
+/// 同 [`capture`]，但不論成敗都回傳是否成功、標準輸出與訊息的開頭。
+/// 訊息裡有檔案自己寫的內容，長度不可信，太長的部分不留。
+pub fn run(
+    command: &mut Command,
+    cancel: &AtomicBool,
+    timeout: Option<Duration>,
+) -> Result<(bool, Vec<u8>, Vec<u8>), String> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -124,7 +146,8 @@ pub fn capture(
         });
         let message = scope.spawn(move || {
             let mut data = Vec::new();
-            let _ = stderr.read_to_end(&mut data);
+            let _ = (&mut stderr).take(MESSAGE).read_to_end(&mut data);
+            let _ = io::copy(&mut stderr, &mut io::sink());
             data
         });
         let started = std::time::Instant::now();
@@ -147,10 +170,7 @@ pub fn capture(
         if let Some(reason) = stopped {
             return Err(reason.into());
         }
-        if !status.success() {
-            return Err(tail(&message));
-        }
-        output.map_err(|error| error.to_string())
+        Ok((status.success(), output.map_err(|error| error.to_string())?, message))
     })
 }
 
