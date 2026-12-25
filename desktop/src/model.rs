@@ -140,7 +140,7 @@ impl Document {
     }
 
     /// 這份作品用到的所有檔案。
-    fn files(&self) -> impl Iterator<Item = &PathBuf> {
+    pub fn files(&self) -> impl Iterator<Item = &PathBuf> {
         let sounds = self.music.iter().flat_map(|music| [&*music.clip, &music.source]);
         self.items.iter().map(|item| &*item.photo.path).chain(sounds)
     }
@@ -316,6 +316,11 @@ impl History {
     pub fn files(&self) -> HashSet<PathBuf> {
         let states = self.undo.iter().chain(&self.redo).chain([&self.settled]);
         states.flat_map(Document::files).cloned().collect()
+    }
+
+    /// 這個樣子已經停下來，算完成一步。
+    pub fn is_settled(&self, document: &Document) -> bool {
+        self.settled == *document
     }
 
     pub fn is_pending(&self) -> bool {

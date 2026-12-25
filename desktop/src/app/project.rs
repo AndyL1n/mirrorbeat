@@ -28,8 +28,8 @@ pub(super) enum Next {
 pub(super) struct Storage {
     /// None 是還沒存過。
     pub path: Option<PathBuf>,
-    /// 上次存檔或剛開啟時的內容；和現在不同就是有變動還沒存。
-    clean: Document,
+    /// 上次存檔或剛開啟時的內容；和現在不同就是有變動還沒存。None 是還沒存過。
+    clean: Option<Document>,
     /// 正在存的內容。
     saving: Option<Document>,
     /// 各個素材上次存檔時複製到哪裡。
@@ -40,7 +40,8 @@ pub(super) struct Storage {
     pub asking: Option<Next>,
     /// 存好之後接著做的事。
     pub next: Option<Next>,
-    closing: bool,
+    /// 該問的都問過了，可以關閉。
+    pub closing: bool,
     title: String,
 }
 
@@ -48,7 +49,7 @@ pub(super) fn is_project(path: &Path) -> bool {
     has_extension(path, &[EXTENSION])
 }
 
-fn human(bytes: u64) -> String {
+pub(super) fn human(bytes: u64) -> String {
     let megabytes = bytes as f64 / f64::from(1 << 20);
     if megabytes < 1.0 {
         format!("{} KB", bytes.div_ceil(1024))
@@ -62,7 +63,7 @@ fn human(bytes: u64) -> String {
 impl App {
     pub fn is_dirty(&self) -> bool {
         // 還沒加入任何東西時，只調了設定不算作品。
-        self.document != self.storage.clean && !(self.document.is_empty() && self.storage.path.is_none())
+        self.storage.clean.as_ref() != Some(&self.document) && !(self.document.is_empty() && self.storage.path.is_none())
     }
 
     /// 離開目前的作品（關閉、開新、開別的）。有變動還沒存就先處理。
@@ -133,7 +134,7 @@ impl App {
     fn start_over(&mut self, path: Option<PathBuf>) {
         self.storage = Storage {
             path,
-            clean: self.document.clone(),
+            clean: Some(self.document.clone()),
             title: std::mem::take(&mut self.storage.title),
             ..Default::default()
         };
@@ -166,16 +167,23 @@ impl App {
             music: opening.audio.map(Music::from_project),
             setup: opening.setup,
         };
-        self.say(format!("已開啟專案：{}（{} 張照片）", opening.path.display(), self.document.items.len()));
-        self.start_over(Some(opening.path));
+        let restored = opening.backup;
+        if let (Some(path), None) = (&opening.path, &restored) {
+            self.say(format!("已開啟專案：{}（{} 張照片）", path.display(), self.document.items.len()));
+        }
+        self.start_over(opening.path);
         if !whole_song {
             self.say("專案裡沒有完整的音源，只能在目前的片段裡面重新選取");
         }
-        if opening.outside > 0 {
+        if opening.outside > 0 && restored.is_none() {
             self.say(format!("有 {} 個素材不在專案旁邊的資料夾，再存一次就會一起複製進去", opening.outside));
         }
         self.mention_doubtful();
         let missing = opening.missing;
+        if let Some(backup) = restored {
+            self.storage.clean = None; // 備份的內容還沒存進專案。
+            self.finish_restore(backup, missing.is_empty());
+        }
         if !missing.is_empty() {
             let more = if missing.len() > 12 { "\n…" } else { "" };
             let list = missing[..missing.len().min(12)].join("\n");
@@ -254,7 +262,7 @@ impl App {
             self.say(format!("已儲存，素材放在 {folder}（這次複製 {}）", human(saved.copied)));
         }
         if let Some(document) = self.storage.saving.take() {
-            self.storage.clean = document;
+            self.storage.clean = Some(document);
         }
         self.storage.path = Some(path);
         self.storage.copies.extend(saved.copies);

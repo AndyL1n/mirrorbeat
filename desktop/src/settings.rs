@@ -7,6 +7,8 @@ use std::{env, fs, path::PathBuf};
 pub struct Settings {
     /// 這個使用者的資料夾，放設定、音樂素材庫與自動備份。None 是找不到，就只留在記憶體。
     pub folder: Option<PathBuf>,
+    /// 系統的暫存資料夾，工作用的檔案放在裡面。
+    pub temporary: PathBuf,
     pub ffmpeg: Option<PathBuf>,
     /// 使用者指定的 yt-dlp；沒有指定就自己找。
     pub yt_dlp: Option<PathBuf>,
@@ -58,6 +60,7 @@ impl Settings {
             library_open: flag("library_open", true),
             library_width: length("library_w", 380.0),
             preview_height: length("preview_h", 0.0),
+            temporary: env::temp_dir(),
             folder,
         }
     }
@@ -102,8 +105,11 @@ impl Settings {
 
 #[cfg(test)]
 impl Settings {
-    /// 測試用：不碰使用者的設定、素材庫與備份。
+    /// 測試用：不碰使用者的設定、素材庫、備份與暫存。
     pub fn in_folder(folder: &std::path::Path) -> Self {
-        Self::from_folder(Some(folder.join("使用者資料")))
+        Self {
+            temporary: folder.join("暫存"),
+            ..Self::from_folder(Some(folder.join("使用者資料")))
+        }
     }
 }

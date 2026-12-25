@@ -53,6 +53,7 @@ impl App {
                     }
                 });
                 section(ui, "yt-dlp（從 YouTube 匯入音樂才需要）", |ui| self.yt_dlp_setting(ui, frame));
+                section(ui, "暫存與快取", |ui| self.cache_section(ui));
             });
             egui::Sides::new().show(
                 ui,

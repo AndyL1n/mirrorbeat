@@ -7,8 +7,9 @@ use mirrorbeat::{
     detect::{self, Found},
     encoders::{self, Report},
     export::{self, Event, Job},
+    housekeeping::{Backup, Places},
     photo::{capture_time, open_photo, TimeSource},
-    project::{self, Audio, Project, Saved, Saving, Setup},
+    project::{self, Audio, Opened, Project, Saved, Saving, Setup},
     youtube::{self, Download, Step},
 };
 use rayon::prelude::*;
@@ -33,7 +34,8 @@ pub struct Loaded {
 
 /// 讀好的專案。全部讀完才交給介面，所以取消或失敗都會停在原本的作品。
 pub struct Opening {
-    pub path: PathBuf,
+    /// 之後存檔的位置；None 是還沒存過的作品。
+    pub path: Option<PathBuf>,
     pub setup: Setup,
     pub photos: Vec<Loaded>,
     pub audio: Option<Audio>,
@@ -41,6 +43,8 @@ pub struct Opening {
     pub missing: Vec<String>,
     /// 沒有跟專案放在一起的素材數。
     pub outside: usize,
+    /// 由哪一份自動備份還原。
+    pub backup: Option<Backup>,
 }
 
 pub struct Track {
@@ -189,31 +193,53 @@ pub fn open_project(outbox: Outbox, path: PathBuf, program: Option<PathBuf>, can
         outbox.send(Message::Stage(format!("讀取 {}", name(&path))));
         let path = std::path::absolute(&path).map_err(|error| error.to_string())?;
         let opened = project::load(&path)?;
-        let Project { setup, photos, mut audio } = opened.project;
-        let (photos, failed) = read_photos(outbox, photos, &cancel)?;
-        let mut missing = opened.missing;
-        missing.extend(failed);
-        if let (Some(audio), Some(program)) = (&mut audio, program) {
-            if audio.analysis.is_none() {
-                outbox.send(Message::Stage("專案裡沒有存到拍點，重新分析".into()));
-                let hint = (audio.bpm_hint >= 1.0).then_some(audio.bpm_hint);
-                let samples = audio::decode(&program, &audio.path, &cancel);
-                match samples.and_then(|samples| audio::analyse(&samples, hint)) {
-                    Ok(analysis) => audio.analysis = Some(analysis),
-                    Err(error) if error == mirrorbeat::CANCELLED => return Err(error),
-                    Err(error) => outbox.send(Message::Log(format!("拍點分析失敗：{error}"))),
-                }
+        Ok(Message::Opened(Box::new(read_project(outbox, opened, Some(path), program, &cancel)?)))
+    });
+}
+
+/// 還原自動備份。失敗或取消時備份還留著，下次啟動會再詢問。
+pub fn restore(outbox: Outbox, backup: Backup, places: Places, program: Option<PathBuf>, cancel: Arc<AtomicBool>) {
+    spawn(outbox, move |outbox| {
+        outbox.send(Message::Stage("讀取自動備份".into()));
+        let opened = backup.open(&places, &cancel)?;
+        let mut opening = read_project(outbox, opened, backup.project.clone(), program, &cancel)?;
+        opening.backup = Some(backup);
+        Ok(Message::Opened(Box::new(opening)))
+    });
+}
+
+fn read_project(
+    outbox: &Outbox,
+    opened: Opened,
+    path: Option<PathBuf>,
+    program: Option<PathBuf>,
+    cancel: &AtomicBool,
+) -> Result<Opening, String> {
+    let Project { setup, photos, mut audio } = opened.project;
+    let (photos, failed) = read_photos(outbox, photos, cancel)?;
+    let mut missing = opened.missing;
+    missing.extend(failed);
+    if let (Some(audio), Some(program)) = (&mut audio, program) {
+        if audio.analysis.is_none() {
+            outbox.send(Message::Stage("專案裡沒有存到拍點，重新分析".into()));
+            let hint = (audio.bpm_hint >= 1.0).then_some(audio.bpm_hint);
+            let samples = audio::decode(&program, &audio.path, cancel);
+            match samples.and_then(|samples| audio::analyse(&samples, hint)) {
+                Ok(analysis) => audio.analysis = Some(analysis),
+                Err(error) if error == mirrorbeat::CANCELLED => return Err(error),
+                Err(error) => outbox.send(Message::Log(format!("拍點分析失敗：{error}"))),
             }
         }
-        Ok(Message::Opened(Box::new(Opening {
-            path,
-            setup,
-            photos,
-            audio,
-            missing,
-            outside: opened.outside,
-        })))
-    });
+    }
+    Ok(Opening {
+        path,
+        setup,
+        photos,
+        audio,
+        missing,
+        outside: opened.outside,
+        backup: None,
+    })
 }
 
 pub struct SaveJob {

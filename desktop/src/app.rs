@@ -5,11 +5,13 @@ mod menus;
 mod photos;
 mod preferences;
 mod project;
+mod recovery;
 mod youtube;
 
 use self::{
     photos::List,
     project::{is_project, Next, Storage},
+    recovery::Recovery,
     youtube::Import,
 };
 use crate::{
@@ -38,7 +40,7 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc::{channel, Receiver},
         Arc,
     },
@@ -161,6 +163,8 @@ pub struct App {
     show_settings: bool,
     status: String,
     log: Vec<String>,
+    recovery: Recovery,
+    /// 這次執行的工作資料夾，結束時會整包刪掉。
     session: PathBuf,
     clips: usize,
     #[cfg(test)]
@@ -199,13 +203,6 @@ fn screen_size(size: Size, scale: f32, density: f32) -> Size {
         width: side(size.width),
         height: side(size.height),
     }
-}
-
-/// 這個視窗專用的暫存資料夾。
-fn session_folder() -> PathBuf {
-    static COUNT: AtomicU32 = AtomicU32::new(0);
-    let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("mirrorbeat_rs_{}_{count}", std::process::id()))
 }
 
 fn on_ring(pointer: Pos2, center: Pos2, radius: f32) -> bool {
@@ -263,12 +260,14 @@ impl App {
         context.all_styles_mut(|style| style.spacing.scroll = egui::style::ScrollStyle::thin());
         let ffmpeg = settings.ffmpeg.clone().filter(|path| path.is_file()).or_else(mirrorbeat::ffmpeg::find);
         let document = Document::default();
+        let outbox = Outbox {
+            sender,
+            context: context.clone(),
+        };
+        let recovery = Recovery::new(&settings, &outbox);
         let mut app = Self {
             context: context.clone(),
-            outbox: Outbox {
-                sender,
-                context: context.clone(),
-            },
+            outbox,
             inbox,
             ffmpeg,
             settings,
@@ -304,7 +303,8 @@ impl App {
             show_settings: false,
             status: String::new(),
             log: Vec::new(),
-            session: session_folder(),
+            session: recovery.folder(),
+            recovery,
             clips: 0,
             #[cfg(test)]
             output_center: Pos2::ZERO,
@@ -314,7 +314,7 @@ impl App {
             None => "找不到 FFmpeg，請到「設定」指定".into(),
         };
         app.find_encoders();
-        app.open_files(files);
+        app.start_up(files);
         app
     }
 
@@ -1534,6 +1534,7 @@ impl App {
             }
         }
         self.leave_dialog(frame);
+        self.recovery_dialog();
         self.youtube_dialog(frame);
         let wait = Duration::from_millis(250);
         let mut on_top = false;
@@ -1692,6 +1693,11 @@ fn open_with_system(path: &Path, folder: bool) {
 fn open_with_system(_: &Path, _: bool) {}
 
 impl eframe::App for App {
+    /// 視窗縮到最小時只會呼叫這裡。
+    fn logic(&mut self, _context: &egui::Context, _frame: &mut eframe::Frame) {
+        self.back_up();
+    }
+
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.receive();
         self.sync_player();
@@ -1703,6 +1709,7 @@ impl eframe::App for App {
             || self.notice.is_some()
             || self.exported.is_some()
             || self.storage.asking.is_some()
+            || self.recovery.is_asking()
             || self.youtube.open
             || self.show_settings;
         if !dropped.is_empty() && !modal {
@@ -1793,7 +1800,7 @@ impl Drop for App {
             busy.cancel.store(true, Ordering::Relaxed);
         }
         self.player.load(None);
-        let _ = std::fs::remove_dir_all(&self.session);
+        self.stop_recovery();
     }
 }
 

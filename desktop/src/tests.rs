@@ -6,13 +6,17 @@ mod photos;
 mod trim;
 mod youtube;
 
-use crate::{app::App, settings::Settings};
+use crate::{app::App, model::Music, settings::Settings};
 use eframe::egui::{vec2, Key, Modifiers, Pos2, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::{kittest::Queryable, Harness};
 use mirrorbeat::{alignment::Size, project};
 use std::{
     fs,
+    io::{BufRead, BufReader},
+    mem::ManuallyDrop,
     path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -75,6 +79,11 @@ fn song(folder: &Path, seconds: u32) -> PathBuf {
 }
 
 fn window(folder: &Folder) -> Window {
+    window_with(folder, Vec::new())
+}
+
+/// files 是跟著程式一起開啟的檔案。
+fn window_with(folder: &Folder, files: Vec<PathBuf>) -> Window {
     let settings = Settings::in_folder(&folder.0);
     Harness::builder()
         .with_size([1280.0, 860.0])
@@ -82,7 +91,7 @@ fn window(folder: &Folder) -> Window {
         .with_step_dt(1.0 / 60.0)
         .allow_missing_glyphs()
         .with_context_setup(crate::use_system_font)
-        .build_eframe(|creation| App::new(&creation.egui_ctx, settings, Vec::new()))
+        .build_eframe(|creation| App::new(&creation.egui_ctx, settings, files))
 }
 
 fn wait(window: &mut Window, what: &str, mut done: impl FnMut(&App) -> bool) {
@@ -324,4 +333,224 @@ fn saves_reopens_and_asks_before_leaving() {
     press(&mut window, Key::N);
     wait(&mut window, "自動存檔", |app| !app.is_busy());
     assert!(window.state().document().is_empty() && crf(&path) == 27);
+}
+
+/// 資料夾裡的項目；資料夾不存在就是空的。
+fn inside(folder: PathBuf) -> Vec<PathBuf> {
+    fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect()
+}
+
+fn backups(folder: &Folder) -> Vec<PathBuf> {
+    inside(folder.0.join("使用者資料/recovery"))
+}
+
+/// 備份裡的 CRF，用來認出是哪個時候的內容。
+fn backed_up(folder: &Folder) -> Vec<u32> {
+    let projects = backups(folder).into_iter().filter(|path| path.extension().is_some_and(|name| name == "mbproj"));
+    projects.filter_map(|path| Some(project::load(&path).ok()?.project.setup.crf)).collect()
+}
+
+/// 不論測試有沒有通過都要結束的程式。
+struct Killed(Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// 沒有人操作的時候，視窗只在自己要求時才更新。
+fn wait_idle(window: &mut Window, what: &str, done: impl Fn() -> bool) {
+    let started = Instant::now();
+    let mut updated = started;
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(10), "視窗睡著了：{what}");
+        std::thread::sleep(Duration::from_millis(5));
+        if updated.elapsed() >= window.output().viewport_output[&ViewportId::ROOT].repaint_delay {
+            window.step();
+            updated = Instant::now();
+        }
+    }
+}
+
+#[test]
+#[ignore = "會一直執行到被強制結束，由 restores_unsaved_work_after_a_crash 啟動"]
+fn exports_until_killed() {
+    let Some(folder) = std::env::var_os("MIRRORBEAT_CRASH") else {
+        return;
+    };
+    let folder = ManuallyDrop::new(Folder(folder.into())); // 資料夾由啟動的一方刪除。
+    let mut window = window(&folder);
+    import(&mut window, &folder.0);
+    window.state_mut().save_to(folder.0.join("作品.mbproj"));
+    wait(&mut window, "存檔", |app| !app.is_busy());
+    let document = window.state_mut().document_mut();
+    (document.setup.crf, document.setup.fps, document.setup.effects.on) = (30, 60, true);
+    document.items[1].hold = 3;
+    wait(&mut window, "備份", |_| backed_up(&folder) == [30]);
+    let program = mirrorbeat::ffmpeg::find().unwrap();
+    window.state_mut().export_to(program, folder.0.join("成品/影片.mp4")).unwrap();
+    let written = || inside(folder.0.join("成品")).into_iter().flat_map(inside).any(|file| file.metadata().unwrap().len() > 0);
+    wait(&mut window, "寫出一部分影片", |_| written());
+    println!("\n寫到一半");
+    wait(&mut window, "被結束", |_| false);
+}
+
+#[test]
+fn restores_unsaved_work_after_a_crash() {
+    if mirrorbeat::ffmpeg::find().is_none() {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    }
+    let folder = Folder::new("crash");
+    fs::create_dir(folder.0.join("成品")).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["tests::exports_until_killed", "--exact", "--ignored", "--nocapture"])
+        .env("MIRRORBEAT_CRASH", &folder.0)
+        .env_remove("MIRRORBEAT_SHOTS")
+        .stdout(Stdio::piped())
+        .spawn();
+    let mut child = Killed(child.unwrap());
+    let lines = BufReader::new(child.0.stdout.take().unwrap()).lines();
+    assert!(lines.map_while(Result::ok).any(|line| line == "寫到一半"), "另一個程式沒有開始輸出");
+    let sessions = || inside(folder.0.join("暫存/mirrorbeat_work"));
+    let dead = sessions();
+    assert!(dead.len() == 1 && inside(folder.0.join("成品")).len() == 1);
+
+    // 還在執行的時候，另一個視窗不會問，也不會動到它的東西。
+    let mut other = window(&folder);
+    settle(&mut other);
+    assert!(other.query_by_label("還原上次的內容").is_none() && dead[0].join("clip_1.wav").exists());
+    assert!(close(&mut other));
+    drop(other);
+    assert_eq!(sessions(), dead);
+    drop(child);
+
+    // 稍後再說：備份留著。寫到一半的影片和工作資料夾在背景清掉。
+    let mut window = window(&folder);
+    settle(&mut window);
+    shot(&mut window, "9-recovery");
+    assert!(window.query_by_label("還原上次的內容").is_some() && window.query_by_label("作品.mbproj").is_some());
+    window.get_by_label("稍後再說").click();
+    wait(&mut window, "清除殘留", |_| inside(folder.0.join("成品")).is_empty() && !dead[0].exists());
+    assert!(window.query_by_label("還原上次的內容").is_none() && backed_up(&folder) == [30]);
+    assert!(close(&mut window));
+    drop(window);
+
+    // 正要開啟別的專案時不問。
+    let path = folder.0.join("作品.mbproj");
+    let another = folder.0.join("另一份.mbproj");
+    fs::copy(&path, &another).unwrap();
+    let mut window = window_with(&folder, vec![another.clone()]);
+    wait(&mut window, "開啟專案", |app| !app.is_busy() && !app.document().items.is_empty());
+    assert!(window.state().project_path() == Some(&another) && !window.state().is_dirty());
+    assert!(window.query_by_label("還原上次的內容").is_none() && backed_up(&folder) == [30]);
+    drop(window);
+
+    // 開啟同一個專案就會問；還原之後不再讀取專案檔，內容要和當掉之前一樣。
+    let mut window = window_with(&folder, vec![path.clone()]);
+    settle(&mut window);
+    window.get_by_label("還原").click();
+    wait(&mut window, "還原", |app| !app.is_busy() && !app.document().items.is_empty());
+    wait(&mut window, "可以播放", App::is_playable);
+    shot(&mut window, "10-restored");
+    let document = window.state().document();
+    assert!((document.setup.crf, document.setup.fps, document.items[1].hold) == (30, 60, 3));
+    let music = document.music.clone().unwrap();
+    assert!(document.items.len() == 4 && music.source == folder.0.join("節拍.wav") && music.range.1 > 1.0);
+    assert!(sessions().iter().any(|session| music.clip.starts_with(session)), "片段要搬到這次的工作資料夾");
+    assert!(window.state().is_dirty() && window.state().project_path() == Some(&path));
+    wait(&mut window, "換成新的備份", |_| backed_up(&folder) == [30] && backups(&folder).len() == 4);
+
+    // 存檔後不留備份；再改就有新的，復原到沒有變動時又刪掉。
+    press(&mut window, Key::S);
+    wait(&mut window, "存檔", |app| !app.is_busy());
+    assert_eq!(project::load(&path).unwrap().project.setup.crf, 30);
+    wait(&mut window, "刪掉備份", |_| backups(&folder).is_empty());
+    window.state_mut().document_mut().setup.crf = 31;
+    wait(&mut window, "備份", |_| backed_up(&folder) == [31]);
+    press(&mut window, Key::Z);
+    wait(&mut window, "刪掉備份", |_| backups(&folder).is_empty());
+
+    // 沒有問過就消失的視窗也算沒有正常結束，最後的樣子要留下來。捨棄之後才刪掉。
+    window.state_mut().document_mut().setup.crf = 32;
+    drop(window);
+    assert!(sessions().is_empty() && backed_up(&folder) == [32]);
+    let mut window = self::window(&folder);
+    settle(&mut window);
+    window.get_by_label("捨棄").click();
+    window.run_steps(2);
+    assert!(backups(&folder).is_empty() && window.query_by_label("還原上次的內容").is_none());
+    assert!(window.state().document().is_empty() && !window.state().is_dirty());
+
+    // 沒有音樂時畫面是靜止的。改了一個設定就不再操作，也要自己醒來備份。
+    window.state_mut().open_files(vec![photo(&folder.0, 0)]);
+    wait(&mut window, "照片", |app| !app.is_busy());
+    let silent = folder.0.join("無聲.mbproj");
+    window.state_mut().save_to(silent.clone());
+    wait(&mut window, "存檔", |app| !app.is_busy());
+    drop(window);
+    let mut window = window_with(&folder, vec![silent]);
+    wait(&mut window, "開啟專案", |app| !app.is_busy() && !app.document().items.is_empty());
+    settle(&mut window);
+    window.state_mut().document_mut().setup.crf = 33;
+    window.step();
+    wait_idle(&mut window, "備份", || backed_up(&folder) == [33]);
+    drop(window);
+
+    // 照片不見了就連舊的備份也留著：可能只是外接硬碟沒接上。
+    fs::remove_dir_all(folder.0.join("無聲_assets")).unwrap();
+    let mut window = self::window(&folder);
+    settle(&mut window);
+    window.get_by_label("還原").click();
+    wait(&mut window, "還原", |app| !app.is_busy() && app.is_dirty());
+    settle(&mut window);
+    assert!(window.query_by_label("有素材找不到").is_some() && backed_up(&folder) == [33, 33]);
+}
+
+#[test]
+fn clears_only_what_nobody_uses() {
+    let folder = Folder::new("cache");
+    let temporary = folder.0.join("暫存");
+    let trash = temporary.join("mirrorbeat_trash_0123456789");
+    let old = temporary.join("mirrorbeat_audio/舊的片段.wav");
+    let mut window = window(&folder);
+    settle(&mut window);
+    let session = inside(temporary.join("mirrorbeat_work")).remove(0);
+    let [undone, current, unused] = ["復原用的.wav", "目前的.wav", "沒人用的.wav"].map(|name| session.join(name));
+    for file in [&trash.join("x"), &old, &undone, &current, &unused] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, vec![0; 2 << 20]).unwrap();
+    }
+    // 備份馬上寫下第一個樣子，之後要隔一分鐘；中間換過的片段只有復原紀錄還用得到。
+    for clip in [&current, &undone, &current] {
+        window.state_mut().document_mut().music = Some(Music {
+            title: "音樂".into(),
+            source: folder.0.join("音樂.wav"),
+            range: (0.0, 1.0),
+            clip: Arc::new(clip.clone()),
+            bpm: 120.0,
+            beats: Arc::default(),
+            duration: 1.0,
+        });
+        settle(&mut window);
+    }
+    window.get_by_label("⚙ 設定…").click();
+    window.run_steps(2);
+    let text = "可以清除 3 份，共 6.0 MB";
+    let started = Instant::now();
+    while window.query_by_label(text).is_none() {
+        assert!(started.elapsed() < Duration::from_secs(30), "沒有算出來");
+        settle(&mut window);
+    }
+    shot(&mut window, "11-settings");
+    window.get_by_label("清除快取").click();
+    while window.query_by_label("已清除 3 份，釋放 6.0 MB").is_none() {
+        assert!(started.elapsed() < Duration::from_secs(60), "沒有清除");
+        settle(&mut window);
+    }
+    assert!(window.query_by_label("沒有可以清除的暫存").is_some());
+    assert!([&trash, &old, &unused].iter().all(|path| !path.exists()) && undone.exists() && current.exists());
+    shot(&mut window, "12-cleared");
 }

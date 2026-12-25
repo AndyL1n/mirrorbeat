@@ -330,6 +330,8 @@ fn panels_collapse_and_keep_their_size() {
     drop(window);
     let mut window = self::window(&folder);
     settle(&mut window);
+    window.get_by_label("捨棄").click(); // 上一個視窗沒有正常關閉，會先問要不要還原。
+    settle(&mut window);
     assert_eq!(grip(&window, "素材庫的寬度").x, width);
     assert!(stored().preview_height > 0.0);
     let from = grip(&window, "預覽的高度");
