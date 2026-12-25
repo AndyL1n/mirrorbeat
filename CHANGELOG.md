@@ -42,6 +42,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - When several backups are left after a crash, the question shows which one it is about, such as “1 / 3”, and “稍後再說” goes on to
   the next one. It used to skip all of them.
 - The question about a backup can also be closed by clicking beside it, which means “稍後再說”.
+- Files dropped together with a project are added after it has been opened, and a notice names a second project that was not.
+- A video dropped on a music track or on the music library is used as music.
+- Songs in a dropped folder are imported together with its photos and videos.
+- Dropping files says which ones were not used: files that are already there, unsupported files, empty folders, and everything
+  dropped while a dialog is open.
 
 ### 繁體中文
 
@@ -71,6 +76,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 詢問要不要存檔時只會出現這一個視窗。以前開著其他對話框關閉程式時，兩個會疊在一起；現在按「取消」就回到原本的對話框。
 - 當機後留有好幾份備份時，會標出現在是第幾份，例如「1 / 3」；按「稍後再說」接著問下一份。以前會連其他幾份一起跳過。
 - 詢問要不要還原時，點視窗外面也算「稍後再說」。
+- 和專案檔一起拖進來的其他檔案，會在專案開好之後接著加入；有第二個專案時會說明它沒有開啟。
+- 把影片拖到音樂軌或音樂素材庫，會當成音樂，只取聲音。
+- 拖進來的資料夾裡有音樂時，會和照片、影片一起匯入。
+- 拖放檔案時會說明哪些沒有用到：已經加入過的、不支援的、空的資料夾，以及對話框開著時拖進來的。
 
 ## [2.0.1] - 2026-12-25
 

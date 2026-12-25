@@ -694,6 +694,12 @@ impl App {
         self.shelf.open && self.settings.library_open
     }
 
+    /// 檔案拖到這裡就當成音樂：音樂素材庫的清單，或時間軸的音樂軌。
+    pub(super) fn is_music_area(&self, pointer: Pos2) -> bool {
+        let listed = self.is_library_visible() && self.shelf.area.is_some_and(|area| area.contains(pointer));
+        listed || self.timeline.is_music(pointer)
+    }
+
     /// 方向鍵、刪除鍵這些現在是不是給左側的清單；不是的話就給時間軸。
     pub(super) fn is_list_active(&self) -> bool {
         self.materials && self.settings.library_open

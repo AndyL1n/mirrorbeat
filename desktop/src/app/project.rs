@@ -19,7 +19,8 @@ use std::{
 #[derive(Clone)]
 pub(super) enum Next {
     New,
-    Open(PathBuf),
+    /// 專案檔，以及開好之後接著加入的檔案。
+    Open(PathBuf, Vec<PathBuf>),
     Close,
 }
 
@@ -129,7 +130,8 @@ impl App {
     fn go(&mut self, next: Next) {
         match next {
             Next::New => self.new_project(),
-            Next::Open(path) => {
+            Next::Open(path, files) => {
+                self.recovery.files = files;
                 let cancel = self.start("開啟專案");
                 tasks::open_project(self.outbox.clone(), path, self.ffmpeg.clone(), cancel);
             }
@@ -246,6 +248,8 @@ impl App {
         }
         self.mention_doubtful();
         self.mention_other_backups();
+        let files = std::mem::take(&mut self.recovery.files);
+        self.open_files(files);
     }
 
     fn pick_project(&mut self, frame: &eframe::Frame) {
@@ -254,7 +258,7 @@ impl App {
             .add_filter("MirrorBeat 專案", &[EXTENSION])
             .pick_file();
         if let Some(file) = file {
-            self.leave(Next::Open(file));
+            self.leave(Next::Open(file, Vec::new()));
         }
     }
 

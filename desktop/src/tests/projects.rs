@@ -1,11 +1,17 @@
 //! 保護專案檔：缺素材、輸出之後再改、關閉視窗、好幾份備份與拖放檔案。
 
-use super::{backed_up, close, drag, photo, settle, shot, wait, window, window_with, Folder, Window};
-use crate::settings::Settings;
-use eframe::egui::{pos2, Key};
+use super::{
+    backed_up, close, drag, photo, press, settle, shot, song, video::clip, wait, window, window_with, Folder, Window,
+};
+use crate::{app::App, settings::Settings};
+use eframe::egui::{pos2, DroppedFile, Key, Pos2};
 use egui_kittest::kittest::Queryable;
 use mirrorbeat::{alignment::Size, project};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 fn idle(window: &mut Window) {
     wait(window, "做完", |app| !app.is_busy());
@@ -189,6 +195,103 @@ fn every_backup_is_asked_about() {
     idle(&mut window);
     let status = window.state().status();
     assert!(status.contains("已還原自動備份") && status.contains("另外還有沒存檔的自動備份"), "{status}");
+}
+
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("只用到位置".into())
+    }
+}
+
+/// 從外面把檔案拖到 place 放開。
+fn drop_at(window: &mut Window, place: Pos2, files: &[&Path]) {
+    window.hover_at(place);
+    window.step();
+    for file in files {
+        window.input_mut().dropped_files.push(Arc::new(Dropped(file.to_path_buf())));
+    }
+    window.step();
+    idle(window);
+}
+
+#[test]
+fn nothing_that_is_dropped_disappears_silently() {
+    let folder = Folder::new("projects_drop");
+    let path = stored(&folder, "作品", 2, true);
+    let another = folder.0.join("另一份.mbproj");
+    fs::copy(&path, &another).unwrap();
+    let text = folder.0.join("筆記.txt");
+    fs::write(&text, "x").unwrap();
+    let fresh = photo(&folder.0, 5);
+    let middle = pos2(700.0, 200.0);
+
+    // 和專案一起拖進來的照片，開好專案就接著加入；多的專案要說明。
+    let mut window = window(&folder);
+    settle(&mut window);
+    drop_at(&mut window, middle, &[&fresh, &path, &another, &text]);
+    assert_eq!((window.state().project_path(), window.state().document().items.len()), (Some(&*path), 3));
+    window.get_by_label("有專案沒有開啟");
+    assert!(window.state().status().contains("有 1 個檔案不支援：筆記.txt"), "{}", window.state().status());
+
+    // 對話框開著時不加入，但要說。
+    let other = photo(&folder.0, 6);
+    drop_at(&mut window, middle, &[&other]);
+    window.get_by_label_contains("現在不能加入檔案");
+    window.get_by_label("知道了").click();
+    window.run_steps(3);
+    assert_eq!(window.state().document().items.len(), 3);
+
+    // 重複的照片不加，其他照樣加入，兩件事都說。
+    drop_at(&mut window, middle, &[&fresh]);
+    assert!(window.state().status().contains("1 個已經在主畫面"), "{}", window.state().status());
+    drop_at(&mut window, middle, &[&fresh, &other, &other]);
+    let status = window.state().status();
+    assert!(status.contains("加入 1 張照片") && status.contains("2 個已經在主畫面"), "{status}");
+    assert_eq!(window.state().document().items.len(), 4);
+}
+
+#[test]
+fn music_is_found_in_folders_and_in_videos_dropped_on_the_music() {
+    if mirrorbeat::ffmpeg::find().is_none() {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    }
+    let folder = Folder::new("projects_music");
+    let mixed = folder.0.join("素材");
+    fs::create_dir(&mixed).unwrap();
+    photo(&mixed, 0);
+    song(&mixed, 4);
+    let movie = clip(&folder);
+    let mut window = window(&folder);
+    settle(&mut window);
+    drop_at(&mut window, pos2(700.0, 200.0), &[&mixed]);
+    wait(&mut window, "波形", App::is_trimming);
+    assert_eq!(window.state().document().items.len(), 1);
+    window.key_press(Key::Escape);
+    window.run_steps(3);
+
+    // 拖到音樂軌或音樂素材庫的影片只取聲音，拖到別的地方仍然是影片。
+    let lane = window.state().spot("新的音樂", 1.0);
+    drop_at(&mut window, lane, &[&movie]);
+    wait(&mut window, "波形", App::is_trimming);
+    window.key_press(Key::Escape);
+    window.run_steps(3);
+    press(&mut window, Key::M);
+    settle(&mut window);
+    drop_at(&mut window, pos2(150.0, 300.0), &[&movie]);
+    wait(&mut window, "波形", App::is_trimming);
+    window.key_press(Key::Escape);
+    window.run_steps(3);
+    assert_eq!(window.state().document().items.len(), 1);
+    drop_at(&mut window, pos2(700.0, 200.0), &[&movie]);
+    assert_eq!(window.state().document().items.len(), 2);
 }
 
 #[test]

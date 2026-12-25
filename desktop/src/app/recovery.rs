@@ -87,8 +87,8 @@ pub(super) struct Recovery {
     question: Option<Question>,
     /// 只問了正要開啟的專案，其他的備份還沒問過。
     others: bool,
-    /// 還原之後接著加入的照片或音樂。
-    files: Vec<PathBuf>,
+    /// 還原或開好專案之後，接著加入的照片或音樂。
+    pub files: Vec<PathBuf>,
     cache: Cache,
 }
 
@@ -382,8 +382,6 @@ impl App {
         if !complete {
             self.say_more("有素材找不到，原本的自動備份先留著，下次開啟程式時可以再還原一次");
         }
-        let files = std::mem::take(&mut self.recovery.files);
-        self.open_files(files);
     }
 
     // ------------------------------------------------------------ 清除快取

@@ -6,7 +6,7 @@ use mirrorbeat::alignment::Size;
 use std::{fs, path::PathBuf};
 
 /// 前兩秒紅色、後兩秒藍色，全程有聲音。
-fn clip(folder: &Folder) -> PathBuf {
+pub fn clip(folder: &Folder) -> PathBuf {
     let path = folder.0.join("片段.mp4");
     let mut command = mirrorbeat::ffmpeg::command(&mirrorbeat::ffmpeg::find().unwrap());
     command.args(["-v", "error"]);
