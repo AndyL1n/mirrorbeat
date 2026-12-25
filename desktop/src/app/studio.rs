@@ -8,7 +8,7 @@ use crate::{
 use mirrorbeat::{
     mix::{Mix, Part},
     peaks::Peaks,
-    project::Pulse,
+    project::{Pulse, Sound},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -104,6 +104,52 @@ impl Studio {
     }
 }
 
+/// 這一段的拍點都分析過了，或是用不到。
+fn is_analysed(sound: &Sound) -> bool {
+    sound.pulse.as_ref().map_or(!sound.leads, |pulse| pulse.is_known(sound.range))
+}
+
+/// 一次分析的結果。
+struct Found<'a> {
+    path: &'a Path,
+    /// 要求分析的那一段。
+    range: (f64, f64),
+    bpm_hint: f64,
+    /// None 是找不到拍點。
+    pulse: Option<Pulse>,
+}
+
+impl Found<'_> {
+    /// 換上新的拍點。asked 是使用者指定了 BPM；否則只補指定的 BPM 相同的那幾段。
+    fn apply(&self, document: &mut Document, asked: bool) {
+        // 自己輸入過每張秒數的，不能因為拍點更準了就被改掉。
+        let synced = document.beat_step().is_none_or(|step| (step - document.setup.step).abs() < 0.0005);
+        let before = document.bpm();
+        for song in document.songs.iter_mut().filter(|song| song.sound.path == self.path) {
+            let sound = &mut song.sound;
+            if !asked && self.bpm_hint != sound.bpm_hint {
+                continue;
+            }
+            let here = self.range.0 <= sound.range.0 + 0.1 && sound.range.1 <= self.range.1 + 0.1;
+            match (&self.pulse, &mut sound.pulse) {
+                // 很長的音樂一次只分析一部分。同一首的兩段離得很遠時，別段的結果不能蓋掉這一段已經分析好的，
+                // 否則兩段會輪流變成沒分析過，背景永遠停不下來。
+                (Some(pulse), Some(old)) if !asked && old.is_known(sound.range) && !pulse.is_known(sound.range) => {}
+                // 用不到拍點的也不必塞別段的，不然又要為它分析一次。
+                (Some(pulse), None) if !sound.leads && !pulse.is_known(sound.range) => sound.bpm_hint = self.bpm_hint,
+                (Some(pulse), old) => (*old, sound.bpm_hint) = (Some(pulse.clone()), self.bpm_hint),
+                (None, _) if !here => {} // 只有要求的那一段確定分析不出來。
+                (None, None) => sound.leads = false,
+                // 拉長的部分分析不出來，就照原本的速度補，不再重試。
+                (None, Some(old)) => old.covers = (old.covers.0.min(sound.range.0), old.covers.1.max(sound.range.1)),
+            }
+        }
+        if synced && document.bpm() != before {
+            document.sync_step();
+        }
+    }
+}
+
 impl App {
     /// 內容變了就補解缺少的音源並重新混音。每一格都會呼叫。
     pub(super) fn sync_sound(&mut self) {
@@ -190,11 +236,7 @@ impl App {
     /// 還沒分析，或拉長到沒分析過的地方，就在背景補上。
     fn analyse_missing(&mut self, program: &Path) {
         for Song { sound, .. } in &self.document.songs {
-            let known = match &sound.pulse {
-                Some(pulse) => pulse.is_known(sound.range),
-                None => !sound.leads,
-            };
-            if !known && self.studio.analysing.insert(sound.path.clone()) {
+            if !is_analysed(sound) && self.studio.analysing.insert(sound.path.clone()) {
                 let library = self.shelf.library.clone();
                 tasks::analyse(self.outbox.clone(), program.to_owned(), library, sound, sound.bpm_hint);
             }
@@ -213,7 +255,14 @@ impl App {
         }
     }
 
-    pub(super) fn use_pulse(&mut self, path: &Path, bpm_hint: f64, pulse: Result<Pulse, String>) {
+    /// 這首歌指定的 BPM，連同正在調整、還沒分析好的；0 是自動。
+    pub(super) fn wanted_tempo(&self, song: &Song) -> f64 {
+        let typed = self.tempo.filter(|(id, _)| *id == song.id).map(|(_, hint)| hint);
+        typed.or_else(|| self.studio.tempo(&song.sound.path)).unwrap_or(song.sound.bpm_hint)
+    }
+
+    /// range 是要求分析的那一段。
+    pub(super) fn use_pulse(&mut self, path: &Path, range: (f64, f64), bpm_hint: f64, pulse: Result<Pulse, String>) {
         let asked = self.studio.tempos.get(path).copied();
         if asked.is_some_and(|asked| asked != bpm_hint) {
             return; // 使用者又改了一次，等後面那次的結果。
@@ -232,28 +281,12 @@ impl App {
             }
         };
         self.say(text);
-        let update = |document: &mut Document, hint: Option<f64>| {
-            let before = document.bpm();
-            for song in document.songs.iter_mut().filter(|song| song.sound.path == path) {
-                let sound = &mut song.sound;
-                if hint.is_none_or(|hint| hint == sound.bpm_hint) {
-                    match (&pulse, &mut sound.pulse) {
-                        (Some(pulse), old) => (*old, sound.bpm_hint) = (Some(pulse.clone()), bpm_hint),
-                        (None, None) => sound.leads = false,
-                        // 拉長的部分分析不出來，就照原本的速度補，不再重試。
-                        (None, Some(old)) => old.covers = (old.covers.0.min(sound.range.0), old.covers.1.max(sound.range.1)),
-                    }
-                }
-            }
-            if document.bpm() != before {
-                document.sync_step();
-            }
-        };
+        let found = Found { path, range, bpm_hint, pulse };
         if asked.is_some() {
-            return update(&mut self.document, None); // 改 BPM 是一步編輯，可以復原。
+            return found.apply(&mut self.document, true); // 改 BPM 是一步編輯，可以復原。
         }
         // 補上拍點不是編輯：不能多出一步復原，也不能變成還沒存檔。
-        self.each_document(|document| update(document, Some(bpm_hint)));
+        self.each_document(|document| found.apply(document, false));
     }
 
     /// 更新目前內容、復原紀錄、上次存檔與正在拖曳的內容。只用在不算編輯的事。
@@ -261,5 +294,93 @@ impl App {
         let current = std::iter::once(&mut self.document);
         let others = self.history.documents_mut().chain(self.storage.documents_mut());
         current.chain(others).chain(self.timeline.documents_mut()).for_each(change);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: f64 = 3600.0;
+
+    /// 一小時的合輯，用了其中好幾段。
+    fn pieces(ranges: &[(f64, f64)]) -> Document {
+        let mut at = 0.0;
+        let song = |&range: &(f64, f64)| {
+            let sound = Sound { at, length: Some(HOUR), ..Sound::new("合輯".into(), "mix.wav".into(), range) };
+            at = sound.end();
+            Song::new(sound, None)
+        };
+        Document { songs: ranges.iter().map(song).collect(), ..Document::default() }
+    }
+
+    fn found(range: (f64, f64), bpm_hint: f64) -> Found<'static> {
+        let covers = part_of(HOUR, range);
+        let beats: Vec<f64> = (0..).map(|beat| covers.0 + f64::from(beat) * 0.5).take_while(|&beat| beat < covers.1).collect();
+        Found { path: Path::new("mix.wav"), range, bpm_hint, pulse: Some(Pulse { bpm: 120.0, beats: beats.into(), covers }) }
+    }
+
+    /// 和背景一樣，一直分析到每一段都有拍點。回傳分析了幾次。
+    fn finish(document: &mut Document) -> usize {
+        for times in 0..20 {
+            let Some(sound) = document.songs.iter().map(|song| &song.sound).find(|sound| !is_analysed(sound)) else {
+                return times;
+            };
+            found(sound.range, sound.bpm_hint).apply(document, false);
+        }
+        panic!("分析停不下來");
+    }
+
+    #[test]
+    fn distant_pieces_of_a_long_song_are_analysed_only_once() {
+        let mut document = pieces(&[(60.0, 90.0), (3000.0, 3030.0), (1500.0, 1510.0)]);
+        assert_eq!(finish(&mut document), 3);
+        for Song { sound, .. } in &document.songs {
+            let pulse = sound.pulse.as_ref().unwrap();
+            assert!(pulse.is_known(sound.range) && sound.beats().len() > 10, "{:?}", pulse.covers);
+        }
+        // 指定 BPM 時每一段都換，再各補一次。
+        found((60.0, 90.0), 90.0).apply(&mut document, true);
+        assert!(document.songs.iter().all(|song| song.sound.bpm_hint == 90.0));
+        assert_eq!(finish(&mut document), 2);
+    }
+
+    #[test]
+    fn only_the_piece_without_beats_gives_up() {
+        let mut document = pieces(&[(60.0, 90.0), (3000.0, 3030.0)]);
+        Found { pulse: None, ..found((60.0, 90.0), 0.0) }.apply(&mut document, false);
+        assert!(!document.songs[0].sound.leads && document.songs[1].sound.leads);
+        assert_eq!(finish(&mut document), 1);
+        // 拉長的部分找不到拍點：沿用原本的速度，不再重試。
+        document.songs[1].sound.range.1 = 3400.0;
+        Found { pulse: None, ..found((3000.0, 3400.0), 0.0) }.apply(&mut document, false);
+        assert!(document.songs[1].sound.leads && finish(&mut document) == 0);
+    }
+
+    #[test]
+    fn new_beats_do_not_replace_typed_seconds() {
+        let mut document = pieces(&[(60.0, 90.0)]);
+        finish(&mut document);
+        assert_eq!(document.setup.step, 1.0, "還沒改過就照音樂的速度");
+        document.setup.step = 0.8;
+        let mut faster = found((60.0, 90.0), 0.0);
+        faster.pulse.as_mut().unwrap().bpm = 121.0;
+        faster.apply(&mut document, false);
+        assert_eq!((document.bpm(), document.setup.step), (Some(121.0), 0.8));
+    }
+
+    #[test]
+    fn the_transport_shows_the_song_at_the_playhead() {
+        let mut document = pieces(&[(0.0, 10.0), (100.0, 110.0), (200.0, 210.0)]);
+        document.songs[1].sound.at = 8.0; // 和第一首重疊，8 到 18 秒。
+        document.songs[2].sound.at = 25.0;
+        let ids: Vec<u64> = document.songs.iter().map(|song| song.id).collect();
+        let at = |document: &Document, time: f64| document.song_at(time).map(|song| song.id);
+        for (time, place) in [(0.0, 0), (9.0, 0), (10.0, 1), (20.0, 1), (25.0, 2), (99.0, 2)] {
+            assert_eq!(at(&document, time), Some(ids[place]), "第 {time} 秒");
+        }
+        document.songs[1].sound.leads = false; // 音效不算。
+        assert_eq!(at(&document, 12.0), Some(ids[0]));
+        assert!(at(&Document::default(), 0.0).is_none());
     }
 }

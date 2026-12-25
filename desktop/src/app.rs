@@ -299,7 +299,7 @@ impl App {
                 Message::Library(event) => self.library_event(event),
                 Message::Setup(event) => self.setup_event(event),
                 Message::Wave(path, cancel, decoded) => self.use_wave(path, &cancel, decoded),
-                Message::Pulse(path, bpm_hint, pulse) => self.use_pulse(&path, bpm_hint, pulse),
+                Message::Pulse(path, range, bpm_hint, pulse) => self.use_pulse(&path, range, bpm_hint, pulse),
                 Message::Found(id, found) => {
                     if let Some(item) = self.document.item_mut(id) {
                         item.shot.found = Some(found);

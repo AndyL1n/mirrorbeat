@@ -272,13 +272,13 @@ impl App {
         self.beat_icon(ui);
     }
 
-    /// 跟著拍子彈起再衰減的音波，旁邊是主要音樂的速度。沒在播放時以較小的灰色幅度示意，暫停就停在原地。
+    /// 跟著拍子彈起再衰減的音波，旁邊是播放頭這裡的音樂的速度。沒在播放時以較小的灰色幅度示意，暫停就停在原地。
     fn beat_icon(&mut self, ui: &mut Ui) {
         const BARS: [f32; 6] = [0.40, 0.72, 1.0, 0.80, 0.55, 0.34];
-        let Some(song) = self.document.main_song().map(|song| song.sound.clone()) else {
+        let Some(song) = self.document.song_at(self.player.position()) else {
             return;
         };
-        let hint = self.studio.tempo(&song.path).unwrap_or(song.bpm_hint);
+        let (hint, song) = (self.wanted_tempo(song), song.sound.clone());
         let Some(bpm) = song.pulse.as_ref().map(|pulse| if hint > 0.0 { hint } else { pulse.bpm }) else {
             if self.studio.is_analysing(&song.path) {
                 ui.weak("分析拍點中…");

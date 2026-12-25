@@ -44,6 +44,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rhythm options that have no effect are disabled or explained: 「拍點對齊」 without beats to follow, 「每張幾拍」 with 「鋪滿整首」, and
   「最後一張撐到結尾」 when the last clip is a video or has its own seconds.
 - Clips on the timeline show seconds instead of beats when there is no music or 「固定節奏」 is used.
+- Two distant clips of the same song longer than 20 minutes no longer make the background analysis run forever.
+- The BPM next to the play button belongs to the song at the playhead instead of always the first one, and it follows 「指定 BPM」
+  while it is being changed. The number of beats counts only the part that is used.
 
 ### 繁體中文
 
@@ -76,6 +79,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 「節奏」下方的建議符合實際情況。以前音樂比照片長時也叫人把音樂拉長，命令列在拍點不夠時則叫人加大「每張幾拍」。
 - 沒有作用的節奏選項會停用或說明：沒有拍點可以跟時的「拍點對齊」、「鋪滿整首」時的「每張幾拍」，以及最後一段是影片或自訂秒數時的「最後一張撐到結尾」。
 - 沒有音樂或使用「固定節奏」時，時間軸的片段顯示秒數，不再寫「X 拍」。
+- 超過 20 分鐘的同一首音樂用了相距很遠的兩段時，背景不會再不停地重新分析。
+- 播放鍵旁的 BPM 是播放頭這裡的那一首，不再固定是第一首，調整「指定 BPM」時也會馬上跟著變；拍點數只計算用到的這一段。
 
 ## [2.0.1] - 2026-12-25
 

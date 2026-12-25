@@ -248,6 +248,15 @@ impl Document {
         })
     }
 
+    /// time 這時候照片跟著哪一首：先開始的那首還沒放完就聽它的，空檔則沿用前一首。
+    pub fn song_at(&self, time: f64) -> Option<&Song> {
+        let started = || self.songs.iter().filter(|song| song.sound.leads && song.sound.at <= time + 1e-6);
+        let playing = started().filter(|song| time < song.sound.end());
+        let playing = playing.min_by(|first, second| first.sound.at.total_cmp(&second.sound.at));
+        let before = || started().max_by(|first, second| first.sound.end().total_cmp(&second.sound.end()));
+        playing.or_else(before).or_else(|| self.main_song())
+    }
+
     /// 主要音樂的速度。
     pub fn bpm(&self) -> Option<f64> {
         self.main_song()?.sound.pulse.as_ref().map(|pulse| pulse.bpm)

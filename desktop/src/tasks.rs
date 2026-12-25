@@ -141,8 +141,8 @@ pub enum Message {
     Library(LibraryEvent),
     /// 一份音源解開了，以取消旗標辨認是哪一次。
     Wave(PathBuf, Arc<AtomicBool>, Result<Decoded, String>),
-    /// 一份音源的拍點，與當時指定的 BPM。
-    Pulse(PathBuf, f64, Result<Pulse, String>),
+    /// 一份音源的拍點，與當時要求分析的範圍、指定的 BPM。
+    Pulse(PathBuf, (f64, f64), f64, Result<Pulse, String>),
     Setup(SetupEvent),
     /// 在點選的位置找到的主體，第一個是片段的代號。
     Found(u64, Found),
@@ -620,7 +620,8 @@ fn find_pulse(
     let pulse = Pulse {
         bpm: analysis.bpm,
         beats: analysis.beats.iter().map(|beat| beat + part.0).collect::<Vec<_>>().into(),
-        covers: part,
+        // 檔案比記下來的短時，也要當作這一段都看過了，不然會一直重新分析。
+        covers: (part.0.min(range.0), part.1.max(range.1)),
     };
     if let (Some(library), Some(track)) = (library, track) {
         let _ = library.set_pulse(&track.id, bpm_hint, &pulse); // 失敗只是下次要重新分析。
@@ -644,7 +645,7 @@ pub fn analyse(outbox: Outbox, program: PathBuf, library: Option<Library>, sound
     thread::spawn(move || {
         let cancel = AtomicBool::new(false);
         let pulse = find_pulse(&program, library.as_ref(), &path, (range, length), bpm_hint, &cancel);
-        outbox.send(Message::Pulse(path, bpm_hint, pulse));
+        outbox.send(Message::Pulse(path, range, bpm_hint, pulse));
     });
 }
 

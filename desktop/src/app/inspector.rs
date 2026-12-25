@@ -409,6 +409,7 @@ impl App {
         };
         let mut sound = song.sound.clone();
         let analysing = self.studio.is_analysing(&sound.path);
+        let mut hint = self.wanted_tempo(&song);
         section(ui, &song.sound.title, |ui| {
             let (start, end) = sound.range;
             ui.label(format!("[{} → {}]　{:.2} 秒", clock(start), clock(end), end - start));
@@ -442,31 +443,33 @@ impl App {
                     _ if analysing => ui.weak("分析拍點中…"),
                     (Some(pulse), Some(bpm)) => {
                         ui.label(RichText::new(format!("{bpm:.1} BPM")).strong());
-                        ui.weak(format!("{} 個拍點", pulse.beats.len()))
+                        // 拍點是整首的，這裡只算用到的這一段。
+                        let used = pulse.beats.iter().filter(|beat| (start..=end).contains(beat)).count();
+                        ui.weak(format!("這一段有 {used} 個拍點"))
                     }
                     _ => ui.weak("還沒有拍點"),
                 };
             });
             ui.horizontal_wrapped(|ui| {
                 let title = title(ui, "指定 BPM", 64.0);
-                let mut hint = self.studio.tempo(&sound.path).unwrap_or(sound.bpm_hint);
                 let field = egui::DragValue::new(&mut hint)
                     .range(0.0..=400.0)
                     .speed(0.2)
                     .max_decimals(1)
                     .update_while_editing(false)
                     .custom_formatter(|value, _| if value < 1.0 { "自動".into() } else { format!("{value:.1}") });
-                let field = ui.add(field).labelled_by(title).on_hover_text("拍子抓錯時直接輸入正確的 BPM；0 是自動");
+                let field = ui.add(field).labelled_by(title).on_hover_text("拍子抓錯時直接輸入正確的 BPM，放開或按 Enter 就會重新分析；0 是自動");
                 if field.changed() {
                     self.tempo = Some((id, hint)); // 拖曳中先記著，放開才重新分析。
                 }
                 let round = |bpm: f64| (bpm * 10.0).round() / 10.0;
-                if ui.button("分析拍點").clicked() {
+                // 指定 BPM 之後會自動分析，只有還沒有拍點時（例如剛裝好 FFmpeg）才需要自己按。
+                if sound.pulse.is_none() && !analysing && ui.button("分析拍點").clicked() {
                     self.set_tempo(id, hint);
                 }
                 for (text, scale) in [("BPM ×2", 2.0), ("BPM ÷2", 0.5)] {
                     if ui.add_enabled(bpm.is_some(), egui::Button::new(text)).clicked() {
-                        self.set_tempo(id, round(bpm.unwrap_or_default() * scale));
+                        self.set_tempo(id, round(bpm.unwrap_or_default() * scale).clamp(1.0, 400.0));
                     }
                 }
             });
