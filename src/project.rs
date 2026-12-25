@@ -1,6 +1,7 @@
 //! 專案檔（`.mbproj`，內容是 JSON）的讀寫。
 //!
 //! 第 5 版開始有好幾條軌道。第 1 到 4 版（Python 版存的）照樣打得開：唯一的音樂和標題各變成軌道上的一段。
+//! 第 6 版的轉場有自己的開關；更早的沒有，由當時共用的開關與種類推出來。
 //!
 //! 專案檔可能是別人給的，裡面的路徑和數值都檢查過才使用。存檔時把素材原檔逐位元組複製到
 //! 旁邊的 `<專案名>_assets` 資料夾，原始檔案之後搬走或刪掉，專案仍然開得起來。
@@ -30,7 +31,7 @@ use std::{
 
 pub const EXTENSION: &str = "mbproj";
 const FORMAT: &str = "mirror-beat-edit";
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 /// 正常的專案檔不到 1 MB。
 pub(crate) const MAX_FILE: u64 = 64 << 20;
 
@@ -414,6 +415,7 @@ impl Setup {
         let side = |value: &Value, standard| whole(value, 64, 7680).map_or(standard, |side| side & !1);
         let date = &output["texts"]["date"];
         let (effects, fade) = (&plan["fx"], &plan["fade"]);
+        let transition = pick(&effects["trans"], &TRANSITIONS, standard.effects.transition);
         Self {
             target,
             canvas: Size {
@@ -434,7 +436,11 @@ impl Setup {
                 zoom: number(&effects["zoom"], 0.0, 30.0).unwrap_or(standard.effects.zoom),
                 flash: number(&effects["flash"], 0.0, 80.0).unwrap_or(standard.effects.flash),
                 trigger: pick(&effects["when"], &TRIGGERS, standard.effects.trigger),
-                transition: pick(&effects["trans"], &TRANSITIONS, standard.effects.transition),
+                transition_on: flag(
+                    &effects["trans_on"],
+                    flag(&effects["on"], false) && transition != Transition::None,
+                ),
+                transition,
                 transition_seconds: number(&effects["trans_len"], 0.03, 2.0)
                     .unwrap_or(standard.effects.transition_seconds),
             },
@@ -498,6 +504,7 @@ impl Setup {
                 "zoom": self.effects.zoom,
                 "flash": self.effects.flash,
                 "when": name_of(self.effects.trigger, &TRIGGERS),
+                "trans_on": self.effects.transition_on,
                 "trans": name_of(self.effects.transition, &TRANSITIONS),
                 "trans_len": self.effects.transition_seconds,
             },
@@ -1306,6 +1313,32 @@ mod tests {
         assert_eq!((sound.range, sound.length, sound.pulse), ((0.0, 0.0), None, None));
         audio["path"] = json!("不見了.wav");
         assert_eq!(open(audio, Value::Null).missing, ["不見了.wav"]);
+    }
+
+    #[test]
+    fn transitions_of_older_projects_follow_the_shared_switch() {
+        let folder = Folder::new("transitions");
+        let path = folder.0.join("x.mbproj");
+        let open = |version: u32, effects: Value| {
+            let data = json!({ "format": FORMAT, "version": version, "plan": { "fx": effects } });
+            fs::write(&path, data.to_string()).unwrap();
+            load(&path).unwrap().project.setup.effects
+        };
+        for version in [3, 4, 5] {
+            for (on, kind, expected) in [(true, "slide", true), (false, "slide", false), (true, "none", false)] {
+                let effects = open(version, json!({ "on": on, "trans": kind }));
+                assert_eq!((effects.on, effects.transition_on), (on, expected), "第 {version} 版 {kind}");
+            }
+        }
+        assert_eq!(open(5, json!({ "trans": "slide" })).transition, Transition::Slide, "關著的也記得種類");
+
+        // 新的開關各自存下來。
+        let mut project = Project::default();
+        let effects = &mut project.setup.effects;
+        (effects.transition_on, effects.transition) = (true, Transition::Fade);
+        Session::default().save(&project, &path).unwrap();
+        assert_eq!(load(&path).unwrap().project, project);
+        assert_eq!(read(&path).unwrap()["version"], 6);
     }
 
     #[test]

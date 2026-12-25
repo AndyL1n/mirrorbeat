@@ -13,6 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `Delete` go.
 - When the photos are listed in one column, `←` and `→` move the playhead. They did nothing before.
 - `Home` and `End` go to the first and the last entry of the music library.
+- Transitions have their own switch and no longer need 「節拍動態效果」. The project format is now version 6; older projects open
+  with their transitions as they were, but earlier versions of MirrorBeat cannot open projects saved by this one.
 
 **Fixed**
 
@@ -30,6 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Undo names the latest edit immediately, and splitting a title, picture-in-picture or song is no longer called adding one.
 - `Enter` and `Esc` answer only the dialog on top, not also the question about unsaved work or the backup below it.
 - `Enter` after typing the start or the end of a clip confirms the number. It used to accept the clip and close the window.
+- 「時機」 is disabled while both the beat zoom and the flash are 0, because it has nothing to act on.
 
 ### 繁體中文
 
@@ -38,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 左側清單或時間軸的上緣會有一條黃線，標出方向鍵、`Home`、`End`、`Ctrl+A` 和 `Delete` 現在用在哪一邊。
 - 照片排成一欄時，`←` `→` 會移動播放頭，以前按了沒有反應。
 - `Home` 與 `End` 可以跳到音樂素材庫的第一項與最後一項。
+- 轉場有自己的開關，不必再打開「節拍動態效果」。專案格式是第 6 版：舊專案打開後，轉場和原本一樣；更早的 MirrorBeat 打不開這個版本存的專案。
 
 **修正**
 
@@ -52,6 +56,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 復原會立刻顯示最新一步的名稱；分割標題、子畫面或音樂不會再顯示成「加入」。
 - `Enter` 與 `Esc` 只回答最上面的對話框，不會連底下的「尚未儲存」或「還原上次的內容」一起回答。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
+- 「拍點放大」與「閃光」都是 0 時，「時機」會停用，因為沒有效果可以觸發。
 
 ## [2.0.1] - 2026-12-25
 

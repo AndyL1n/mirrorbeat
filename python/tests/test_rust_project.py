@@ -1,6 +1,6 @@
 """對照 Rust 與 Python 的專案檔：前一版存的檔案，兩邊讀出來要一樣。只用合成素材。
 
-第 5 版起可以有好幾段音樂與好幾個標題，舊的內容換成新的寫法再比；前一版打不開第 5 版。
+第 5 版起可以有好幾段音樂與好幾個標題，舊的內容換成新的寫法再比；前一版打不開第 5 版以後的檔案。
 """
 
 import json
@@ -62,6 +62,8 @@ def compare(path):
     title = out["texts"].pop("title")
     out["texts"]["titles"] = [{**title, "at": 0}] if title["text"].strip() else []      # 沒有打字就當作沒有
     assert close(want["output"], got["output"]), (want["output"], got["output"])
+    effects = want["plan"]["fx"]
+    effects["trans_on"] = effects["on"] and effects["trans"] != "none"                  # 轉場現在有自己的開關
     assert close(want["plan"], got["plan"]), (want["plan"], got["plan"])
     assert missing == got["missing"], (missing, got["missing"])
     assert len(want["photos"]) == len(got["photos"])
@@ -189,7 +191,7 @@ for _ in range(300):
     compare(write(broken))
 print("舊版本與 300 份異常內容，兩邊檢查後的結果相同")
 
-for text in ("[]", "{}", "", "null", '{"format":"mirror-beat-edit","version":6}', "[" * 100000, '{"format":"other"}',
+for text in ("[]", "{}", "", "null", '{"format":"mirror-beat-edit","version":7}', "[" * 100000, '{"format":"other"}',
              '{"format":"mirror-beat-edit"', "\ufeff" + json.dumps(document)):
     target.write_text(text, encoding="utf-8")
     result = run("project-info", target)

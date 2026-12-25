@@ -572,8 +572,10 @@ fn describe(before: &Document, after: &Document) -> &'static str {
         "成品中的主體位置與大小"
     } else if old.texts != new.texts {
         "文字"
-    } else if (old.effects, old.fade_on, old.fade) != (new.effects, new.fade_on, new.fade) {
-        "節拍效果與音樂淡化"
+    } else if old.effects != new.effects {
+        "節拍效果與轉場"
+    } else if (old.fade_on, old.fade) != (new.fade_on, new.fade) {
+        "音樂淡入淡出"
     } else if (old.canvas, old.fill, old.fps, old.crf) != (new.canvas, new.fill, new.fps, new.crf) {
         "輸出設定"
     } else {

@@ -205,6 +205,7 @@ fn live() {
     {
         let effects = &mut reel.app().document_mut().setup.effects;
         effects.on = true;
+        effects.transition_on = true;
         effects.transition = mirrorbeat::fx::Transition::Slide;
     }
     settle(&mut reel.window);

@@ -628,32 +628,32 @@ impl App {
                         "踩到拍點時的閃光強度；0 是不閃。\n為了避免造成光敏感觀眾不適，每秒最多閃不到 3 次",
                     );
                 });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("時機");
-                    ui.selectable_value(&mut effects.trigger, Trigger::Beat, "每一拍");
-                    ui.selectable_value(&mut effects.trigger, Trigger::Cut, "換片段時");
+                // 放大與閃光都是 0 就沒有東西會跟著「時機」動。
+                let row = ui.add_enabled_ui(effects.zoom > 0.0 || effects.flash > 0.0, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("時機");
+                        ui.selectable_value(&mut effects.trigger, Trigger::Beat, "每一拍");
+                        ui.selectable_value(&mut effects.trigger, Trigger::Cut, "換片段時");
+                    });
                 });
+                row.response.on_disabled_hover_text("「拍點放大」與「閃光」都是 0，沒有效果可以觸發");
             });
         });
         section(ui, "轉場", |ui| {
-            ui.add_enabled_ui(effects.on, |ui| {
+            let hint = "換片段時不直接切，用轉場接起來；和「節拍動態效果」各自開關";
+            let switch = ui.checkbox(&mut effects.transition_on, "使用轉場").on_hover_text(hint);
+            if switch.changed() && effects.transition_on && effects.transition == Transition::None {
+                effects.transition = Transition::Fade; // 還沒選過種類，打開就要看得到。
+            }
+            ui.add_enabled_ui(effects.transition_on, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    for (transition, name) in
-                        [(Transition::None, "無（直接切）"), (Transition::Fade, "淡化"), (Transition::Slide, "滑動")]
-                    {
+                    for (transition, name) in [(Transition::Fade, "淡化"), (Transition::Slide, "滑動")] {
                         ui.selectable_value(&mut effects.transition, transition, name);
                     }
-                });
-                ui.add_enabled_ui(effects.transition != Transition::None, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        number(ui, "轉場長度", &mut effects.transition_seconds, 0.03..=2.0, 0.01, " 秒")
-                            .on_hover_text("最長不超過該片段時間的一半");
-                    });
+                    number(ui, "轉場長度", &mut effects.transition_seconds, 0.03..=2.0, 0.01, " 秒")
+                        .on_hover_text("最長不超過該片段時間的一半");
                 });
             });
-            if !effects.on {
-                ui.weak("打開「節拍動態效果」才能使用轉場。");
-            }
         });
         ui.weak("按播放或拉動播放頭就能看到效果。");
     }
