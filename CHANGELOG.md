@@ -5,6 +5,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### English
+
+**Changed**
+
+- A yellow line at the top of the list on the left or of the timeline shows where the arrow keys, `Home`, `End`, `Ctrl+A` and
+  `Delete` go.
+- When the photos are listed in one column, `←` and `→` move the playhead. They did nothing before.
+- `Home` and `End` go to the first and the last entry of the music library.
+
+**Fixed**
+
+- After a song was dragged from the music library onto the timeline, `Delete` asked to delete the file from the library, and
+  `Space` played the library entry.
+- `Delete`, `Ctrl+A`, `Home` and `End` no longer change the project while the music library is in use and nothing is selected
+  there, and the arrow keys no longer change songs that the search has hidden.
+- A click on an empty part of the photo list, or a change to the photo tab, now releases the title, picture-in-picture or song
+  that was selected on the timeline, so `Delete` does not remove it.
+- A collapsed panel on the left no longer receives keys.
+- A new name in the music library is kept when its row disappears from the list while it is being typed.
+
+### 繁體中文
+
+**變更**
+
+- 左側清單或時間軸的上緣會有一條黃線，標出方向鍵、`Home`、`End`、`Ctrl+A` 和 `Delete` 現在用在哪一邊。
+- 照片排成一欄時，`←` `→` 會移動播放頭，以前按了沒有反應。
+- `Home` 與 `End` 可以跳到音樂素材庫的第一項與最後一項。
+
+**修正**
+
+- 把歌曲從音樂素材庫拖到時間軸之後，按 `Delete` 會變成詢問要不要刪除素材庫的檔案，按空白鍵會變成試聽素材庫。
+- 正在使用音樂素材庫、但沒有選取東西時，`Delete`、`Ctrl+A`、`Home` 與 `End` 不會再動到專案；方向鍵也不會再動到被搜尋濾掉的歌曲。
+- 點照片清單的空白處，或切換到照片分頁，會取消選取時間軸上的標題、子畫面或音樂，按 `Delete` 不會再刪到它。
+- 左側面板收起來之後不會再收走按鍵。
+- 在音樂素材庫改名到一半，那一列從清單上消失時，打好的名稱會留著。
+
 ## [2.0.1] - 2026-12-25
 
 ### English

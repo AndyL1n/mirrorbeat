@@ -482,6 +482,7 @@ fn deleting_library_music_never_breaks_a_project() {
     window.key_press(Key::Delete);
     settle(&mut window);
     assert_eq!(window.state().document().items.len(), 4);
+    assert_eq!(window.state().document().songs.len(), 1, "素材庫是空的，刪除鍵也不能漏到時間軸");
     press(&mut window, Key::M);
     window.key_press(Key::Delete);
     settle(&mut window);

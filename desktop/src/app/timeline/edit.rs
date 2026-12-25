@@ -428,6 +428,7 @@ impl App {
             return;
         };
         let (released, copy) = ui.input(|input| (input.pointer.any_released(), input.modifiers.command));
+        self.materials &= !released; // 放在時間軸上，接下來的按鍵就是給時間軸的。
         let targets = self.targets(None, plan);
         let settle = |length: f64| {
             let snapped = snap(&targets, &[aim.time, aim.time + length], aim.reach);
@@ -684,6 +685,7 @@ impl App {
         self.tab = Tab::Text;
         self.settings.inspector_open = true;
         self.focus_title = true;
+        self.materials = false;
     }
 
     /// 選取的片段在復原或刪除之後不見了就取消選取。

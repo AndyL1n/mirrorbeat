@@ -405,8 +405,8 @@ impl App {
         let moves = [
             (Key::ArrowDown, down),
             (Key::ArrowUp, up),
-            (Key::ArrowRight, if columns > 1 { (here + 1).min(last) } else { here }),
-            (Key::ArrowLeft, if columns > 1 { here.saturating_sub(1) } else { here }),
+            (Key::ArrowRight, (here + 1).min(last)),
+            (Key::ArrowLeft, here.saturating_sub(1)),
             (Key::PageDown, (here + page).min(last)),
             (Key::PageUp, here.saturating_sub(page)),
             (Key::Home, 0),
@@ -414,6 +414,10 @@ impl App {
         ];
         let shift = ui.input(|input| input.modifiers.shift);
         for (key, place) in moves {
+            // 排成一欄時左右沒有別張，留給播放頭。
+            if columns == 1 && matches!(key, Key::ArrowLeft | Key::ArrowRight) {
+                continue;
+            }
             if ui.input_mut(|input| input.consume_key(Modifiers::NONE, key)) {
                 if shift {
                     self.select_to(listed[place], false);

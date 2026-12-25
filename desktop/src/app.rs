@@ -145,7 +145,7 @@ pub struct App {
     /// 這次執行的工作資料夾，結束時會整包刪掉。
     session: PathBuf,
     clips: usize,
-    /// 最後一次按在左邊的素材上；方向鍵才知道要給誰。
+    /// 最後一次按在左邊的素材上；方向鍵才知道要給誰。要用 is_list_active 問，收起來的清單不算。
     materials: bool,
 }
 
@@ -638,13 +638,12 @@ impl App {
         if pressed(Modifiers::NONE, Key::Space) {
             self.toggle_play();
         }
-        if self.materials && !self.is_library_visible() {
-            self.photo_shortcuts(ui);
-        } else {
-            self.playhead_shortcuts(ui);
-            if pressed(Modifiers::COMMAND, Key::A) {
-                self.select_all();
-            }
+        if self.is_list_active() && !self.is_library_visible() {
+            self.photo_shortcuts(ui); // 清單用不到的左右鍵，留給下面的播放頭。
+        }
+        self.playhead_shortcuts(ui);
+        if pressed(Modifiers::COMMAND, Key::A) {
+            self.select_all();
         }
         self.timeline_shortcuts(ui);
     }
@@ -891,6 +890,8 @@ impl eframe::App for App {
             self.shortcuts(ui, frame);
         }
         self.check_pick();
+        // 照片清單開著時，剛加上或換到時間軸上的東西成為選取的對象，按鍵也跟著過去。
+        self.materials &= self.pick.is_none() || self.is_library_visible();
         self.sync_sound();
         let covers = self.document.covers.iter().map(|cover| &cover.media);
         self.films.want(self.ffmpeg.as_deref(), self.document.items.iter().map(|item| &item.media).chain(covers));
