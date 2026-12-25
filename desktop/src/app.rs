@@ -430,7 +430,7 @@ impl App {
     fn mention_doubtful(&mut self) {
         let doubtful = self.document.items.iter().filter(|item| item.needs_review()).count();
         if doubtful > 0 {
-            self.say_more(format!("有 {doubtful} 張的主體需要檢查，按 F3 逐張看，沒問題就按 F4"));
+            self.say_more(format!("有 {doubtful} 個片段的主體需要檢查，按 F3 逐個看，沒問題就按 F4"));
         }
     }
 
@@ -810,8 +810,9 @@ impl App {
                 ui.set_width(420.0);
                 ui.heading("影片完成了");
                 ui.label(path.display().to_string());
-                ui.horizontal(|ui| {
-                    if ui.button("播放").clicked() {
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(RichText::new("播放").strong()).clicked() {
                         open_with_system(&path, false);
                         close = true;
                     }

@@ -86,6 +86,8 @@ fn work_changed_after_an_export_is_asked_about() {
     window.state_mut().document_mut().setup.canvas = Size { width: 180, height: 320 };
     window.state_mut().export_to(program, folder.0.join("成品.mp4")).unwrap();
     idle(&mut window);
+    let left = |label: &str| window.get_by_label(label).rect().left();
+    assert!(left("關閉") < left("開啟資料夾") && left("開啟資料夾") < left("播放"), "主要的按鈕在最右邊");
     window.get_by_label("關閉").click();
     window.state_mut().document_mut().setup.crf = 27;
     settle(&mut window);

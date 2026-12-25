@@ -403,10 +403,10 @@ fn deleting_library_music_never_breaks_a_project() {
     wait(&mut window, "試聽", App::is_auditioning);
     shot(&mut window, "library-10-listen");
     window.set_size([1000.0, 680.0].into());
-    let edge = window.get_by_label("素材庫的寬度").rect().center();
+    let edge = window.get_by_label("素材面板的寬度").rect().center();
     drag(&mut window, edge, Pos2::new(60.0, edge.y));
     shot(&mut window, "library-12-narrow");
-    let narrow = window.get_by_label("素材庫的寬度").rect().center();
+    let narrow = window.get_by_label("素材面板的寬度").rect().center();
     assert!(narrow.x < edge.x);
     drag(&mut window, narrow, edge);
     window.set_size([1440.0, 900.0].into());

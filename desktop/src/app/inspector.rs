@@ -250,7 +250,7 @@ impl App {
             });
             ui.horizontal_wrapped(|ui| {
                 let mut skip = first.shot.skip;
-                let hint = "暫時排除，不會出現在影片裡，但照片和定位都留著";
+                let hint = "暫時排除，不會出現在影片裡，但素材和定位都留著";
                 if ui.checkbox(&mut skip, "不輸出").on_hover_text(hint).changed() {
                     self.edit_selected(|item| item.shot.skip = skip);
                 }
@@ -291,7 +291,7 @@ impl App {
                 ui.monospace(format!("圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px"));
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.button("重新偵測這張").clicked() {
+                if ui.button("重新偵測這個").clicked() {
                     self.detect_again(&BTreeSet::from([self.current]));
                 }
                 let pick = ui.toggle_value(&mut self.viewer.picking, "點選主體位置");
@@ -338,7 +338,7 @@ impl App {
                 own_sound(ui, footage);
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.button("移到主畫面").on_hover_text("放回主畫面，接在播放位置那一段的後面").clicked() {
+                if ui.button("移到主畫面").on_hover_text("接在播放位置那一段的後面").clicked() {
                     self.cover_to_main(id, None);
                 }
                 if ui.button("移除").clicked() {
@@ -361,7 +361,7 @@ impl App {
             if ui.button("從 YouTube…").on_hover_text("貼上影片連結，下載聲音後可以框選要用的段落").clicked() {
                 self.ask_youtube();
             }
-            if ui.button("素材庫…").on_hover_text("從音樂素材庫挑選用過的音樂或片段（Ctrl+M），也可以直接拖到音樂軌上").clicked() {
+            if ui.button("音樂素材庫…").on_hover_text("從音樂素材庫挑選用過的音樂或片段（Ctrl+M），也可以直接拖到音樂軌上").clicked() {
                 self.show_library(true);
             }
         });
@@ -384,7 +384,7 @@ impl App {
         match id {
             Some(id) => self.song_section(ui, id),
             None => {
-                ui.weak("還沒有音樂。把音樂檔拖進視窗，或從素材庫拖到下面的音樂軌；沒有音樂也可以輸出。");
+                ui.weak("還沒有音樂。把音樂檔拖進視窗，或從音樂素材庫拖到下面的音樂軌；沒有音樂也可以輸出。");
                 ui.add_space(4.0);
             }
         }
@@ -429,7 +429,7 @@ impl App {
                 number(ui, "這一段淡入", &mut sound.fade.0, 0.0..=longest, 0.02, " 秒");
                 number(ui, "這一段淡出", &mut sound.fade.1, 0.0..=longest, 0.02, " 秒");
             });
-            ui.checkbox(&mut sound.leads, "照片跟著這首的節拍")
+            ui.checkbox(&mut sound.leads, "畫面跟著這首的節拍")
                 .on_hover_text("音效或旁白不用勾；好幾首重疊時聽先開始的那一首");
             if !sound.leads {
                 return;
@@ -594,7 +594,7 @@ impl App {
         }
         section(ui, "拍攝日期", |ui| {
             let texts = &mut self.document.setup.texts;
-            ui.checkbox(&mut texts.date.on, "顯示每張照片的拍攝日期");
+            ui.checkbox(&mut texts.date.on, "顯示拍攝日期");
             if !texts.date.on {
                 return;
             }
@@ -700,10 +700,10 @@ impl App {
             let here = subject.map_or("此張 —".into(), |subject| percent(radius / subject.radius));
             ui.label(format!("縮放（原圖 = 100%）：{here}　｜　全部 {lowest:.0}%～{highest:.0}%"));
             if reduced > 0 {
-                let text = format!("⚠ {reduced} 張被縮小，按「依原圖解析度」放大畫布即可保留細節");
+                let text = format!("⚠ {reduced} 個片段被縮小，按「依原圖解析度」放大畫布即可保留細節");
                 ui.colored_label(theme::WARN, text);
             } else {
-                ui.weak("✓ 每一張的主體像素都不少於原圖");
+                ui.weak("✓ 每個片段的主體像素都不少於原圖");
             }
         });
     }
@@ -739,7 +739,7 @@ impl App {
                     }
                 }
                 let button = ui.button("依原圖解析度");
-                let hover = "維持目前構圖，把畫布放大到剛好每一張都不必縮小";
+                let hover = "維持目前構圖，把畫布放大到剛好每個片段都不必縮小";
                 if !button.on_hover_text(hover).clicked() {
                     return;
                 }
@@ -755,7 +755,7 @@ impl App {
                         );
                         self.notice = Some(("畫布太大".into(), text));
                     }
-                    None => self.notice = Some(("還不能計算".into(), "請先加入照片並完成偵測".into())),
+                    None => self.notice = Some(("還不能計算".into(), "請先加入照片或影片並完成偵測".into())),
                 }
             });
             ui.horizontal_wrapped(|ui| {

@@ -1081,11 +1081,11 @@ impl App {
             ui.label("目前的專案和已經存檔的專案不受影響。這個動作無法復原。");
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("取消").clicked() {
-                    answer = Some(false);
-                }
                 if ui.button("刪除").clicked() {
                     answer = Some(true);
+                }
+                if ui.button("取消").clicked() {
+                    answer = Some(false);
                 }
             });
         });

@@ -13,6 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `Delete` go.
 - When the photos are listed in one column, `←` and `→` move the playhead. They did nothing before.
 - `Home` and `End` go to the first and the last entry of the music library.
+- The panel on the left is called “素材面板”. “音樂素材庫” now only means the music library in it.
+- The same action has the same name everywhere: “移到主畫面”, “偵測沒問題” and “依拍攝時間排序”. Texts that are also about videos say
+  “片段” or “個” instead of “照片” or “張”.
+- “取消” or “關閉” is on the left and the main button on the right in every dialog changed here, including the ones after
+  rendering and before deleting music.
 
 **Fixed**
 
@@ -58,6 +63,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   missing. The song opens right after that.
 - Text that you paste into the “從 YouTube…” window is kept even if you paste at once, and unrelated clipboard text no longer
   shows up there when the clipboard answers late.
+- Settings no longer claims that only the location is stored when copying is off. Music from the music library is always copied
+  into the project.
 
 ### 繁體中文
 
@@ -66,6 +73,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 左側清單或時間軸的上緣會有一條黃線，標出方向鍵、`Home`、`End`、`Ctrl+A` 和 `Delete` 現在用在哪一邊。
 - 照片排成一欄時，`←` `→` 會移動播放頭，以前按了沒有反應。
 - `Home` 與 `End` 可以跳到音樂素材庫的第一項與最後一項。
+- 左側的面板叫做「素材面板」，「音樂素材庫」只指裡面放音樂的那一頁。
+- 同一個動作只用一個名稱：「移到主畫面」「偵測沒問題」「依拍攝時間排序」。也包含影片的地方改說「片段」或「個」，不再說「照片」或「張」。
+- 對話框的「取消」或「關閉」在左邊，主要的按鈕在右邊，輸出完成與刪除音樂的對話框也一樣。
 
 **修正**
 
@@ -99,6 +109,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 安裝元件的對話框可以按 `Esc` 或點外面關閉，上面還有別的視窗時不會搶走 `Esc`。
 - 「從 YouTube…」認得已經下載過的影片：按鈕是「直接使用」，缺少 FFmpeg 時也只安裝它，裝好就接著開啟這首歌。
 - 在「從 YouTube…」視窗一打開就自己貼上的內容不會不見；剪貼簿回應得比較慢時，也不會把無關的文字貼進去。
+- 「設定」說明關閉複製時哪些仍然會複製：音樂素材庫裡的音樂一律整首存進專案。以前寫成只記下位置。
 
 ## [2.0.1] - 2026-12-25
 

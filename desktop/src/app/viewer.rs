@@ -349,7 +349,7 @@ impl App {
     fn source_side(&mut self, ui: &mut Ui, area: Rect) {
         ui.painter().rect_filled(area, 4.0, theme::BASE);
         let Some(item) = self.document.items.get(self.current).cloned() else {
-            hint(ui, area, "選一張照片以預覽主體偵測結果");
+            hint(ui, area, "選一個片段以預覽主體偵測結果");
             return;
         };
         let media = &item.media;
