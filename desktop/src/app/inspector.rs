@@ -512,8 +512,15 @@ impl App {
             });
             ui.horizontal_wrapped(|ui| {
                 let longest = sound.seconds().min(60.0);
-                number(ui, "這一段淡入", &mut sound.fade.0, 0.0..=longest, 0.02, " 秒");
-                number(ui, "這一段淡出", &mut sound.fade.1, 0.0..=longest, 0.02, " 秒");
+                if ui.checkbox(&mut sound.fade_on, "這一段淡入淡出").changed() && sound.fade == (0.0, 0.0) {
+                    // 還沒設定過秒數，打開之後要聽得出來。
+                    let (fade_in, fade_out) = Setup::default().fade;
+                    sound.fade = (fade_in.min(longest / 2.0), fade_out.min(longest / 2.0));
+                }
+                ui.add_enabled_ui(sound.fade_on, |ui| {
+                    number(ui, "這一段淡入", &mut sound.fade.0, 0.0..=longest, 0.02, " 秒");
+                    number(ui, "這一段淡出", &mut sound.fade.1, 0.0..=longest, 0.02, " 秒");
+                });
             });
             ui.checkbox(&mut sound.leads, "照片跟著這首的節拍")
                 .on_hover_text("音效或旁白不用勾；好幾首重疊時聽先開始的那一首");

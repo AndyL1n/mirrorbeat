@@ -481,7 +481,7 @@ impl App {
         match self.studio.peaks(&sound.path) {
             Some(peaks) => {
                 let source = |time: f64| sound.range.0 + time - sound.at;
-                let (at, fade, length) = (sound.at, sound.fade, sound.seconds());
+                let (at, fade, length) = (sound.at, sound.fading(), sound.seconds());
                 let gain = |time: f64| sound.volume * mirrorbeat::audio::fade_gain(time - at, fade, length);
                 paint_wave(&painter, wave, scale, peaks, source, gain, theme::WAVE);
             }
@@ -497,8 +497,9 @@ impl App {
         // 淡入與淡出的斜邊。
         let shade = Color32::from_black_alpha(130);
         let x = |time: f64| scale.x(time).clamp(area.left(), area.right());
-        let (fade_in, fade_out) = (x(sound.at + sound.fade.0), x(sound.end() - sound.fade.1));
-        for (edge, inner, seconds) in [(area.left(), fade_in, sound.fade.0), (area.right(), fade_out, sound.fade.1)] {
+        let fade = sound.fading();
+        let (fade_in, fade_out) = (x(sound.at + fade.0), x(sound.end() - fade.1));
+        for (edge, inner, seconds) in [(area.left(), fade_in, fade.0), (area.right(), fade_out, fade.1)] {
             if seconds > 0.0 {
                 let corner = [pos2(edge, area.top()), pos2(inner, area.top()), pos2(edge, area.bottom())];
                 painter.add(Shape::convex_polygon(corner.to_vec(), shade, Stroke::NONE));

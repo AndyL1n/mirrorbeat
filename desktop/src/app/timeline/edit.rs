@@ -339,14 +339,16 @@ impl App {
                 let Clip::Sound(id) = gesture.clip else {
                     return None;
                 };
-                let (fade_in, fade_out) = gesture.before.song(id)?.sound.fade;
+                // 把手畫在實際淡化的位置；原本關閉的話就從 0 開始，不會連另一邊留著的秒數一起打開。
+                let (fade_in, fade_out) = gesture.before.song(id)?.sound.fading();
                 let sound = &mut self.document.song_mut(id)?.sound;
                 let most = old.length.min(60.0);
-                if gesture.part == Part::FadeIn {
-                    sound.fade.0 = (fade_in + shift).max(0.0).min(most);
+                sound.fade = if gesture.part == Part::FadeIn {
+                    ((fade_in + shift).max(0.0).min(most), fade_out)
                 } else {
-                    sound.fade.1 = (fade_out - shift).max(0.0).min(most);
-                }
+                    (fade_in, (fade_out - shift).max(0.0).min(most))
+                };
+                sound.fade_on = sound.fade != (0.0, 0.0);
                 return Some(());
             }
         };

@@ -63,6 +63,6 @@ fn first_use_with_the_official_sites() {
     finish(&mut window, "從 YouTube 匯入");
     shot(&mut window, "online-2-import");
     assert!(window.state().is_trimming(), "{}", window.state().status());
-    press(&mut window, "使用這段");
+    press(&mut window, "加到時間軸");
     wait(&mut window, "可以播放", App::is_playable);
 }

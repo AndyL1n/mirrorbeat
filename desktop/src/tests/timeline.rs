@@ -229,6 +229,33 @@ fn music_is_moved_trimmed_and_muted_on_its_track() {
     let fade = window.get_by_role_and_label(Role::Slider, "音樂 節拍的淡入").rect().center();
     drag(&mut window, fade, fade + vec2(2.0 * step, 0.0));
     assert!((sounds(&window)[0].fade.0 - 2.0).abs() < 0.1, "{:?}", sounds(&window)[0].fade);
+    assert!(sounds(&window)[0].fade_on, "拖出淡入就是打開");
+
+    // 關掉之後不淡化，秒數留著；再打開就恢復。拖曳把手只影響那一邊。
+    window.state_mut().document_mut().songs[0].sound.fade.1 = 1.5;
+    settle(&mut window);
+    let before = sounds(&window)[0].fade;
+    window.get_by_label("這一段淡入淡出").click();
+    settle(&mut window);
+    assert_eq!((sounds(&window)[0].fade, sounds(&window)[0].fading()), (before, (0.0, 0.0)));
+    shot(&mut window, "timeline-3-fade-off");
+    window.get_by_label("這一段淡入淡出").click();
+    settle(&mut window);
+    assert_eq!(sounds(&window)[0].fading(), before);
+    window.get_by_label("這一段淡入淡出").click();
+    settle(&mut window);
+    let fade = window.get_by_role_and_label(Role::Slider, "音樂 節拍的淡入").rect().center();
+    drag(&mut window, fade, fade + vec2(step, 0.0));
+    let sound = sounds(&window).remove(0);
+    assert!(sound.fade_on && sound.fade.0 > 0.5 && sound.fade.1 == 0.0, "{:?}", sound.fade);
+
+    // 還沒設定過秒數就打開，會先給一個聽得出來的長度。
+    let sound = &mut window.state_mut().document_mut().songs[0].sound;
+    (sound.fade_on, sound.fade) = (false, (0.0, 0.0));
+    settle(&mut window);
+    window.get_by_label("這一段淡入淡出").click();
+    settle(&mut window);
+    assert_eq!(sounds(&window)[0].fading(), (0.5, 1.5));
     window.get_by_label("關閉音樂 1的聲音").click();
     settle(&mut window);
     assert!(sounds(&window)[0].mute && ends(&window) == [1.0, 2.0, 3.0, 4.0], "靜音的音樂照樣決定切點");
@@ -297,7 +324,7 @@ fn songs_are_dropped_from_the_library_onto_tracks() {
     let folder = Folder::new("drop_music");
     let mut window = window(&folder);
     let songs = vec![tune(&folder.0, "主題曲", 12, 880.0), tune(&folder.0, "音效", 3, 440.0)];
-    window.state_mut().open_files(songs);
+    window.state_mut().store_music(songs);
     wait(&mut window, "加入多首", |app| !app.is_busy());
     window.state_mut().open_files((0..3).map(|index| photo(&folder.0, index)).collect());
     wait(&mut window, "照片", |app| !app.is_busy());

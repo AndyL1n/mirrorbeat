@@ -86,7 +86,7 @@ impl Project {
             at: sound.at,
             length: sound.seconds(),
             volume: sound.volume,
-            fade: sound.fade,
+            fade: sound.fading(),
             music: true,
         });
         let shots = self.active().into_iter().zip(spans);
@@ -238,6 +238,7 @@ mod tests {
         project.layers = vec![layer(1.0, 0.25, 1), layer(0.0, 0.25, 0), layer(1.0, 1.5, 0)];
         let mut second = Sound::new("音效".into(), "b.wav".into(), (2.0, 3.0));
         (second.at, second.volume, second.fade, second.leads) = (1.0, 0.25, (0.1, 0.2), false);
+        second.fade_on = true;
         project.sounds.push(second);
         let made = job(&project).unwrap();
         let part = |path: &str, from, at, length, volume, fade| Part {
@@ -258,6 +259,8 @@ mod tests {
         ];
         let rounded = |part: &Part| Part { length: (part.length * 1e6).round() / 1e6, ..part.clone() };
         assert_eq!(made.parts.iter().map(rounded).collect::<Vec<_>>(), expected);
+        project.sounds[1].fade_on = false;
+        assert_eq!(job(&project).unwrap().parts[1].fade, none, "關閉之後秒數留著，但不淡化");
         // 軌道數字大的疊在上面，所以排在後面。
         assert_eq!(made.layers.iter().map(|layer| layer.track).collect::<Vec<_>>(), [0, 0, 1]);
     }

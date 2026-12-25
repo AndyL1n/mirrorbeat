@@ -327,6 +327,10 @@ impl App {
     /// 有 FFmpeg 了，接著匯入剛才在等它的影片與音樂。
     fn go_on(&mut self) {
         if self.ffmpeg.is_some() {
+            let storing = std::mem::take(&mut self.shelf.storing);
+            if !storing.is_empty() {
+                return self.add_music(storing);
+            }
             let files = std::mem::take(&mut self.shelf.dropped);
             if files.is_empty() {
                 self.import_waiting();
@@ -434,6 +438,7 @@ impl App {
         self.setup.trouble = None;
         self.setup.asking = false;
         self.shelf.waiting.clear();
+        self.shelf.storing.clear();
         self.shelf.dropped.clear();
     }
 
