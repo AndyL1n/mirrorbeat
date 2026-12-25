@@ -35,6 +35,7 @@ impl Reel {
         let pointer = pos2(640.0, 400.0);
         let mut reel = Self { window, media, folder, frames: String::new(), count: 0, text: "", pointer, _files: files };
         reel.app().document_mut().setup.canvas = Size { width: 720, height: 1280 };
+        settle(&mut reel.window);
         if filled {
             reel.import_photos();
             reel.import_music();
@@ -166,10 +167,14 @@ fn align() {
     reel.say("右邊是成品：拖曳青色的圓，所有照片都會對齊到這裡");
     reel.move_by(center, vec2(26.0, 40.0));
     reel.text = "滾輪改變大小；靠近中線時會自動吸住";
-    for _ in 0..5 {
+    let before = reel.app().document_mut().setup.target.radius;
+    // 四格剛好停在 100%（原始像素）。
+    for _ in 0..4 {
+        // 放開滑鼠後指標就不在視窗裡了，要先移回來，滾輪才有對象。
+        reel.window.hover_at(reel.pointer);
         reel.window.event(Event::MouseWheel {
             unit: MouseWheelUnit::Line,
-            delta: vec2(0.0, 1.0),
+            delta: vec2(0.0, -1.0),
             phase: TouchPhase::Move,
             modifiers: Modifiers::NONE,
             source: MouseWheelSource::Unknown,
@@ -177,6 +182,7 @@ fn align() {
         settle(&mut reel.window);
         reel.shot(2);
     }
+    assert!(reel.app().document_mut().setup.target.radius < before, "滾輪沒有改變大小");
     let center = reel.window.state().output_center();
     reel.move_by(center, vec2(-23.0, -20.0));
     reel.shot(10);
