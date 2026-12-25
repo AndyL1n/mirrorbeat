@@ -72,14 +72,15 @@ jobs:
           shasum -a 256 "$zip" > "$zip.sha256"
           shasum -a 256 MirrorBeatCore.swift > MirrorBeatCore.swift.sha256
       # Compile the wrapper against both slices of the package, so a header that does not match is found here.
+      # Without a module name, Swift takes it from the file, and the wrapper would import itself.
       - name: Check that Swift can use the package
         run: |
           mkdir "$RUNNER_TEMP/check"
           unzip -q dist/ios/MirrorBeatCore*.xcframework.zip -d "$RUNNER_TEMP/check"
           cd "$RUNNER_TEMP/check/MirrorBeatCore.xcframework"
-          xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios17.0 \
+          xcrun --sdk iphoneos swiftc -typecheck -module-name Wrapper -target arm64-apple-ios17.0 \
             -I ios-arm64/Headers "$GITHUB_WORKSPACE/dist/ios/MirrorBeatCore.swift"
-          xcrun --sdk iphonesimulator swiftc -typecheck -target arm64-apple-ios17.0-simulator \
+          xcrun --sdk iphonesimulator swiftc -typecheck -module-name Wrapper -target arm64-apple-ios17.0-simulator \
             -I ios-arm64-simulator/Headers "$GITHUB_WORKSPACE/dist/ios/MirrorBeatCore.swift"
       - name: Check that the package contains no paths of this machine
         run: |
