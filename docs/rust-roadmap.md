@@ -29,7 +29,9 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 - Rust 排程 CLI 已在 Apple Silicon 直接執行。兩種排程模式通過 [Python 對照測試](../_test/test_rust_parity.py)。
 - Windows x64 已通過 Rust CLI 編譯、執行與 360 組排程對照。[Windows CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51552148316)
 - Rust 已接上 [原始畫格編碼](../README.md#rust-原始畫格輸出)。[共用輸出](../src/export.rs)提供進度、取消、[節拍效果](../src/fx.rs)、[文字](../src/overlay.rs)、音樂淡化與[硬體編碼](../src/encoders.rs)，失敗時改用處理器。
-- [桌面程式](../desktop/src/app.rs)第一版已接上匯入、偵測、選段、雙預覽、即時對拍、復原與輸出，並有[不開視窗的操作測試](../desktop/src/tests.rs)。素材庫與當機復原尚未移植。
+- [桌面程式](../desktop/src/app.rs)第一版已接上匯入、偵測、選段、雙預覽、即時對拍、復原與輸出，並有[不開視窗的操作測試](../desktop/src/tests.rs)。素材庫尚未移植。
+- [當機復原與暫存清理](../src/housekeeping.rs)沿用 Python 版的資料夾、鎖與備份格式。[對照測試](../_test/test_rust_recovery.py)
+  會真的強制結束兩個版本，並比對 400 個隨機資料夾的判斷結果。
 - [輸出規則](../src/job.rs)由桌面程式與 CLI 共用。[整片輸出對照](../_test/test_rust_effects.py)涵蓋 17 種沒有文字的設定，
   影格數相同，每個像素最多差 2（滿分 255）；12 種字型、102 種寫法的文字範圍內平均差約 1。
   12 張 3024×4032 照片輸出 24 秒的 1080×1920 影片，一般品質 14.0 秒、含 FFmpeg 的記憶體峰值 1.4 GB，

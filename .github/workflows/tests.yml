@@ -113,6 +113,8 @@ jobs:
         if: "!cancelled() && runner.os == 'Windows'"
       - run: python _test/test_rust_effects.py
         if: "!cancelled() && runner.os == 'Windows'"
+      - run: python _test/test_rust_recovery.py
+        if: "!cancelled() && runner.os == 'Windows'"
       - name: Check that the license list is complete (Windows)
         if: runner.os == 'Windows'
         run: python rust_licenses.py --check

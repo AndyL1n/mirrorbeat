@@ -25,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Import music from YouTube in the Rust version through a separately installed yt-dlp.
 - Complete the Rust desktop interface: four photo list views, drag sorting, menus, shortcuts, settings and the full
   clip window.
+- The Rust version restores unsaved work after a crash and removes leftover temporary files. Both versions can clean up
+  and restore what the other left behind.
 - Export a project from the command line of the Rust version with `render-project`.
 - Titles and dates in the Rust version now use the same font, size, weight and position as the Python version.
 - Package the Rust desktop program as a folder and zip file, with license texts and a `--selftest` option.
@@ -50,6 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rust 版可以開啟與儲存專案，格式與原本相同，也能開啟舊版本的專案。
 - Rust 版可以從 YouTube 匯入音樂，需要另外安裝 yt-dlp。
 - 補齊 Rust 桌面介面：四種照片檢視、拖曳排序、選單、快捷鍵、設定與完整的選段視窗。
+- Rust 版可以在當機後還原還沒存的內容，並清掉殘留的暫存。兩個版本能清理、還原彼此留下的東西。
 - Rust 版的命令列可以用 `render-project` 輸出專案。
 - Rust 版的標題與日期，字型、大小、粗細與位置都和 Python 版一致。
 - Rust 桌面程式可打包成資料夾版與壓縮檔，附上授權全文，並可用 `--selftest` 自我檢查。
