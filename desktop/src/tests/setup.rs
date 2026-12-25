@@ -148,7 +148,7 @@ fn one_click_installs_ffmpeg_and_the_import_goes_on() {
     press(&mut window, "一鍵安裝");
     wait(&mut window, "波形", App::is_trimming);
     assert_eq!(window.state().tool(Tool::Ffmpeg), Some(&*bench.ours(Tool::Ffmpeg)));
-    press(&mut window, "使用這段");
+    press(&mut window, "加到時間軸");
     wait(&mut window, "可以播放", App::is_playable);
     drop(window);
 
@@ -358,7 +358,7 @@ fn youtube_installs_what_is_missing_and_downloads() {
     let used = |argument: String| call.lines().any(|line| line == argument);
     assert!(used(format!("deno:{}", bench.ours(Tool::Deno).display())), "{call}");
     assert!(used(bench.ours(Tool::Ffmpeg).display().to_string()), "{call}");
-    press(&mut window, "使用這段");
+    press(&mut window, "加到時間軸");
     wait(&mut window, "可以播放", |app| !app.is_busy() && app.is_playable());
 
     open(&mut window, "https://youtu.be/ABCDEFGHIJK");

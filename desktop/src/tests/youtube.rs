@@ -99,7 +99,7 @@ fn imports_music_from_youtube() {
     wait(&mut window, "波形", App::is_trimming);
     settle(&mut window);
     shot(&mut window, "youtube-5-trim");
-    press(&mut window, "使用這段");
+    press(&mut window, "加到時間軸");
     wait(&mut window, "拍點", |app| !app.is_busy() && app.document().bpm().is_some());
     let music = window.state().document().songs[0].clone();
     assert_eq!(music.sound.title, "合成的 節拍");
@@ -189,7 +189,7 @@ fn youtube_music_works_without_a_library() {
             press(&mut window, "知道了");
         }
         assert!(window.query_by_label("只存到素材庫").is_none());
-        press(&mut window, "使用這段");
+        press(&mut window, "加到時間軸");
         wait(&mut window, "拍點", |app| !app.is_busy() && app.document().bpm().is_some());
         let music = window.state().document().songs[0].clone();
         assert!(music.library.is_none() && music.sound.path.starts_with(window.state().session()));

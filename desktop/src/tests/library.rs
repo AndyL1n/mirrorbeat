@@ -3,7 +3,7 @@
 use super::{backups, drag, import, photo, press, settle, shot, tune, wait, window, Folder, Window};
 use crate::{app::App, model::Song};
 use eframe::egui::{Event, Key, Pos2, Role};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use mirrorbeat::project::{self, Pulse};
 use std::{
     fs,
@@ -40,7 +40,7 @@ fn finish_trim(window: &mut Window, range: (f64, f64), button: &str) {
     window.state_mut().trim_mut().range = range;
     window.step();
     let buttons: Vec<_> = window.get_all_by_label(button).collect();
-    buttons.last().unwrap().click(); // 素材庫面板也有「使用這段」，選段視窗畫在後面。
+    buttons.last().unwrap().click(); // 素材庫面板也有「加到時間軸」，選段視窗畫在後面。
     wait(window, button, |app| !app.is_trimming() && !app.is_busy());
 }
 
@@ -66,6 +66,14 @@ fn search(window: &mut Window, text: &str) {
     window.run_steps(2);
     window.key_press(Key::Escape); // 離開輸入框，快捷鍵才有作用。
     window.run_steps(2);
+}
+
+/// 把主音樂換成選取的項目，並在確認視窗同意。
+fn replace_main(window: &mut Window) {
+    choose(window, "替換主音樂…");
+    window.run_steps(3);
+    window.get_by_label("替換").click();
+    window.run_steps(3);
 }
 
 #[test]
@@ -108,7 +116,7 @@ fn keeps_and_reuses_music_in_the_library() {
     assert_eq!((trim.name.as_str(), trim.range), ("主歌", (0.0, 12.0)));
     assert!(window.query_by_label("■ 停止").is_none());
     shot(&mut window, "library-1-trim");
-    finish_trim(&mut window, (2.0, 8.0), "使用這段");
+    finish_trim(&mut window, (2.0, 8.0), "加到時間軸");
     fs::remove_file(&music).unwrap();
     let tracks = library.tracks();
     let [first] = &tracks[0].clips[..] else { panic!("{:?}", tracks[0].clips) };
@@ -158,8 +166,7 @@ fn keeps_and_reuses_music_in_the_library() {
     window.state_mut().document_mut().songs[0].sound.volume = 0.5;
     settle(&mut window);
     pick(&mut window, "片段 1");
-    window.get_by_label("使用這段").click();
-    wait(&mut window, "使用片段", |app| !app.is_busy());
+    replace_main(&mut window);
     let now = main_song(&window);
     assert_eq!((now.sound.pulse, now.sound.bpm_hint, now.sound.volume), (Some(known.clone()), 66.0, 0.5));
     assert_eq!((now.id, now.library), (used.id, Some((track.id.clone(), second.id.clone()))));
@@ -184,21 +191,22 @@ fn keeps_and_reuses_music_in_the_library() {
     press(&mut window, Key::Y);
 
     // 沒有拍點的歌在使用時才分析，結果記回素材庫。
-    let song = tune(&folder.0, "間奏", 10, 660.0);
-    window.state_mut().open_files(vec![song]);
-    finish_trim(&mut window, (2.0, 6.0), "只存到素材庫");
+    let song = tune(&folder.0, "間奏", 12, 660.0);
+    window.state_mut().store_music(vec![song]);
+    wait(&mut window, "加入", |app| !app.is_busy());
+    settle(&mut window);
     let other = library.tracks().into_iter().find(|track| track.title == "間奏").unwrap();
     assert!(other.pulse.is_none());
     pick(&mut window, "間奏");
-    window.key_press(Key::ArrowDown);
-    window.key_press(Key::Enter);
+    window.get_by_label("加到時間軸").click();
     window.step();
-    wait(&mut window, "分析", |app| !app.is_busy());
+    wait(&mut window, "分析", |app| app.is_playable() && app.document().songs.len() == 2);
     let pulse = library.track(&other.id).unwrap().pulse.unwrap();
-    let now = window.state().document().bpm().unwrap();
-    assert!((pulse.bpm - 120.0).abs() < 3.0 && (pulse.bpm - now).abs() < 0.01);
-    assert_eq!((main_song(&window).sound.title.as_str(), main_song(&window).sound.bpm_hint), ("間奏", 0.0));
-    assert_eq!(main_song(&window).sound.volume, 0.5);
+    let added = window.state().document().songs[1].sound.clone();
+    let now = added.pulse.unwrap().bpm;
+    assert!((pulse.bpm - 120.0).abs() < 3.0 && (pulse.bpm - now).abs() < 0.01, "{} {now}", pulse.bpm);
+    assert_eq!((added.title.as_str(), added.bpm_hint, added.volume), ("間奏", 0.0, 1.0));
+    assert_eq!((main_song(&window).sound.title.as_str(), main_song(&window).sound.volume), ("開場曲", 0.5));
 
     // 改名與搜尋；按 Enter 確認改名不能順便換掉專案的音樂。
     let before = main_song(&window);
@@ -223,7 +231,7 @@ fn keeps_and_reuses_music_in_the_library() {
         (0..3).map(|index| tune(&folder.0, &format!("第 {index} 首"), 3, 300.0 + 90.0 * f64::from(index))).collect();
     files.insert(1, folder.0.join("壞掉.mp3"));
     fs::write(&files[1], b"not audio".repeat(50)).unwrap();
-    window.state_mut().open_files(files);
+    window.state_mut().store_music(files);
     wait(&mut window, "加入多首", |app| !app.is_busy());
     settle(&mut window);
     shot(&mut window, "library-5-added");
@@ -280,7 +288,7 @@ fn music_works_when_the_library_cannot_be_written() {
     window.get_by_label("知道了").click();
     window.run_steps(3);
     assert!(window.query_by_label("只存到素材庫").is_none());
-    finish_trim(&mut window, (1.0, 7.0), "使用這段");
+    finish_trim(&mut window, (1.0, 7.0), "加到時間軸");
     let used = main_song(&window);
     assert_eq!((used.library, used.sound.path, used.sound.range), (None, music, (1.0, 7.0)));
 
@@ -428,15 +436,19 @@ fn deleting_library_music_never_breaks_a_project() {
     window.run_steps(2);
     assert!(!window.state().is_auditioning());
 
-    // 雙擊就是使用這段。先停一下，才不會連同前一下算成三連擊。
+    // 雙擊就是加到時間軸，原本的音樂不變。先停一下，才不會連同前一下算成三連擊。
     settle(&mut window);
     library.set_pulse(&track.id, 0.0, &Pulse { bpm: 90.0, ..track.pulse.clone().unwrap() }).unwrap();
+    let before = main_song(&window).sound;
     let row = window.get_by_role_and_label(Role::TreeItem, "片段 1");
     row.click();
     row.click();
     window.run_steps(2);
-    wait(&mut window, "使用片段", |app| !app.is_busy());
-    assert_eq!(window.state().document().bpm(), Some(90.0));
+    let [old, new] = &window.state().document().songs[..] else { panic!("雙擊要新增一段") };
+    assert!(old.sound == before && new.sound.pulse.as_ref().unwrap().bpm == 90.0);
+    press(&mut window, Key::Z);
+    replace_main(&mut window);
+    assert_eq!((window.state().document().bpm(), window.state().document().songs.len()), (Some(90.0), 1));
 
     // 換過片段還沒存檔，所以有自動備份，裡面的音源指著素材庫。
     let backed_up = || {
@@ -487,4 +499,208 @@ fn deleting_library_music_never_breaks_a_project() {
     window.key_press(Key::Delete);
     settle(&mut window);
     assert_eq!(window.state().document().items.len(), 3, "回到照片分頁，刪除鍵才是移除照片");
+}
+
+#[test]
+fn a_reopened_project_knows_its_music_in_the_library() {
+    if mirrorbeat::ffmpeg::find().is_none() {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    }
+    let folder = Folder::new("known");
+    let mut window = window(&folder);
+    let library = window.state().library().clone();
+    import(&mut window, &folder.0);
+    let path = folder.0.join("作品.mbproj");
+    window.state_mut().save_to(path.clone());
+    wait(&mut window, "存檔", |app| !app.is_busy());
+    press(&mut window, Key::N);
+    window.state_mut().open_files(vec![path]);
+    wait(&mut window, "開啟專案", |app| !app.is_busy());
+    press(&mut window, Key::M);
+    wait(&mut window, "清單", App::is_listed);
+    settle(&mut window);
+    assert!(!main_song(&window).sound.path.starts_with(library.root()), "專案用的是自己的一份");
+    assert!(window.query_by_label_contains("收藏").is_none(), "已經在素材庫裡，不必再收藏");
+    assert!(!window.state().is_dirty());
+
+    // 重新選取時也認得原本的片段，可以選擇覆蓋；預設另存，取了名字也不會改到原本的。
+    window.get_by_role_and_label(Role::Tab, "音樂").click();
+    window.run_steps(2);
+    window.get_by_label("重新選取片段…").click();
+    wait(&mut window, "波形", App::is_trimming);
+    assert!(window.query_by_label("覆蓋原本的片段").is_some() && !window.state().trim().replace);
+    window.state_mut().trim_mut().name = "全曲".into();
+    let range = window.state().trim().range;
+    finish_trim(&mut window, range, "只存到素材庫");
+    let [track] = &library.tracks()[..] else { panic!("同一首歌存了兩份") };
+    let names: Vec<_> = track.clips.iter().map(|clip| clip.name.as_str()).collect();
+    assert_eq!(names, ["片段 1", "全曲"]);
+
+    // 從素材庫刪掉之後才需要收藏。
+    pick(&mut window, "節拍");
+    remove(&mut window, "刪除");
+    settle(&mut window);
+    assert!(window.query_by_label_contains("收藏").is_some());
+}
+
+/// 等音樂放上時間軸，而且都分析好了。
+fn ready(window: &mut Window, songs: usize) {
+    wait(window, "可以播放", |app| !app.is_busy() && app.is_playable() && app.document().songs.len() == songs);
+}
+
+#[test]
+fn imported_music_never_replaces_what_is_there() {
+    if mirrorbeat::ffmpeg::find().is_none() {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    }
+    let folder = Folder::new("import_adds");
+    let mut window = window(&folder);
+    import(&mut window, &folder.0);
+    let sound = &mut window.state_mut().document_mut().songs[0].sound;
+    (sound.volume, sound.fade_on, sound.fade) = (0.5, true, (1.0, 2.0));
+    let place = window.state().spot("主畫面", 2.5);
+    drag(&mut window, place, place);
+    let before = main_song(&window);
+    let at = window.state().position();
+    assert!(at > 2.0);
+
+    // 匯入另一首：從播放位置新增一段，不沿用原本那首的音量與淡化。
+    window.state_mut().open_files(vec![tune(&folder.0, "第二首", 12, 660.0)]);
+    finish_trim(&mut window, (1.0, 11.5), "加到時間軸");
+    ready(&mut window, 2);
+    assert_eq!(main_song(&window), before);
+    let added = window.state().document().songs[1].clone();
+    assert_eq!((added.sound.title.as_str(), added.sound.range), ("第二首", (1.0, 11.5)));
+    assert_eq!((added.sound.volume, added.sound.fading()), (1.0, (0.0, 0.0)));
+    assert!((added.sound.at - at).abs() < 0.05 && added.sound.track == 1, "{:?}", added.sound);
+    press(&mut window, Key::Z);
+    assert_eq!(window.state().document().songs, std::slice::from_ref(&before));
+
+    // 按鈕、雙擊與 Enter 都是新增。
+    press(&mut window, Key::M);
+    settle(&mut window);
+    pick(&mut window, "第二首");
+    window.key_press(Key::ArrowDown);
+    window.run_steps(2);
+    window.key_press(Key::Enter);
+    window.run_steps(3);
+    assert_eq!((window.state().document().songs.len(), main_song(&window)), (2, before.clone()));
+    press(&mut window, Key::Z);
+
+    // 替換要先確認：取消就什麼都不變，同意才換掉內容，位置與音量留著。
+    choose(&mut window, "替換主音樂…");
+    window.run_steps(3);
+    shot(&mut window, "library-16-replace");
+    let [cancel, agree] = ["取消", "替換"].map(|label| window.get_by_label(label).rect());
+    assert!(cancel.right() < agree.left(), "取消在左，主要的動作在右");
+    window.key_press(Key::Escape);
+    window.run_steps(3);
+    assert!(window.query_by_label("替換").is_none() && window.state().document().songs == [before.clone()]);
+    replace_main(&mut window);
+    ready(&mut window, 1);
+    let now = main_song(&window);
+    assert_eq!((now.id, now.sound.title.as_str(), now.sound.volume, now.sound.fading()), (before.id, "第二首", 0.5, (1.0, 2.0)));
+
+    // 重新選取片段只換指定的那一段。
+    window.get_by_role_and_label(Role::Tab, "音樂").click();
+    window.run_steps(2);
+    window.get_by_label("重新選取片段…").click();
+    wait(&mut window, "波形", App::is_trimming);
+    window.get_by_label("重新選取片段");
+    finish_trim(&mut window, (2.0, 9.0), "換成這段");
+    let again = main_song(&window);
+    assert_eq!((window.state().document().songs.len(), again.id, again.sound.range), (1, before.id, (2.0, 9.0)));
+
+    // 沒有主音樂就沒有東西可以替換；第一首從頭開始，不管播放頭在哪裡。
+    window.state_mut().document_mut().songs.clear();
+    settle(&mut window);
+    let place = window.state().spot("主畫面", 1.5);
+    drag(&mut window, place, place);
+    pick(&mut window, "第二首");
+    window.get_by_label("更多").click();
+    window.run_steps(3);
+    assert!(window.get_by_label("替換主音樂…").accesskit_node().is_disabled());
+    window.key_press(Key::Escape);
+    window.run_steps(3);
+    window.get_by_label("加到時間軸").click();
+    ready(&mut window, 1);
+    assert_eq!(main_song(&window).sound.at, 0.0);
+}
+
+#[test]
+fn several_songs_are_added_one_after_the_other() {
+    if mirrorbeat::ffmpeg::find().is_none() {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    }
+    for writable in [true, false] {
+        let folder = Folder::new("import_many");
+        let mut window = window(&folder);
+        let root = window.state().library().root().to_owned();
+        if !writable {
+            fs::create_dir_all(root.parent().unwrap()).unwrap();
+            fs::write(&root, b"").unwrap(); // 同名的檔案佔住了資料夾的位置。
+        }
+        let mut files = vec![tune(&folder.0, "第一首", 11, 880.0), tune(&folder.0, "第二首", 12, 660.0)];
+        files.insert(1, folder.0.join("壞掉.mp3"));
+        fs::write(&files[1], b"not audio".repeat(50)).unwrap();
+        window.state_mut().open_files(files.clone());
+        ready(&mut window, 2);
+        settle(&mut window);
+        shot(&mut window, "library-17-many");
+        assert!(window.query_by_label_contains("壞掉.mp3").is_some());
+        window.get_by_label("知道了").click();
+        window.run_steps(3);
+        let [first, second] = &window.state().document().songs[..] else { panic!("兩首都要放上去") };
+        assert_eq!((first.sound.title.as_str(), first.sound.at), ("第一首", 0.0));
+        assert_eq!((second.sound.title.as_str(), second.sound.at, second.sound.track), ("第二首", first.sound.end(), 0));
+        assert!((second.sound.at - 11.0).abs() < 0.05);
+        assert_eq!(first.sound.path.starts_with(&root), writable);
+        press(&mut window, Key::Z);
+        assert!(window.state().document().songs.is_empty(), "一起匯入的算一步");
+    }
+}
+
+/// 沒有 FFmpeg 的電腦：分析過的音樂照樣能放上時間軸，等著安裝的檔案不能弄丟。
+#[test]
+fn the_library_works_as_far_as_possible_without_ffmpeg() {
+    let Some(program) = mirrorbeat::ffmpeg::find() else {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    };
+    let folder = Folder::new("library_no_ffmpeg");
+    let library = {
+        let mut window = window(&folder);
+        import(&mut window, &folder.0);
+        window.state_mut().document_mut().songs.clear();
+        window.state().library().clone()
+    };
+    for path in backups(&folder) {
+        fs::remove_file(path).unwrap();
+    }
+    let mut settings = crate::settings::Settings::in_folder(&folder.0);
+    settings.search = Box::new(|_| None);
+    let mut window = super::launch(settings, Vec::new());
+    window.state_mut().skip_setup();
+    settle(&mut window);
+    press(&mut window, Key::M);
+    wait(&mut window, "清單", App::is_listed);
+    let question = |window: &Window| window.query_by_label("先安裝 FFmpeg 就可以開始").is_some();
+    pick(&mut window, "片段 1");
+    window.get_by_label("加到時間軸").click();
+    window.run_steps(3);
+    assert!(!question(&window) && window.state().document().bpm().is_some());
+    replace_main(&mut window);
+    assert!(!question(&window) && window.state().document().songs.len() == 1);
+
+    // 「加入音樂檔…」選好的檔案，裝好之後接著存進素材庫，不放上時間軸。
+    window.state_mut().store_music(vec![tune(&folder.0, "等一下", 4, 550.0)]);
+    window.run_steps(3);
+    assert!(question(&window));
+    window.state_mut().use_tool(mirrorbeat::tools::Tool::Ffmpeg, program);
+    wait(&mut window, "加入", |app| !app.is_busy() && app.library().tracks().len() == 2);
+    assert!(library.tracks().iter().any(|track| track.title == "等一下"));
+    assert_eq!(window.state().document().songs.len(), 1);
 }

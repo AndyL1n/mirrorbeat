@@ -30,24 +30,32 @@ pub(super) enum Grab {
 impl Trim {
     // ------------------------------------------------------------ 試聽
 
-    /// 從頭播選取的這段；all 是從游標一路往下播。
-    fn listen(&mut self, all: bool) {
+    /// 播選取的這段：游標在裡面而且 resume 時從游標接著播，否則從頭。all 是從游標一路往下播。
+    fn listen(&mut self, all: bool, resume: bool) {
         self.scanning = all;
         let (start, end) = if all {
             // 游標已經到底就從頭來。
             (if self.cursor > self.duration - 0.05 { 0.0 } else { self.cursor }, None)
         } else {
-            (self.range.0, Some(self.range.1))
+            let inside = resume && (self.range.0..self.range.1 - 0.05).contains(&self.cursor);
+            (if inside { self.cursor } else { self.range.0 }, Some(self.range.1))
         };
         self.error = self.player.play(start, end).err().unwrap_or_default();
     }
 
+    /// 正在這樣播。
+    fn is_listening(&self, all: bool) -> bool {
+        self.player.is_playing() && self.scanning == all
+    }
+
+    /// 按鈕與快捷鍵都用這裡：正在這樣播就停下，否則改成這樣播。
     fn toggle(&mut self, all: bool) {
-        if !self.player.is_playing() {
-            return self.listen(all);
-        }
+        let stop = self.is_listening(all);
         self.player.stop();
-        if !self.scanning {
+        if !stop {
+            return self.listen(all, false);
+        }
+        if !all {
             self.cursor = self.range.0; // 試聽全曲則留在停下的地方，方便接著設成起點或終點。
         }
     }
@@ -68,12 +76,11 @@ impl Trim {
 
     /// 把游標的位置當成起點或終點。
     fn mark(&mut self, start: bool) {
-        let (at, length) = (self.cursor, self.length());
-        self.range = if self.lock {
-            let from = if start { at } else { at - length };
-            let from = from.min(self.duration - length).max(0.0);
-            (from, from + length)
-        } else if start {
+        let at = self.cursor;
+        if self.lock {
+            return self.set_edge(start, at);
+        }
+        self.range = if start {
             // 已經越過終點的話，就一路選到最後。
             let at = at.min(self.duration - SHORTEST).max(0.0);
             (at, if self.range.1 < at + SHORTEST { self.duration } else { self.range.1 })
@@ -88,12 +95,8 @@ impl Trim {
             (false, "▶ 試聽選取", "只播選取的這段（空白鍵）"),
             (true, "▶ 試聽全曲", "從播放游標一路往下播，用來找起訖點（Shift＋空白鍵）"),
         ] {
-            let playing = self.player.is_playing() && self.scanning == all;
-            if ui.button(if playing { "■ 停止" } else { text }).on_hover_text(hint).clicked() {
-                self.player.stop();
-                if !playing {
-                    self.listen(all);
-                }
+            if ui.button(if self.is_listening(all) { "■ 停止" } else { text }).on_hover_text(hint).clicked() {
+                self.toggle(all);
             }
         }
         ui.separator();
@@ -259,13 +262,11 @@ impl Trim {
         let span = self.view.1 - self.view.0;
         let hit = |x: f32| {
             let (start, end) = (self.x(rect, self.range.0), self.x(rect, self.range.1));
-            // 選取幾乎佔滿畫面時，在裡面拖曳是重新框選，不然永遠拉不出新的一段。
-            let full = !self.lock && self.length() >= span * 0.95;
             if (x - start).abs() < 7.0 && !self.lock {
                 Grab::Start
             } else if (x - end).abs() < 7.0 && !self.lock {
                 Grab::End
-            } else if (start..=end).contains(&x) && !full {
+            } else if (start..=end).contains(&x) && !self.is_full() {
                 Grab::Move(self.time(rect, x) - self.range.0)
             } else {
                 Grab::New(self.time(rect, x))
@@ -290,20 +291,16 @@ impl Trim {
             return;
         };
         let time = self.time(rect, pointer.x).clamp(0.0, self.duration);
-        let from = |start: f64, length: f64| {
-            let start = start.min(self.duration - length).max(0.0);
-            (start, start + length)
-        };
         let (start, end) = self.range;
         let length = end - start;
         self.range = match self.grab {
             Some(Grab::Start) => (time.min(end - SHORTEST).max(0.0), end),
             Some(Grab::End) => (start, time.max(start + SHORTEST).min(self.duration)),
-            Some(Grab::Move(offset)) => from(time - offset, length),
-            Some(Grab::New(_)) if self.lock => from(time, length),
+            Some(Grab::Move(offset)) => self.moved_to(time - offset, length),
+            Some(Grab::New(_)) if self.lock => self.moved_to(time, length),
             Some(Grab::New(origin)) if (time - origin).abs() >= SHORTEST => (time.min(origin), time.max(origin)),
             // 長度固定時，點在哪裡就從哪裡開始。
-            None if self.lock && response.clicked() => from(time, length),
+            None if self.lock && response.clicked() => self.moved_to(time, length),
             _ => self.range,
         };
         if let Some(Grab::Pan(anchor)) = self.grab {
@@ -311,14 +308,16 @@ impl Trim {
         }
         if response.clicked() {
             self.cursor = if self.lock { self.range.0 } else { time };
-            if self.player.is_playing() {
-                self.listen(!self.lock);
+            if self.is_listening(false) && !(self.range.0..=self.range.1).contains(&self.cursor) {
+                self.player.stop(); // 點在選取的外面是要看那裡，不能又跳回選取的這段。
+            } else if self.player.is_playing() {
+                self.listen(self.scanning, true); // 從點的地方接著播，試聽的方式不變。
             }
         }
         if response.drag_stopped() && !matches!(self.grab.take(), Some(Grab::Pan(_))) {
             self.cursor = self.range.0;
             if self.player.is_playing() {
-                self.listen(self.scanning); // 邊聽邊調整時，從新的起點重播。
+                self.listen(self.scanning, false); // 邊聽邊調整時，從新的起點重播。
             }
         }
     }
