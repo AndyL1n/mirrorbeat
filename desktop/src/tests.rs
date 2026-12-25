@@ -3,6 +3,7 @@
 //! 設定 MIRRORBEAT_SHOTS 資料夾時會把畫面存成 PNG，方便檢查版面。
 
 mod focus;
+mod inspector;
 mod library;
 mod media;
 #[cfg(windows)]
@@ -240,6 +241,7 @@ fn edits_previews_and_exports_a_video() {
         let document = window.state_mut().document_mut();
         document.setup.canvas = Size { width: 180, height: 320 };
         document.setup.effects.on = true;
+        document.setup.effects.transition_on = true;
         document.setup.effects.transition = mirrorbeat::fx::Transition::Slide;
         document.titles_mut().push(title("測試標題"));
         document.setup.fade_on = true;

@@ -10,24 +10,25 @@ use egui_kittest::kittest::Queryable;
 use mirrorbeat::project::{Footage, Pulse, Sound};
 
 /// 四張照片與 8 秒、120 BPM 的音樂；每張停 2 拍，也就是 1 秒。
-fn fill(window: &mut Window, folder: &Folder) {
+pub(super) fn fill(window: &mut Window, folder: &Folder) {
     import(window, &folder.0);
     let document = window.state_mut().document_mut();
     document.setup.fit = false;
     // 分析出來的拍點會差個幾毫秒，換成剛好的才算得準。
     let beats = (0..=16).map(|beat| f64::from(beat) / 2.0).collect::<Vec<_>>();
     document.songs[0].sound.pulse = Some(Pulse { bpm: 120.0, beats: beats.into(), covers: (0.0, 8.0) });
+    document.sync_step();
     settle(window);
     assert_eq!(ends(window), [1.0, 2.0, 3.0, 4.0]);
 }
 
 /// 每個片段結束的時刻。
-fn ends(window: &Window) -> Vec<f64> {
+pub(super) fn ends(window: &Window) -> Vec<f64> {
     let plan = window.state().document().plan();
     plan.score.spans.iter().map(|span| (span.end * 100.0).round() / 100.0).collect()
 }
 
-fn holds(window: &Window) -> Vec<u32> {
+pub(super) fn holds(window: &Window) -> Vec<u32> {
     window.state().document().items.iter().map(|item| item.shot.hold).collect()
 }
 
@@ -50,7 +51,7 @@ fn close(a: f64, b: f64) -> bool {
 }
 
 /// 按住某個按鍵拖曳。
-fn drag_with(window: &mut Window, modifiers: Modifiers, from: Pos2, to: Pos2) {
+pub(super) fn drag_with(window: &mut Window, modifiers: Modifiers, from: Pos2, to: Pos2) {
     window.event(Event::ModifiersChanged(modifiers));
     drag(window, from, to);
     window.event(Event::ModifiersChanged(Modifiers::NONE));
@@ -66,7 +67,7 @@ fn a_fixed_rhythm_makes_every_main_clip_equally_long() {
         // 一段設了拍數、一段自訂秒數、一段是影片。
         let items = &mut window.state_mut().document_mut().items;
         (items[0].shot.hold, items[1].shot.seconds) = (5, Some(0.3));
-        items[2].shot.footage = Some(Footage { start: 0.0, length: 3.0, volume: 0.0 });
+        items[2].shot.footage = Some(Footage::new(3.0));
     }
     window.get_by_label("音樂").click();
     settle(&mut window);

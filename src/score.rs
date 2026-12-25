@@ -26,6 +26,10 @@ pub struct Score {
     /// 第一個片段從第幾個拍點開始數，也就是「略過前幾拍」。
     pub first: usize,
     pub notice: Option<String>,
+    /// 看到 notice 之後可以怎麼調整。音樂太短和太長時的建議剛好相反。
+    pub advice: &'static str,
+    /// 音樂有節拍可以跟；沒有就只能照固定的秒數排。
+    pub follows: bool,
 }
 
 impl Score {
@@ -262,7 +266,7 @@ impl Setup {
     pub fn arrange(&self, shots: &[&Shot], rhythm: Option<&Rhythm>) -> Result<Score, String> {
         if shots.is_empty() {
             let beats = rhythm.map_or(Vec::new(), |rhythm| rhythm.beats.clone());
-            return Ok(Score { beats, ..Score::default() });
+            return Ok(Score { beats, follows: rhythm.is_some(), ..Score::default() });
         }
         let base = self.beats_per_photo.max(1);
         let step = self.step / f64::from(base);
@@ -312,7 +316,15 @@ impl Setup {
         if !rest.is_empty() {
             notice = Some(format!("音樂不夠長：放得下 {placed} 段，後面 {} 段不會輸出", rest.len()));
         }
-        Ok(Score { spans, rest, beats, first, notice })
+        let longer = rest.is_empty() && rhythm.is_some_and(|rhythm| rhythm.end > total + SHORTEST);
+        let advice = match () {
+            _ if notice.is_none() => "",
+            _ if longer => "把音樂剪短、多放幾張、調長「每張」的秒數，或勾選「最後一張撐到結尾」就會一起結束",
+            _ if self.uniform => "把音樂拉長、減少片段或縮短「每張」的秒數就會全部放進去",
+            _ if self.fit => "把音樂拉長或減少片段就會全部放進去",
+            _ => "把音樂拉長、減少片段、調小「每張幾拍」或勾選「鋪滿整首」就會全部放進去",
+        };
+        Ok(Score { spans, rest, beats, first, notice, advice, follows: rhythm.is_some() })
     }
 
     /// 排不出來的時候（例如略過太多拍），照一般的長度一個接一個，只給時間軸畫出來看。
@@ -323,7 +335,7 @@ impl Setup {
             Some(rhythm) => (usual(&rhythm.beats), rhythm.beats.clone()),
             None => (self.step / f64::from(base), Vec::new()),
         };
-        Score { rest: queue(&slots, beat, 0.0, None), beats, ..Score::default() }
+        Score { rest: queue(&slots, beat, 0.0, None), beats, follows: rhythm.is_some(), ..Score::default() }
     }
 }
 
@@ -348,7 +360,7 @@ mod tests {
     }
 
     fn video(seconds: f64) -> Shot {
-        Shot { footage: Some(Footage { start: 1.0, length: 1.0 + seconds, volume: 0.0 }), ..Shot::new("a.mp4".into()) }
+        Shot { footage: Some(Footage { start: 1.0, ..Footage::new(1.0 + seconds) }), ..Shot::new("a.mp4".into()) }
     }
 
     fn arrange(setup: &Setup, shots: &[Shot], sounds: &[Sound]) -> Score {
@@ -432,6 +444,28 @@ mod tests {
         let quiet = Sound { leads: false, ..song(0.0, 3.0) };
         assert_eq!(arrange(&setup, &[photo(0), video(2.5), photo(2)], &[unknown, quiet]), score);
         assert_eq!(arrange(&setup, &[], &[]).total(), 0.0);
+    }
+
+    #[test]
+    fn the_advice_matches_what_is_wrong() {
+        let photos = |count| vec![photo(0); count];
+        let fixed = Setup { uniform: true, step: 1.0, ..plain() };
+        // 音樂比較長：不能再叫人把它拉長。
+        let score = arrange(&fixed, &photos(3), &[song(0.0, 10.0)]);
+        assert!(score.notice.is_some() && score.rest.is_empty() && score.follows);
+        assert!(score.advice.contains("音樂剪短") && !score.advice.contains("拉長"), "{}", score.advice);
+        // 音樂比較短：有的整張放不下，有的只是最後一張被截短。
+        for count in [4, 5] {
+            let score = arrange(&fixed, &photos(count), &[song(0.0, 3.5)]);
+            assert!(score.notice.is_some() && score.advice.contains("音樂拉長"), "{count} 張：{}", score.advice);
+        }
+        let score = arrange(&plain(), &photos(20), &[song(0.0, 3.0)]);
+        assert!(score.advice.contains("調小「每張幾拍」"));
+        let score = arrange(&Setup { fit: true, ..plain() }, &photos(20), &[song(0.0, 3.0)]);
+        assert!(score.advice.contains("音樂拉長") && !score.advice.contains("鋪滿"), "已經鋪滿了");
+        // 剛好的時候沒有話要說；沒有音樂就沒有拍子可以跟。
+        assert_eq!(arrange(&plain(), &photos(3), &[song(0.0, 3.0)]).advice, "");
+        assert!(!arrange(&plain(), &photos(3), &[]).follows);
     }
 
     #[test]

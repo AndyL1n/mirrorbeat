@@ -272,13 +272,13 @@ impl App {
         self.beat_icon(ui);
     }
 
-    /// 跟著拍子彈起再衰減的音波，旁邊是主要音樂的速度。沒在播放時以較小的灰色幅度示意，暫停就停在原地。
+    /// 跟著拍子彈起再衰減的音波，旁邊是播放頭這裡的音樂的速度。沒在播放時以較小的灰色幅度示意，暫停就停在原地。
     fn beat_icon(&mut self, ui: &mut Ui) {
         const BARS: [f32; 6] = [0.40, 0.72, 1.0, 0.80, 0.55, 0.34];
-        let Some(song) = self.document.main_song().map(|song| song.sound.clone()) else {
+        let Some(song) = self.document.song_at(self.player.position()) else {
             return;
         };
-        let hint = self.studio.tempo(&song.path).unwrap_or(song.bpm_hint);
+        let (hint, song) = (self.wanted_tempo(song), song.sound.clone());
         let Some(bpm) = song.pulse.as_ref().map(|pulse| if hint > 0.0 { hint } else { pulse.bpm }) else {
             if self.studio.is_analysing(&song.path) {
                 ui.weak("分析拍點中…");
@@ -583,10 +583,13 @@ impl App {
                         self.show_library(true);
                     }
                 }
-                Lane::Main if self.document.items.iter().any(|item| own_sound(&item.media)) => {
-                    let loud = self.document.items.iter().any(|item| is_loud(item.shot.footage));
+                // 不輸出的影片聽不到，不能讓喇叭看起來是開著的。
+                Lane::Main if self.document.active().any(|item| own_sound(&item.media)) => {
+                    let mut items: Vec<_> =
+                        self.document.items.iter_mut().filter(|item| !item.shot.skip && own_sound(&item.media)).collect();
+                    let loud = items.iter().any(|item| is_loud(item.shot.footage));
                     if mute_button(ui, corner, "main-sound", !loud, "主畫面影片的原聲") {
-                        self.document.items.iter_mut().for_each(|item| set_loud(&mut item.shot.footage, !loud));
+                        items.iter_mut().for_each(|item| set_loud(&mut item.shot.footage, !loud));
                     }
                 }
                 Lane::Cover(track) if !row.empty => {
@@ -613,12 +616,15 @@ impl App {
 }
 
 fn is_loud(footage: Option<mirrorbeat::project::Footage>) -> bool {
-    footage.is_some_and(|footage| footage.volume > 0.0)
+    footage.is_some_and(|footage| footage.loudness() > 0.0)
 }
 
 fn set_loud(footage: &mut Option<mirrorbeat::project::Footage>, loud: bool) {
     if let Some(footage) = footage {
-        footage.volume = if loud { 1.0 } else { 0.0 };
+        footage.mute = !loud;
+        if loud && footage.volume <= 0.0 {
+            footage.volume = 1.0; // 音量是 0 的話，打開了還是聽不到。
+        }
     }
 }
 

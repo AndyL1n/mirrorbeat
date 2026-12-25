@@ -427,20 +427,20 @@ fn undo_works_while_typing_in_a_field() {
     fill(&mut window, &folder.0, 2);
     window.get_by_role_and_label(Role::Tab, "音樂").click();
     window.run_steps(2);
-    window.get_by_role_and_label(Role::SpinButton, "每張幾拍").click();
+    window.get_by_role_and_label(Role::SpinButton, "每張").click();
     window.run_steps(3);
     window.key_press_modifiers(Modifiers::COMMAND, Key::A);
     window.event(Event::Text("6".into()));
     window.run_steps(2);
     window.key_press(Key::Enter);
     settle(&mut window);
-    assert_eq!(window.state().document().setup.beats_per_photo, 6);
-    window.get_by_role_and_label(Role::SpinButton, "每張幾拍").click();
+    assert_eq!(window.state().document().setup.step, 6.0);
+    window.get_by_role_and_label(Role::SpinButton, "每張").click();
     window.run_steps(3);
     press(&mut window, Key::Z);
-    assert_eq!(window.state().document().setup.beats_per_photo, 2);
+    assert_eq!(window.state().document().setup.step, 0.5);
     settle(&mut window);
-    assert_eq!(window.state().document().setup.beats_per_photo, 2);
+    assert_eq!(window.state().document().setup.step, 0.5);
     // 打字時的 Delete 與方向鍵不會動到照片。
     window.key_press(Key::Delete);
     window.key_press(Key::ArrowDown);
@@ -565,7 +565,7 @@ fn text_positions_can_be_typed() {
     assert_eq!(titles(&window)[0].text, "第一行");
     shot(&mut window, "texts");
     assert!(window.query_by_label_contains("有 2 段沒有相機寫入的拍攝時間").is_some());
-    for (name, text) in [("X", "25"), ("顯示", "7.5 秒")] {
+    for (name, text) in [("X", "25"), ("顯示時間", "7.5 秒")] {
         let at = window.get_all_by_role_and_label(Role::SpinButton, name).next().unwrap().rect().center();
         window.hover_at(at);
         window.drag_at(at);

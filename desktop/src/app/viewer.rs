@@ -2,7 +2,7 @@
 //!
 //! 停著的時候右邊是沒有效果的畫面，方便調整位置；播放或拉動播放頭時和輸出的一模一樣。
 
-use super::{layout, wheel, App, Pick};
+use super::{inspector::Tab, layout, wheel, App, Pick};
 use crate::{
     frames::{self, Frames, View, Want},
     model::{Cover, Item, Media},
@@ -154,6 +154,11 @@ fn hint(ui: &Ui, area: Rect, text: &str) {
 pub(super) fn percent(scale: f64) -> String {
     let note = if (scale - 1.0).abs() < 1e-3 { "（原始像素）" } else { "" };
     format!("此張 {:.0}%{note}", scale * 100.0)
+}
+
+/// 比原圖小就會損失細節；放大或剛好 100% 都不用提醒。
+pub(super) fn is_reduced(scale: f64) -> bool {
+    scale < 0.999
 }
 
 /// 子畫面在螢幕上的位置；shown 是整個成品畫面。
@@ -754,11 +759,18 @@ impl App {
         if response.clicked() || response.drag_started() {
             if let Some(origin) = ui.input(|input| input.pointer.press_origin().or(input.pointer.interact_pos())) {
                 let grab = find(origin);
+                let before = self.pick;
                 self.pick = match grab {
                     Some(Grab::Cover(id, _) | Grab::CoverSize(id)) => Some(Pick::Layer(id)),
                     Some(Grab::Text(Kind::Title(index), _)) => Some(Pick::Title(index)),
                     _ => None,
                 };
+                if self.pick.is_some() || self.pick != before {
+                    self.follow_pick(); // 本來就沒有選取時不換頁，才能一邊調主體一邊看「畫面」分頁。
+                }
+                if matches!(grab, Some(Grab::Text(Kind::Date, _))) {
+                    self.tab = Tab::Text;
+                }
                 self.viewer.grab = grab.filter(|_| response.drag_started());
             }
         }
@@ -920,8 +932,7 @@ impl App {
         let space = if shown.width() > 260.0 { "　" } else { "\n" }; // 直式的預覽放不下一整行。
         let place = format!("{width}×{height}{space}圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px");
         let below = caption(painter, shown.min, place, Color32::from_white_alpha(200));
-        let enlarged = radius > native * 1.001;
-        let color = if enlarged { Color32::from_rgb(255, 179, 0) } else { Color32::from_rgb(139, 195, 74) };
+        let color = if is_reduced(radius / native) { theme::WARN } else { Color32::from_rgb(139, 195, 74) };
         caption(painter, below, percent(radius / native), color);
     }
 }
