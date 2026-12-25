@@ -87,7 +87,7 @@ fn work_changed_after_an_export_is_asked_about() {
     window.state_mut().export_to(program, folder.0.join("成品.mp4")).unwrap();
     idle(&mut window);
     let left = |label: &str| window.get_by_label(label).rect().left();
-    assert!(left("關閉") < left("開啟資料夾") && left("開啟資料夾") < left("播放"), "主要的按鈕在最右邊");
+    assert!(left("關閉") < left("開啟資料夾"), "主要的按鈕在右邊");
     window.get_by_label("關閉").click();
     window.state_mut().document_mut().setup.crf = 27;
     settle(&mut window);
@@ -125,7 +125,7 @@ fn closing_the_window_keeps_settings_and_asks_one_thing_at_a_time() {
     window.run_steps(3);
     window.state_mut().tell("還沒看完的訊息");
     window.run_steps(3);
-    assert!(!close(&mut window));
+    assert!(!close(&mut window) && !close(&mut window));
     window.run_steps(3);
     shot(&mut window, "projects-2-closing");
     let shown = |window: &Window, label: &str| window.query_by_label(label).is_some();

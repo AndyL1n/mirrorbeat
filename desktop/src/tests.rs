@@ -571,6 +571,7 @@ fn clears_only_what_nobody_uses() {
         *window.state_mut().document_mut() = Document { songs: vec![Song::new(sound, None)], ..Default::default() };
         settle(&mut window);
     }
+    window.set_size(vec2(1440.0, 1200.0)); // 「暫存與快取」在最下面，不必捲動就要看得到。
     window.get_by_label("設定").click();
     window.run_steps(2);
     let text = "可以清除 3 份，共 6.0 MB";

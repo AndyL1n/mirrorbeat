@@ -119,7 +119,7 @@ impl App {
             None => {
                 // 詢問時別的對話框都先收起來，聲音也停下來。
                 self.storage.asking = Some(next);
-                self.storage.held = self.notice.take();
+                self.storage.held = self.notice.take().or(self.storage.held.take()); // 可能又按了一次關閉。
                 if let Some(trim) = &mut self.trim {
                     trim.stop();
                 }

@@ -291,7 +291,7 @@ impl App {
                 ui.monospace(format!("圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px"));
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.button("重新偵測這個").clicked() {
+                if ui.button("重新偵測這個片段").clicked() {
                     self.detect_again(&BTreeSet::from([self.current]));
                 }
                 let pick = ui.toggle_value(&mut self.viewer.picking, "點選主體位置");
