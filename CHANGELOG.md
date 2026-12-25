@@ -7,12 +7,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### English
 
+**New**
+
+- Gate desktop-only Rust modules, dependencies, binary, and CLI/desktop tests behind the default `desktop` feature so the pure algorithm core builds without image, font, or media-decoding crates under `--no-default-features --lib`.
+- Add the opt-in `ffi` feature with a panic-safe C ABI (`src/ffi.rs`, `ffi/include/mirrorbeat_core.h`) and a Swift wrapper (`ffi/swift/MirrorBeatCore.swift`) for native mobile apps.
+
 **Changed**
 
 - A yellow line at the top of the list on the left or of the timeline shows where the arrow keys, `Home`, `End`, `Ctrl+A` and
   `Delete` go.
 - When the photos are listed in one column, `←` and `→` move the playhead. They did nothing before.
 - `Home` and `End` go to the first and the last entry of the music library.
+- Imported music is always added to the timeline as another song: from a file, by dropping, from YouTube, and with a double-click,
+  `Enter` or "new clip" in the music library. It used to replace the main song without asking and take over its volume and fade.
+  The first song starts at the beginning, later ones at the playhead.
+- "More → Replace the main song…" in the music library replaces it after a confirmation.
+- Several songs dropped at once are placed one after the other. They used to go only into the library.
+- A click outside the window for choosing a clip closes it, like `Esc`.
+- Every song on the timeline has its own switch for fading in and out. The seconds are kept while it is off. This raises the
+  project format to version 6: older projects open as before, but MirrorBeat 2.0 cannot open projects saved by this version.
 - Paused, stepping frame by frame and after dragging the playhead, the preview shows the effects and the transition of that
   moment. If the last picture of the video before is not ready, there is no transition and a note says so.
 - The preview says when a clip is set not to be exported, when the music is too short for it, and when the playhead is after
@@ -39,6 +52,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Every press of `S`, `Delete`, `T` or `F4` is its own undo step. Fast presses used to be undone together.
 - Undo names the latest edit immediately, and splitting a title, picture-in-picture or song is no longer called adding one.
 - `Enter` and `Esc` answer only the dialog on top, not also the question about unsaved work or the backup below it.
+- Music chosen with "add music files…" while FFmpeg is missing is added after the installation. It used to be forgotten.
+- Library music with known beats can be used without FFmpeg.
+- Choosing another part of the same song keeps the length of the photos that was typed in for a fixed rhythm.
+- In the window for choosing a clip:
+  - The length needed for all photos follows the tempo of the song being chosen, not of the song already on the timeline.
+  - A song that is too short for all photos can no longer be locked, which used to leave nothing that could be moved.
+  - While the length is fixed, the start and the end fields move the whole part, as `I` and `O` do. They used to switch it off.
+  - A start behind the end no longer moves both ends.
+  - A click on the waveform while listening to the chosen part no longer switches to listening to the whole song.
+  - The two buttons for listening do the same as `Space` and `Shift+Space`.
+  - The explanation above the waveform tells what the mouse does right now.
+- A BPM that was entered for a song stays when another part of it is chosen.
+- After a project is opened again, its music is recognized in the music library. MirrorBeat no longer offers to add songs that
+  are already there, and "choose the clip again" can overwrite the original clip.
+- Saving the same part of a song under another name adds a clip. It used to rename the existing one, even with "overwrite the
+  original clip" switched off.
 - `Enter` after typing the start or the end of a clip confirms the number. It used to accept the clip and close the window.
 - With only music and picture-in-picture videos, a click on the preview pauses playback and the videos play smoothly.
 - The circle of the subject can no longer be moved while it is hidden, and its centre stays inside the picture. `Alt` also turns
@@ -63,11 +92,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### 繁體中文
 
+**新增**
+
+- 將 Rust 桌面限定模組、依賴套件、執行檔與桌面／CLI 測試改由預設啟用的 `desktop` feature 控制，讓純演算法核心可在 `--no-default-features --lib` 下不帶入影像、字型與影音解碼套件編譯。
+- 新增選用的 `ffi` feature，提供會攔截 panic 的 C ABI（`src/ffi.rs`、`ffi/include/mirrorbeat_core.h`）與 Swift 封裝（`ffi/swift/MirrorBeatCore.swift`），供原生行動端 App 呼叫純演算法核心。
+
 **變更**
 
 - 左側清單或時間軸的上緣會有一條黃線，標出方向鍵、`Home`、`End`、`Ctrl+A` 和 `Delete` 現在用在哪一邊。
 - 照片排成一欄時，`←` `→` 會移動播放頭，以前按了沒有反應。
 - `Home` 與 `End` 可以跳到音樂素材庫的第一項與最後一項。
+- 匯入的音樂一律在時間軸上新增一段，不論是選擇檔案、拖進視窗、從 YouTube，或在音樂素材庫雙擊、按 `Enter`、按「新增片段…」。
+  以前會直接換掉主音樂，還沿用它的音量與淡化。第一首從頭放，之後的從播放頭開始。
+- 要換掉主音樂，在音樂素材庫按「更多 → 替換主音樂…」，確認後才會換。
+- 一次拖進好幾首時，會一首接著一首放上時間軸，以前只存進素材庫。
+- 選取音樂片段時，點視窗外面就會關閉，和按 `Esc` 一樣。
+- 時間軸上的每段音樂都有自己的淡入淡出開關，關閉時秒數會留著。專案格式因此升到第 6 版：舊專案照常開啟，
+  但這一版存的專案不能用 MirrorBeat 2.0 開啟。
 - 暫停、逐格和放開播放頭之後，預覽也會顯示那一刻的效果與轉場。前一段影片的最後一格還沒準備好時不加轉場，並在預覽上註明。
 - 片段設為不輸出、音樂不夠長，或播放頭在影片結束之後時，預覽會標示出來，也不會再疊上不相干的標題和子畫面。
 - 預覽上有按鈕可以直接收起或展開原圖。
@@ -88,6 +129,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 每按一次 `S`、`Delete`、`T` 或 `F4` 都是獨立的一步。以前按得快會一起被復原。
 - 復原會立刻顯示最新一步的名稱；分割標題、子畫面或音樂不會再顯示成「加入」。
 - `Enter` 與 `Esc` 只回答最上面的對話框，不會連底下的「尚未儲存」或「還原上次的內容」一起回答。
+- 還沒有 FFmpeg 時，用「加入音樂檔…」選好的檔案會在裝好之後接著加入，以前會不見。
+- 已經知道拍點的素材庫音樂，沒有 FFmpeg 也能使用。
+- 固定節奏時自己輸入的每張秒數，不會因為同一首歌換了段落就被改掉。
+- 選取音樂片段的視窗：
+  - 放完所有照片需要的長度，照正在選的這首歌的速度計算，不再用時間軸上原本那一首的。
+  - 整首都不夠放完照片時不能固定長度，以前會鎖成整首而且動不了。
+  - 固定長度時，修改起點或終點會移動整段，和 `I`、`O` 一樣，以前會悄悄取消固定。
+  - 起點超過終點時，不會再兩端一起跳走。
+  - 試聽選取的這段時點波形，不會再變成試聽全曲。
+  - 兩個試聽按鈕和空白鍵、`Shift`＋空白鍵的作用完全相同。
+  - 波形上方的說明會寫出現在用滑鼠會怎麼樣。
+- 同一首歌換了段落之後，指定過的 BPM 會留著。
+- 重新開啟專案後，認得出已經在音樂素材庫裡的音樂：不會再一直顯示「收藏目前專案的音樂」，「重新選取片段…」也能覆蓋原本的片段。
+- 用別的名稱存同一段音樂會多一個片段。以前就算取消勾選「覆蓋原本的片段」，也會改掉原本的名稱。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
 - 只有音樂和子畫面影片時，點預覽可以暫停，影片也會順暢播放。
 - 主體的圓沒有顯示時不會再被拖動或縮放，圓心也不會跑出畫面。按住 `Alt` 時不再吸住原始大小。

@@ -15,7 +15,9 @@ the beat of a song. It is written in Rust and meant to be used by the public.
   reference for `python/tests/test_rust_*.py`, so do not change what it produces.
 - [`scripts/`](scripts) packages the program and generates the license list, the icon and the pictures.
 - Keep the root folder tidy: only files that have to be there. Everything else goes into a folder.
-- macOS is paused since 2026-12-24. Do not work on it until the maintainer asks for it.
+- The macOS desktop build is paused since 2026-12-24; do not work on it until the maintainer asks for it.
+  The iOS core (`ffi` feature and C ABI in [`src/ffi.rs`](src/ffi.rs) and [`ffi/`](ffi)) is active and may
+  continue to be developed.
 
 ## 1. Communication
 

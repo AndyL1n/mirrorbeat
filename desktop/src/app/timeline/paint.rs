@@ -505,7 +505,7 @@ impl App {
         match self.studio.peaks(&sound.path) {
             Some(peaks) => {
                 let source = |time: f64| sound.range.0 + time - sound.at;
-                let (at, fade, length) = (sound.at, sound.fade, sound.seconds());
+                let (at, fade, length) = (sound.at, sound.fading(), sound.seconds());
                 let gain = |time: f64| sound.volume * mirrorbeat::audio::fade_gain(time - at, fade, length);
                 paint_wave(&painter, wave, scale, peaks, source, gain, theme::WAVE);
             }
@@ -519,7 +519,7 @@ impl App {
             self.paint_beats(&painter, area.bottom() - 6.0..=area.bottom() - 1.0, scale, &sound.beats());
         }
         // 淡入與淡出的斜邊。加起來比整段長時會等比縮短，和播放、輸出一樣。
-        let fade = mirrorbeat::audio::fade_lengths(sound.fade, sound.seconds());
+        let fade = mirrorbeat::audio::fade_lengths(sound.fading(), sound.seconds());
         let shade = Color32::from_black_alpha(130);
         let x = |time: f64| scale.x(time).clamp(area.left(), area.right());
         let (fade_in, fade_out) = (x(sound.at + fade.0), x(sound.end() - fade.1));

@@ -29,7 +29,7 @@ use self::{
 use crate::{
     film::Films,
     icons::{self, Icon},
-    model::{Document, History, Item, Media, Plan, Song},
+    model::{Document, History, Item, Media, Plan},
     player::Monitor,
     settings::Settings,
     tasks::{self, Message, Outbox, Picked},
@@ -42,7 +42,7 @@ use mirrorbeat::{
     audio,
     encoders::{Encoder, Report},
     photo::{self, is_photo, TimeSource},
-    project::{Footage, Shot},
+    project::{Footage, Shot, Sound},
     video::{self, is_video},
 };
 use std::{
@@ -293,7 +293,8 @@ impl App {
                     self.busy = None;
                     let editing = track.source.editing.as_ref().map(|editing| &*editing.clip);
                     self.shelf.select(track.source.track.as_deref(), editing);
-                    self.trim = Some(Trim::new(track, self.document.photo_ends()));
+                    let ends = self.document.photo_ends(track.bpm, track.source.target);
+                    self.trim = Some(Trim::new(track, ends));
                 }
                 Message::Picked(picked) => self.use_picked(*picked),
                 Message::Library(event) => self.library_event(event),
@@ -329,7 +330,9 @@ impl App {
                 Message::Failed(error) => {
                     let title = self.busy.take().map_or("失敗", |busy| busy.title);
                     self.storage.next = None;
-                    self.shelf.waiting.clear();
+                    if !self.setup.is_asking() {
+                        self.shelf.waiting.clear(); // 取消安裝會再問一次，等著匯入的音樂要留著。
+                    }
                     if error == mirrorbeat::CANCELLED {
                         self.say(format!("已取消：{title}"));
                     } else {
@@ -410,51 +413,50 @@ impl App {
         }
     }
 
-    /// 選好的一段音樂放上音樂軌：換掉指定的那一段，或是主要的音樂。
+    /// 選好的一段音樂放上音樂軌：重新選取的換掉原本那一段，其他的都是新增。
     fn use_picked(&mut self, picked: Picked) {
         self.busy = None;
         let Picked { target, sound, library } = picked;
         if let Some((track, clip)) = &library {
             self.shelf.select(Some(track), Some(clip));
         }
-        let target = target.or_else(|| self.document.main_song().map(|song| song.id));
-        let text = match &sound.pulse {
-            Some(pulse) => format!("拍點分析完成：{:.1} BPM，{} 個拍點", pulse.bpm, pulse.beats.len()),
-            None => format!("已加到時間軸：{}", sound.title),
+        match target {
+            Some(target) => self.change_song(target, sound, library, true),
+            None => self.add_song(sound, library, self.next_start(), 0),
+        }
+    }
+
+    /// 時間軸上的一段換成別的內容，位置、音量與淡化留著。same 是同一首歌只換了段落。
+    fn change_song(&mut self, id: u64, sound: Sound, library: Option<(String, String)>, same: bool) {
+        let bpm = self.document.bpm();
+        let Some(song) = self.document.song_mut(id) else {
+            return;
         };
-        let old = target.and_then(|target| self.document.song_mut(target));
-        let id = if let Some(song) = old {
-            // 位置、音量與淡化留著，只換內容。
-            let kept = song.sound.clone();
-            let leads = sound.leads && (kept.leads || kept.path != sound.path);
-            song.sound = mirrorbeat::project::Sound {
-                at: kept.at,
-                track: kept.track,
-                volume: kept.volume,
-                mute: kept.mute,
-                fade: kept.fade,
-                leads,
-                ..sound
-            };
-            song.library = library;
-            song.id
-        } else {
-            let song = Song::new(sound, library);
-            let id = song.id;
-            self.document.songs.push(song);
-            id
+        let kept = song.sound.clone();
+        song.sound = Sound {
+            at: kept.at,
+            track: kept.track,
+            volume: kept.volume,
+            mute: kept.mute,
+            fade_on: kept.fade_on,
+            fade: kept.fade,
+            // 換了一首歌，照片要不要跟著它就重新決定。
+            leads: sound.leads && (kept.leads || !same),
+            ..sound
         };
-        if let Some(sound) = self.document.song(id).map(|song| song.sound.clone()) {
-            // 換成比較長的一段時，同一軌後面的音樂可能就擋住了。
-            let track = self.document.free_music_track(sound.track, (sound.at, sound.end()), Some(id));
-            if let Some(song) = self.document.song_mut(id) {
-                song.sound.track = track;
-            }
+        song.library = library;
+        let sound = song.sound.clone();
+        // 換成比較長的一段時，同一軌後面的音樂可能就擋住了。
+        let track = self.document.free_music_track(sound.track, (sound.at, sound.end()), Some(id));
+        if let Some(song) = self.document.song_mut(id) {
+            song.sound.track = track;
         }
         self.pick = Some(Pick::Sound(id));
         self.tab = Tab::Music;
-        self.document.sync_step();
-        self.say(text);
+        if self.document.bpm() != bpm {
+            self.document.sync_step(); // 速度沒變的話，自己輸入的每張秒數要留著。
+        }
+        self.say(format!("時間軸上的音樂換成：{} [{} → {}]", sound.title, clock(sound.range.0), clock(sound.range.1)));
     }
 
     // ------------------------------------------------------------ 動作
@@ -726,6 +728,7 @@ impl App {
             }
         }
         self.remove_dialog();
+        self.replace_dialog();
         self.leave_dialog(frame);
         self.recovery_dialog();
         self.youtube_dialog();
@@ -899,6 +902,7 @@ impl eframe::App for App {
             || self.storage.asking.is_some()
             || self.recovery.is_asking()
             || self.shelf.asking.is_some()
+            || self.shelf.replacing.is_some()
             || self.youtube.open
             || self.setup.is_asking()
             || self.show_settings

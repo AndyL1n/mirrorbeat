@@ -317,7 +317,7 @@ fn music_with_covers_only_can_be_paused_on_the_preview() {
     window.state_mut().open_files(vec![tune(&folder.0, "歌", 6, 880.0)]);
     wait(&mut window, "波形", App::is_trimming);
     settle(&mut window);
-    window.get_by_label("使用這段").click();
+    window.get_by_label("加到時間軸").click();
     wait(&mut window, "可以播放", |app| !app.is_busy() && app.is_playable());
     settle(&mut window);
     window.key_press(Key::Space);

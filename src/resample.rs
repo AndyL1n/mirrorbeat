@@ -91,6 +91,7 @@ pub(crate) fn resize(
 }
 
 /// 縮小到 scale 倍。尺寸取整，但取樣位置維持確切的倍率，座標換算回原圖才不會有誤差。
+#[cfg(feature = "desktop")]
 pub(crate) fn reduce(
     source: &[u8],
     from: Size,

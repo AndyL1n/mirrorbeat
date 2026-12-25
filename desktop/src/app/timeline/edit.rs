@@ -362,14 +362,17 @@ impl App {
                 let Clip::Sound(id) = gesture.clip else {
                     return None;
                 };
+                // 把手畫在實際淡化的位置；原本關閉的話就從 0 開始，不會連另一邊留著的秒數一起打開。
                 // 淡入和淡出不能重疊，碰到對方就停。
-                let (fade_in, fade_out) = fade_lengths(gesture.before.song(id)?.sound.fade, old.length);
+                let (fade_in, fade_out) = fade_lengths(gesture.before.song(id)?.sound.fading(), old.length);
+                let sound = &mut self.document.song_mut(id)?.sound;
                 let most = |other: f64| (old.length - other).clamp(0.0, 60.0);
-                self.document.song_mut(id)?.sound.fade = if gesture.part == Part::FadeIn {
+                sound.fade = if gesture.part == Part::FadeIn {
                     ((fade_in + shift).max(0.0).min(most(fade_out)), fade_out)
                 } else {
                     (fade_in, (fade_out - shift).max(0.0).min(most(fade_in)))
                 };
+                sound.fade_on = sound.fade != (0.0, 0.0);
                 return Some(());
             }
         };

@@ -287,7 +287,8 @@ fn fades_fit_the_music_that_is_left() {
     let folder = Folder::new("short_fades");
     let mut window = window(&folder);
     fill(&mut window, &folder, 0);
-    window.state_mut().document_mut().songs[0].sound.fade = (3.0, 3.0);
+    let sound = &mut window.state_mut().document_mut().songs[0].sound;
+    (sound.fade_on, sound.fade) = (true, (3.0, 3.0));
     settle(&mut window);
     let fade = |window: &Window, index: usize| window.state().document().songs[index].sound.fade;
     click(&mut window, "音樂", 4.0);

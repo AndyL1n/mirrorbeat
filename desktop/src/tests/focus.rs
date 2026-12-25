@@ -33,7 +33,7 @@ fn stock(folder: &Folder) -> Window {
     window.state_mut().open_files((0..3).map(|index| photo(&folder.0, index)).collect());
     wait(&mut window, "照片", |app| !app.is_busy());
     let songs = [("主題曲", 880.0), ("間奏", 660.0)].map(|(name, pitch)| tune(&folder.0, name, 12, pitch));
-    window.state_mut().open_files(songs.into());
+    window.state_mut().store_music(songs.into());
     wait(&mut window, "加入多首", |app| !app.is_busy());
     settle(&mut window);
     window
@@ -422,7 +422,7 @@ fn keys_in_the_trim_window_respect_its_fields() {
     assert!(window.state().is_trimming(), "數字欄的 Enter 關掉了視窗");
     assert_eq!(window.state().trim().range, (2.0, 12.0));
 
-    // 不在欄位裡的時候，Enter 就是使用這段。
+    // 不在欄位裡的時候，Enter 就是按下「加到時間軸」。
     key(&mut window, Key::Enter);
     wait(&mut window, "拍點", |app| !app.is_busy());
     assert!(!window.state().is_trimming() && window.state().document().songs[0].sound.range == (2.0, 12.0));
