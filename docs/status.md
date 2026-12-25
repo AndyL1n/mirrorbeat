@@ -22,7 +22,7 @@ MirrorBeat 從 2.0.0 起全部以 Rust 寫成。要接手開發，先看 README 
 
 - 在[乾淨的 Windows 11](building.md#在乾淨的-windows-11-驗收) 與 Windows 10 上執行。
 - 真正的播放與拖曳手感、多個不同縮放比例的螢幕。
-- 從 YouTube 實際匯入一支影片，[作法見打包說明](building.md#影音元件的下載位置)。[自動測試](../tests/youtube.rs)使用假的 yt-dlp。
+- 從 YouTube 實際匯入：2.0.0 發行前在一台 Windows 11 上成功過一次。[自動測試](../tests/youtube.rs)使用假的 yt-dlp，所以每次發行前都要[再試一次](building.md#影音元件的下載位置)。
 - 在需要代理伺服器的網路上一鍵安裝。[安裝](../tests/tools.rs)與[操作](../desktop/src/tests/setup.rs)的測試使用本機的伺服器；
   在一台 Windows 11 上已經從官方網站裝好過三個元件，CI 每次也會真的下載 FFmpeg。
 - NVIDIA NVENC、AMD AMF 與 Intel Quick Sync。

@@ -267,8 +267,8 @@ impl Document {
             let rest = item.shot.footage.map(|footage| footage.rest());
             end += match (item.shot.seconds, rest) {
                 (Some(seconds), _) => seconds,
-                (None, Some(rest)) if hold == 0.0 => (rest / beat).floor().max(1.0) * beat,
-                _ => beat * if hold == 0.0 { base } else { hold },
+                (None, Some(rest)) if hold == 0.0 && !self.setup.uniform => (rest / beat).floor().max(1.0) * beat,
+                (None, rest) => (beat * if hold == 0.0 { base } else { hold }).min(rest.unwrap_or(f64::MAX)),
             };
             end
         };
@@ -280,6 +280,13 @@ impl Document {
         if let Some(bpm) = self.bpm() {
             let step = 60.0 / bpm * f64::from(self.setup.beats_per_photo);
             self.setup.step = ((step * 1000.0).round() / 1000.0).clamp(0.05, 10.0);
+        }
+    }
+
+    /// 主畫面的每個片段都改回同樣的長度，不留自己的拍數與秒數。
+    pub fn even_out(&mut self) {
+        for item in &mut self.items {
+            (item.shot.hold, item.shot.seconds) = (0, None);
         }
     }
 

@@ -13,6 +13,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - 將 Rust 桌面限定模組、依賴套件、執行檔與桌面／CLI 測試改由預設啟用的 `desktop` feature 控制，讓純演算法核心可在 `--no-default-features --lib` 下不帶入影像、字型與影音解碼套件編譯。
 
+## [2.0.1] - 2026-12-25
+
+### English
+
+**Fixed**
+
+- 「固定節奏」 now makes every clip on the main track equally long, videos included. Lengths that were set before no longer
+  stay different.
+
+### 繁體中文
+
+**修正**
+
+- 「固定節奏」現在會讓主畫面的每個片段等長，包括影片。先前調整過的長度不會再留著不一樣。
+
 ## [2.0.0] - 2026-12-25
 
 ### English

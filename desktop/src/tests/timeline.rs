@@ -7,7 +7,7 @@ use crate::{
 };
 use eframe::egui::{vec2, Event, Key, Modifiers, Pos2, Role};
 use egui_kittest::kittest::Queryable;
-use mirrorbeat::project::{Pulse, Sound};
+use mirrorbeat::project::{Footage, Pulse, Sound};
 
 /// 四張照片與 8 秒、120 BPM 的音樂；每張停 2 拍，也就是 1 秒。
 fn fill(window: &mut Window, folder: &Folder) {
@@ -55,6 +55,36 @@ fn drag_with(window: &mut Window, modifiers: Modifiers, from: Pos2, to: Pos2) {
     drag(window, from, to);
     window.event(Event::ModifiersChanged(Modifiers::NONE));
     window.run_steps(2);
+}
+
+#[test]
+fn a_fixed_rhythm_makes_every_main_clip_equally_long() {
+    let folder = Folder::new("uniform");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    {
+        // 一段設了拍數、一段自訂秒數、一段是影片。
+        let items = &mut window.state_mut().document_mut().items;
+        (items[0].shot.hold, items[1].shot.seconds) = (5, Some(0.3));
+        items[2].shot.footage = Some(Footage { start: 0.0, length: 3.0, volume: 0.0 });
+    }
+    window.get_by_label("音樂").click();
+    settle(&mut window);
+    assert_ne!(ends(&window), [1.0, 2.0, 3.0, 4.0]);
+    window.get_by_label("固定節奏（每張等長）").click();
+    settle(&mut window);
+    assert_eq!(ends(&window), [1.0, 2.0, 3.0, 4.0]);
+    assert!(window.query_by_label("全部改成等長").is_none());
+    shot(&mut window, "timeline-uniform");
+
+    // 之後仍然可以單獨調整，也可以一次改回來。
+    window.state_mut().document_mut().items[3].shot.hold = 4;
+    settle(&mut window);
+    assert_eq!(ends(&window), [1.0, 2.0, 3.0, 5.0]);
+    shot(&mut window, "timeline-uneven");
+    window.get_by_label("全部改成等長").click();
+    settle(&mut window);
+    assert_eq!(ends(&window), [1.0, 2.0, 3.0, 4.0]);
 }
 
 #[test]

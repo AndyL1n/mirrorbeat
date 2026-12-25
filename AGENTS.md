@@ -127,8 +127,7 @@ English
   [docs/building.md](docs/building.md). A single self-extracting file triggers antivirus heuristics and
   leaves files behind when it is killed.
 - The version number is written in one place: `[workspace.package]` in `Cargo.toml`.
-- Pushing a `v*` tag publishes a release (`.github/workflows/release.yml`). Do that only when the
-  maintainer asks for it. Third-party actions stay pinned to a commit hash.
+- Third-party actions in the workflows stay pinned to a commit hash.
 - Do not try to evade antivirus software. Remove the cause: unpacking, missing version information,
   missing signature, unused components.
 - Before handing over a change, run `cargo test --workspace --release --locked`,
@@ -151,3 +150,25 @@ English
 - The source and the package are MIT, so nothing that would put the package under the GPL or LGPL may be
   linked in. After changing a dependency, run `python scripts/licenses.py`: it updates
   `THIRD_PARTY_NOTICES.md` and stops at licenses nobody has checked yet.
+
+## 11. Changes and releases
+
+Follow these steps in this order. The commands are in [docs/building.md](docs/building.md#發行新版本).
+
+1. **Change:** start a branch from an up-to-date `main` for every feature or fix, and open a pull request.
+   Never commit to `main` directly. The pull request is tested and packaged by GitHub Actions.
+2. **Try:** give the maintainer the package from that run (artifact `MirrorBeat-windows-x64`), and say what
+   changed and what was not tested. Merge with a merge commit, and only when every check has passed.
+3. **Prepare:** raise the version in `Cargo.toml` and `Cargo.lock`, and move `Unreleased` in `CHANGELOG.md` to the new
+   version with today's date. This also goes through a pull request.
+4. **Publish:** push the tag `v<version>` on `main` **only after the maintainer has explicitly agreed to publish that
+   version**. Agreement to a change, a merge or an earlier version does not count. Merging never publishes.
+5. **Check:** wait for the Release workflow, then confirm that the release has the zip and its `.sha256` and that they match.
+
+- Versions: a fix raises the last number (2.0.**1**), a new feature the middle one (2.**1**.0), and a redesign or
+  incompatible change the first (**3**.0.0). A higher project file format alone is at least a new feature.
+- Published files come from GitHub Actions only. Never upload a local build: it contains the builder's user name and
+  cannot be traced to the source code.
+- Never move or reuse a published tag, and never replace its files. Fix a bad release with a new version.
+- Releases are not signed. Code signing is on hold since 2026-12-25; do not work on it until the maintainer asks for it.
+- Remove build caches, test leftovers and merged branches afterwards. Look before deleting.
