@@ -103,7 +103,7 @@ fn a_part_of_the_music_is_chosen_on_the_waveform() {
     window.set_size(vec2(860.0, 560.0));
     settle(&mut window);
     shot(&mut window, "trim-small");
-    let inside = window.get_by_label("使用這段").rect();
+    let inside = window.get_by_label("加到時間軸").rect();
     assert!(inside.right() <= 860.0 && inside.bottom() <= 560.0, "{inside:?}");
     window.set_size(vec2(1440.0, 900.0));
     settle(&mut window);
@@ -131,7 +131,7 @@ fn a_part_of_the_music_is_chosen_on_the_waveform() {
     key(&mut window, none, Key::Escape);
     assert!(!window.state().is_trimming() && window.state().document().songs.is_empty());
 
-    // Enter 等於按「使用這段」。
+    // Enter 等於按「加到時間軸」。
     window.state_mut().open_files(vec![song(&folder.0, 12)]);
     wait(&mut window, "波形", App::is_trimming);
     settle(&mut window);

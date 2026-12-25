@@ -323,7 +323,7 @@ fn songs_are_dropped_from_the_library_onto_tracks() {
     let folder = Folder::new("drop_music");
     let mut window = window(&folder);
     let songs = vec![tune(&folder.0, "主題曲", 12, 880.0), tune(&folder.0, "音效", 3, 440.0)];
-    window.state_mut().open_files(songs);
+    window.state_mut().store_music(songs);
     wait(&mut window, "加入多首", |app| !app.is_busy());
     window.state_mut().open_files((0..3).map(|index| photo(&folder.0, index)).collect());
     wait(&mut window, "照片", |app| !app.is_busy());

@@ -13,6 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `Delete` go.
 - When the photos are listed in one column, `←` and `→` move the playhead. They did nothing before.
 - `Home` and `End` go to the first and the last entry of the music library.
+- Imported music is always added to the timeline as another song: from a file, by dropping, from YouTube, and with a double-click,
+  `Enter` or "new clip" in the music library. It used to replace the main song without asking and take over its volume and fade.
+  The first song starts at the beginning, later ones at the playhead.
+- "More → Replace the main song…" in the music library replaces it after a confirmation.
+- Several songs dropped at once are placed one after the other. They used to go only into the library.
 - Every song on the timeline has its own switch for fading in and out. The seconds are kept while it is off. This raises the
   project format to version 6: older projects open as before, but MirrorBeat 2.0 cannot open projects saved by this version.
 
@@ -31,6 +36,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Every press of `S`, `Delete`, `T` or `F4` is its own undo step. Fast presses used to be undone together.
 - Undo names the latest edit immediately, and splitting a title, picture-in-picture or song is no longer called adding one.
 - `Enter` and `Esc` answer only the dialog on top, not also the question about unsaved work or the backup below it.
+- Music chosen with "add music files…" while FFmpeg is missing is added after the installation. It used to be forgotten.
+- Library music with known beats can be used without FFmpeg.
+- Choosing another part of the same song keeps the length of the photos that was typed in for a fixed rhythm.
 - After a project is opened again, its music is recognized in the music library. MirrorBeat no longer offers to add songs that
   are already there, and "choose the clip again" can overwrite the original clip.
 - Saving the same part of a song under another name adds a clip. It used to rename the existing one, even with "overwrite the
@@ -44,6 +52,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 左側清單或時間軸的上緣會有一條黃線，標出方向鍵、`Home`、`End`、`Ctrl+A` 和 `Delete` 現在用在哪一邊。
 - 照片排成一欄時，`←` `→` 會移動播放頭，以前按了沒有反應。
 - `Home` 與 `End` 可以跳到音樂素材庫的第一項與最後一項。
+- 匯入的音樂一律在時間軸上新增一段，不論是選擇檔案、拖進視窗、從 YouTube，或在音樂素材庫雙擊、按 `Enter`、按「新增片段…」。
+  以前會直接換掉主音樂，還沿用它的音量與淡化。第一首從頭放，之後的從播放頭開始。
+- 要換掉主音樂，在音樂素材庫按「更多 → 替換主音樂…」，確認後才會換。
+- 一次拖進好幾首時，會一首接著一首放上時間軸，以前只存進素材庫。
 - 時間軸上的每段音樂都有自己的淡入淡出開關，關閉時秒數會留著。專案格式因此升到第 6 版：舊專案照常開啟，
   但這一版存的專案不能用 MirrorBeat 2.0 開啟。
 
@@ -59,6 +71,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 每按一次 `S`、`Delete`、`T` 或 `F4` 都是獨立的一步。以前按得快會一起被復原。
 - 復原會立刻顯示最新一步的名稱；分割標題、子畫面或音樂不會再顯示成「加入」。
 - `Enter` 與 `Esc` 只回答最上面的對話框，不會連底下的「尚未儲存」或「還原上次的內容」一起回答。
+- 還沒有 FFmpeg 時，用「加入音樂檔…」選好的檔案會在裝好之後接著加入，以前會不見。
+- 已經知道拍點的素材庫音樂，沒有 FFmpeg 也能使用。
+- 固定節奏時自己輸入的每張秒數，不會因為同一首歌換了段落就被改掉。
 - 重新開啟專案後，認得出已經在音樂素材庫裡的音樂：不會再一直顯示「收藏目前專案的音樂」，「重新選取片段…」也能覆蓋原本的片段。
 - 用別的名稱存同一段音樂會多一個片段。以前就算取消勾選「覆蓋原本的片段」，也會改掉原本的名稱。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。

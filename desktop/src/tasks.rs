@@ -77,7 +77,7 @@ pub struct Source {
     /// 一開始就選好的範圍。
     pub range: Option<(f64, f64)>,
     pub editing: Option<Editing>,
-    /// 選好之後換掉時間軸上的哪一段；None 是主要的音樂。
+    /// 選好之後換掉時間軸上的哪一段；None 是新增一段。
     pub target: Option<u64>,
 }
 
@@ -110,7 +110,7 @@ pub struct Cut {
 
 /// 選好、要放到音樂軌上的一段。
 pub struct Picked {
-    /// 換掉時間軸上的哪一段；None 是主要的音樂。
+    /// 換掉時間軸上的哪一段；None 是新增一段。
     pub target: Option<u64>,
     pub sound: Sound,
     /// 素材庫裡的歌曲與片段代號。
@@ -731,24 +731,44 @@ pub fn stored_sound(library: &Library, track: &str, clip: Option<&str>) -> Resul
     Ok(sound)
 }
 
-/// 使用素材庫的片段。
-pub fn reuse_clip(
+/// 匯入很多首：整首存進素材庫，再一起放上時間軸。沒有素材庫或存不進去時，直接用原本的檔案。
+/// 壞掉的逐一回報，其他的照樣匯入。
+pub fn import_songs(
     outbox: Outbox,
     program: PathBuf,
-    library: Library,
-    (track, clip): (String, String),
+    library: Option<Library>,
+    files: Vec<PathBuf>,
     cancel: Arc<AtomicBool>,
 ) {
     spawn(outbox, move |outbox| {
-        let sound = stored_sound(&library, &track, Some(&clip));
-        if sound.is_err() {
-            list_tracks(outbox, &library); // 可能是在另一個視窗刪掉的。
+        let (mut sounds, mut failed, mut not_stored) = (Vec::new(), Vec::new(), None);
+        for (index, file) in files.iter().enumerate() {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            outbox.send(Message::Stage(format!("匯入音樂 {} / {}：{name}", index + 1, files.len())));
+            outbox.send(Message::Progress(index as f32 / files.len() as f32));
+            let title = file.file_stem().unwrap_or_default().to_string_lossy();
+            let mut source = Source { title: title.into(), path: file.clone(), ..Default::default() };
+            let failure = store(outbox, &program, library.as_ref(), &mut source, None, &cancel)?;
+            let sound = match (&library, &source.track) {
+                (Some(library), Some(track)) => stored_sound(library, track, None),
+                _ => audio::duration(&program, &source.path, &cancel).map(|length| Sound {
+                    length: Some(length),
+                    ..Sound::new(source.title, source.path, (0.0, length))
+                }),
+            };
+            match sound {
+                Ok(sound) => {
+                    sounds.push(sound);
+                    not_stored = not_stored.or(failure);
+                }
+                Err(error) if error == mirrorbeat::CANCELLED => return Err(error),
+                Err(error) => failed.push(format!("{name}：{error}")),
+            }
         }
-        let mut sound = sound?;
-        if sound.pulse.is_none() {
-            sound = with_pulse(outbox, &program, Some(&library), sound, &cancel)?;
+        if let Some(error) = not_stored {
+            outbox.send(Message::Library(LibraryEvent::NotStored(error)));
         }
-        Ok(Message::Picked(Box::new(Picked { target: None, sound, library: Some((track, clip)) })))
+        Ok(Message::Library(LibraryEvent::Imported(sounds, failed)))
     });
 }
 

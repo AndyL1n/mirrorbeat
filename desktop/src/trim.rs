@@ -14,6 +14,7 @@ const BLOCK: usize = 64;
 const SHORTEST: f64 = 0.5;
 
 pub enum Choice {
+    /// 新增到時間軸，或換掉重新選取的那一段。
     Use,
     /// 只存到素材庫，專案的音樂不變。
     Store,
@@ -84,7 +85,11 @@ impl Trim {
         let width = (context.content_rect().width() - 80.0).clamp(420.0, 1000.0);
         let modal = egui::Modal::new(egui::Id::unique("trim")).show(context, |ui| {
             ui.set_width(width);
-            ui.heading("選取音樂片段");
+            ui.heading(match (&self.source.target, &self.source.editing) {
+                (Some(_), _) => "重新選取片段",
+                (None, Some(_)) => "編輯片段",
+                (None, None) => "選取音樂片段",
+            });
             ui.label(format!("{}　—　長度 {}", self.source.title, clock(self.duration)));
             ui.weak("拖曳邊緣調整起訖，拖曳中間移動整段，空白處拉出新的一段，點一下移動播放游標；滾輪縮放波形，按住 Shift 左右移動。");
             self.wave(ui);
@@ -116,7 +121,7 @@ impl Trim {
                     let field = ui.add(field).labelled_by(title);
                     changed |= field.changed();
                     if field.lost_focus() {
-                        // 這個 Enter 是確認數字，不能接著當成「使用這段」。
+                        // 這個 Enter 是確認數字，不能接著採用這段。
                         ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                     }
                 }
@@ -138,7 +143,11 @@ impl Trim {
             ui.horizontal(|ui| {
                 self.listen_buttons(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(egui::RichText::new("使用這段").strong()).clicked() {
+                    let (action, hover) = match self.source.target {
+                        Some(_) => ("換成這段", "換掉時間軸上的這一段，開始的時間、音量與淡入淡出不變（Enter）"),
+                        None => ("加到時間軸", "從播放位置新增一段音樂，還沒有音樂時從頭開始（Enter）"),
+                    };
+                    if ui.button(egui::RichText::new(action).strong()).on_hover_text(hover).clicked() {
                         choice = Some(Choice::Use);
                     }
                     let store = egui::Button::new("只存到素材庫");
@@ -193,7 +202,7 @@ impl Trim {
     fn name_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let title = ui.label("片段名稱").id;
-            let field = egui::TextEdit::singleline(&mut self.name).hint_text("可留空").char_limit(200).desired_width(260.0);
+            let field = egui::TextEdit::singleline(&mut self.name).hint_text("留空會自動命名").char_limit(200).desired_width(260.0);
             ui.add(field).labelled_by(title);
             let Some(editing) = &self.source.editing else {
                 return;

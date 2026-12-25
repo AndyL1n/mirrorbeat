@@ -62,7 +62,7 @@ impl Reel {
 
     fn import_music(&mut self) {
         self.open_music();
-        self.window.get_by_label("使用這段").click();
+        self.window.get_by_label("加到時間軸").click();
         self.ready();
     }
 
@@ -192,10 +192,10 @@ fn music() {
     reel.drag(at(0.2), at(0.6));
     reel.text = "② 拖曳兩端可以微調，滾輪可以放大";
     reel.drag(at(0.6), at(0.7));
-    reel.text = "③ 按「使用這段」，拍點會自動分析好";
-    let place = reel.window.get_by_label("使用這段").rect().center();
+    reel.text = "③ 按「加到時間軸」，拍點會自動分析好";
+    let place = reel.window.get_by_label("加到時間軸").rect().center();
     reel.go(place);
-    reel.window.get_by_label("使用這段").click();
+    reel.window.get_by_label("加到時間軸").click();
     reel.ready();
     reel.shot(18);
 }
