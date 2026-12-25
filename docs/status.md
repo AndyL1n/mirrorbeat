@@ -6,7 +6,7 @@ MirrorBeat 從 2.0.0 起全部以 Rust 寫成。要接手開發，先看 README 
 
 - [驗證過的部分](#驗證過的部分)・[還沒驗證的部分](#還沒驗證的部分)・[已知的限制](#已知的限制)
 - [改寫時的決定](#改寫時的決定)・[量測](#量測)
-- [macOS 計畫](#macos-計畫)
+- [macOS 計畫](#macos-計畫)・[行動端核心與 `.xcframework`](#行動端核心與-xcframework)
 
 ## 驗證過的部分
 
@@ -78,10 +78,21 @@ cargo test --release --locked --test audio benchmark_sound -- --ignored --nocapt
 
 ## macOS 計畫
 
-2026-12-24 起暫緩，維護者通知之後才恢復。屆時先支援 Apple Silicon，Intel Mac 依實測再決定。
+macOS 桌面版自 2026-12-24 起暫緩，維護者通知之後才恢復；[行動端核心與 `.xcframework`](#行動端核心與-xcframework)（`ffi` feature 與 C ABI）不受影響，可持續開發。屆時桌面版先支援 Apple Silicon，Intel Mac 依實測再決定。
 
 1. **恢復自動測試。** macOS 的工作在 `tests.yml` 的[歷史版本](https://github.com/AndyL1n/mirrorbeat/blob/d41bd1168b0f07873dd8f2399cb28e8508b759ac/.github/workflows/tests.yml)裡，還沒有完整跑過一次。
    暫緩之前，只有最早的排程命令在 Apple Silicon 上執行過並通過對照，其他部分都還沒有在 Mac 上試過。
 2. **補上只有 Windows 才有的部分。** 可以從原始碼裡的 `cfg(windows)` 找起，例如檔案鎖、在檔案總管中顯示，以及啟動時的保護。
 3. **打包成 `MirrorBeat.app`。** 確認使用者資料的位置、簽章與[公證](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)。
 4. **驗收。** 在沒有開發工具的 Mac 上從 Finder 啟動，完成匯入、預覽、存檔與輸出，並通過自檢。顯示卡編碼使用 VideoToolbox，不能用時改用處理器。
+
+## 行動端核心與 `.xcframework`
+
+桌面版與行動端共用同一份純 Rust 演算法（MIT）。透過 `default = ["desktop"]` feature 隔離影像解碼、字型與外部工具依賴後，純核心可在 `--no-default-features --features ffi --lib` 下只依賴 `rayon` 編譯並封裝成 `.xcframework`。
+
+| 階段 | 內容 | 狀態 |
+| --- | --- | --- |
+| Core feature 拆分 | `Cargo.toml` 與 `src/lib.rs` 加入 `desktop`、`ffi` feature，桌面／CLI 測試標記 `required-features = ["desktop"]` | 已在 `feat/ios-core` 分支實作；本機已通過 24 項 Rust 純核心測試，尚未於 `macos-15` CI 實測 |
+| C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已在 `feat/ios-core` 分支實作；本機已通過 24 項 Rust 純核心測試與 4/4 iOS Simulator XCTest，待 CI 驗證 |
+| 自動建置與發布 | `.github/workflows/ios-core.yml` 於 `core-v*` tag 發布 `MirrorBeatCore.xcframework.zip`、`.sha256` 與 Swift 封裝 | 尚未加入本 PR、尚未於 `macos-15` 實測（因推送 workflow 檔受權限限制，目前先備份於本機分支） |
+| 圓形偵測純緩衝介面 | 讓 `detect.rs` 可接收原始像素與尺寸，而不綁定 `photo::Photo` | 待辦 |
