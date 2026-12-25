@@ -129,20 +129,48 @@ gh workflow run tests.yml --ref <分支>
 
 ## 發行新版本
 
-1. 更新 [`Cargo.toml`](../Cargo.toml) 的版本，執行 `cargo update --workspace` 讓 `Cargo.lock` 跟著更新，
-   並把 [`CHANGELOG.md`](../CHANGELOG.md) 的 `Unreleased` 內容移到新版本底下。那段文字會成為發行說明。
-2. 在 GitHub 的 Actions 頁面手動執行一次 [Release](../.github/workflows/release.yml)。它會檢查版本與更新紀錄、跑完所有測試、打包並自檢，但不會發行。
+公開的檔案一律由 GitHub Actions 打包，不要上傳自己電腦上的版本：那裡面有使用者名稱，也無法證明來自哪一份原始碼。
+合併到 `main` 不會發行，只有推送標籤才會。
+
+1. **修改。** 每個功能或修正都從最新的 `main` 開一個分支，再開 pull request。GitHub 會自動測試並打包：
+
+   ```powershell
+   git fetch origin
+   git switch -c fix/<簡短的名稱> --no-track origin/main
+   git push -u origin fix/<簡短的名稱>
+   gh pr create --base main
+   ```
+
+2. **試用。** [下載那次打包的版本](#下載-ci-打包的版本)，確認沒問題而且檢查全部通過後合併：`gh pr merge <編號> --merge`
+3. **準備版本。** 同樣經過 pull request，也可以和修正放在一起：
+   - 更新 [`Cargo.toml`](../Cargo.toml) 的版本，執行 `cargo update --workspace` 讓 `Cargo.lock` 跟著更新。
+   - 把 [`CHANGELOG.md`](../CHANGELOG.md) 的 `Unreleased` 內容移到新版本底下，寫上日期。那段文字會成為發行說明。
+4. **演練。** 功能變動較大時，在 Actions 頁面手動執行一次 [Release](../.github/workflows/release.yml)。它會做完發行前的所有檢查，但不會發行。
    下載產物，在乾淨的 Windows 11 上[驗收](#在乾淨的-windows-11-驗收)。
-3. 在 `main` 上建立並推送標籤，例如 `git tag -a v2.0.1 -m "MirrorBeat 2.0.1"` 再 `git push origin v2.0.1`。
+5. **發行。** 維護者同意後，在 `main` 上建立並推送標籤：
+
+   ```powershell
+   git fetch origin
+   git tag -a v<版本> -m "MirrorBeat <版本>" origin/main
+   git push origin v<版本>
+   ```
+
+6. **確認。** 等 Release 流程結束，下載公開的壓縮檔，核對雜湊值。
 
 推送標籤後會重新跑一次同樣的步驟，全部通過才產生來源證明，並用剛剛測試過的那個壓縮檔建立 GitHub Release。
-標籤、`Cargo.toml` 與更新紀錄的版本不一致時會停止。
+標籤、`Cargo.toml` 與更新紀錄的版本不一致時會停止。已經公開的標籤與檔案不再更動，有問題就發行新的版本。
+
+| 變動 | 版本 | 例子 |
+|---|---|---|
+| 修正錯誤 | 最後一碼加一 | 2.0.0 → 2.0.1 |
+| 新增功能 | 中間一碼加一 | 2.0.1 → 2.1.0 |
+| 大改版，或和舊版不相容 | 第一碼加一 | 2.1.0 → 3.0.0 |
 
 ## 程式碼簽章
 
-簽章是降低警告最有效的作法：它證明檔案來自誰、沒有被改過，信譽也能跨版本累積。目前還沒有簽章。
+簽章是降低警告最有效的作法：它證明檔案來自誰、沒有被改過，信譽也能跨版本累積。目前還沒有簽章，2026 年 12 月 25 日起暫緩處理。
 
-預計使用 [SignPath Foundation](https://signpath.org/)，規則寫在 [Code signing policy](code-signing-policy.md)：
+之後要申請時，優先考慮 [SignPath Foundation](https://signpath.org/)，規則寫在 [Code signing policy](code-signing-policy.md)：
 
 - 免費，憑證上的發行者是 SignPath Foundation。是否接受由他們決定，[條件](https://signpath.org/terms.html)包括專案已經發行過、持續維護，GitHub 與 SignPath 帳號都開啟兩步驟驗證。
 - 核准後，在 [Release 流程](../.github/workflows/release.yml)的測試與發行之間加上[簽署的步驟](https://docs.signpath.io/trusted-build-systems/github)。
