@@ -1,3 +1,4 @@
+# 前一版（Python）需要的套件，執行對照測試時也會用到。現在的程式用 Rust 寫成，不需要這些。
 PySide6>=6.6
 numpy>=1.24
 opencv-python-headless>=4.8

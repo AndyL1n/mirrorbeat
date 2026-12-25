@@ -1,6 +1,6 @@
 """
-打包 Rust 桌面版：  python build_rust.py
-產出：dist/MirrorBeat-rust/（整個資料夾）與 dist/MirrorBeat-rust-<版本>-windows-<架構>.zip、.sha256
+打包桌面版：  python build_rust.py
+產出：dist/MirrorBeat/（整個資料夾）與 dist/MirrorBeat-<版本>-windows-<架構>.zip、.sha256
 
 有 Microsoft 的 C++ 建置工具就用它，否則用目前的 GNU 工具鏈。壓縮檔會先解開並執行自檢，通過了才放進 dist。
 只覆寫自己產生的檔案；資料夾裡的其他東西（例如自己放的 ffmpeg.exe）不會動到。
@@ -27,7 +27,7 @@ from pathlib import Path
 import rust_licenses
 
 ROOT = Path(__file__).resolve().parent
-NAME = "MirrorBeat-rust"
+NAME = "MirrorBeat"
 
 # 每一台 Windows 10 與 11 都有的 DLL。出現清單以外的名稱時，先確認它是 Windows 內建的再加進來；
 # vcruntime140、libgcc 這類要另外安裝的不行。
@@ -37,7 +37,7 @@ WINDOWS_DLLS = set("""
     rpcrt4 secur32 setupapi shcore shell32 shlwapi user32 userenv uxtheme version winhttp winmm ws2_32
 """.split())
 
-README = """MirrorBeat {version}（Rust 版）
+README = """MirrorBeat {version}
 
 把多張照片裡的圓形主體對齊，依音樂的拍點剪成影片。
 
@@ -54,8 +54,8 @@ README = """MirrorBeat {version}（Rust 版）
 report.json 開頭的 ok 是 true 就代表通過。過程中不會開視窗，也不會動到你的設定。
 
 【資料放在哪裡】
-設定、音樂素材庫與還沒存檔的備份放在 %LOCALAPPDATA%\\MirrorBeat，和 Python 版共用，請不要整個刪掉。
-要移除程式，刪掉 MirrorBeat.exe 所在的這個資料夾就好。
+設定、音樂素材庫與還沒存檔的備份放在 %LOCALAPPDATA%\\MirrorBeat，更新或移除程式都不會動到。
+更新時把新版解壓縮到新的資料夾，再刪掉舊的那個資料夾就好。
 
 說明與原始碼：https://github.com/AndyL1n/mirrorbeat
 本程式採用 MIT 授權（LICENSE.txt），第三方元件的授權在 licenses 資料夾。
@@ -170,7 +170,10 @@ def selftest(program, work, version):
         sys.exit(f"自檢留下了暫存檔：{left}")
 
 
-def check_not_running(program):
+def check_folder(program):
+    """輸出位置能不能放。Python 版的 build_exe.py 也用同一個資料夾，兩個版本不能混在一起。"""
+    if (program.parent / "_internal").exists():
+        sys.exit(f"{program.parent} 裡是 Python 版。請先把它移走，或用 --dist 換個輸出位置")
     try:
         if program.exists():
             program.open("r+b").close()
@@ -179,12 +182,12 @@ def check_not_running(program):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="打包 Rust 桌面版")
+    parser = argparse.ArgumentParser(description="打包桌面版")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist", help="輸出位置")
     parser.add_argument("--target", help="Rust 的編譯目標")
     chosen = parser.parse_args()
     dist, program = chosen.dist.resolve(), chosen.dist.resolve() / NAME / "MirrorBeat.exe"
-    check_not_running(program)
+    check_folder(program)
 
     target, default = pick_target()
     if chosen.target:
@@ -204,7 +207,7 @@ def main():
     archive = f"{NAME}-{version}-windows-{machine}.zip"
 
     dist.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix=".mirrorbeat-rust-", dir=dist))
+    work = Path(tempfile.mkdtemp(prefix=".mirrorbeat-package-", dir=dist))
     try:
         pack(files, work / archive)
         with zipfile.ZipFile(work / archive) as packed:
@@ -212,7 +215,7 @@ def main():
         selftest(work / "解壓縮" / NAME / "MirrorBeat.exe", work, version)
         digest = hashlib.sha256((work / archive).read_bytes()).hexdigest()
         (work / f"{archive}.sha256").write_text(f"{digest}  {archive}\n", encoding="ascii", newline="\n")
-        check_not_running(program)
+        check_folder(program)
         for name in files:
             (dist / NAME / name).parent.mkdir(parents=True, exist_ok=True)
             os.replace(work / "解壓縮" / NAME / name, dist / NAME / name)

@@ -1,5 +1,6 @@
 """
-打包執行檔：  python build_exe.py
+打包前一版（Python 版）的執行檔：  python build_exe.py
+（現在的程式改用 build_rust.py 打包）
 產出：dist/MirrorBeat/（整個資料夾）與 dist/MirrorBeat-<版本>-<平台>.zip、.sha256
 
 預設是資料夾版。單一執行檔每次啟動都要把上百個 DLL 解壓到暫存再執行，
