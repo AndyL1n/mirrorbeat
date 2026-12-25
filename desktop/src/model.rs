@@ -275,12 +275,15 @@ impl Document {
         self.active().map(next).collect()
     }
 
-    /// 由 BPM 與每張幾拍推出固定節奏的每張秒數。
+    /// 由 BPM 與每張幾拍推出的每張秒數；沒有分析過的音樂就算不出來。
+    pub fn beat_step(&self) -> Option<f64> {
+        let step = 60.0 / self.bpm()? * f64::from(self.setup.beats_per_photo);
+        Some(((step * 1000.0).round() / 1000.0).clamp(0.05, 10.0))
+    }
+
+    /// 每張的秒數改成照 BPM 算。
     pub fn sync_step(&mut self) {
-        if let Some(bpm) = self.bpm() {
-            let step = 60.0 / bpm * f64::from(self.setup.beats_per_photo);
-            self.setup.step = ((step * 1000.0).round() / 1000.0).clamp(0.05, 10.0);
-        }
+        self.setup.step = self.beat_step().unwrap_or(self.setup.step);
     }
 
     /// 主畫面的每個片段都改回同樣的長度，不留自己的拍數與秒數。

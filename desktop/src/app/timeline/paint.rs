@@ -384,8 +384,10 @@ impl App {
                 let color = if review { theme::WARN } else { Color32::WHITE };
                 let text = if review { format!("⚠ {name}") } else { name.clone() };
                 tag(painter, area, None, &text, color);
+                // 沒有音樂或固定節奏時不對拍，寫幾拍沒有意義。
+                let on_beats = plan.score.follows && !self.document.setup.uniform;
                 let length = match (item.shot.seconds, holds.get(place)) {
-                    (None, Some(hold)) => format!("{hold} 拍"),
+                    (None, Some(hold)) if on_beats => format!("{hold} 拍"),
                     _ => format!("{:.2} 秒", span.end - span.start),
                 };
                 let text = line(painter, &length, 10.5, Color32::WHITE, area.width() - 12.0);

@@ -1,12 +1,18 @@
 //! 右邊的屬性面板。
 
-use super::{import, settle, video::clip, wait, window, Folder, Window};
-use eframe::egui::Role;
-use egui_kittest::kittest::Queryable;
+use super::{
+    photo, settle, shot,
+    timeline::{ends, fill},
+    video::clip,
+    wait, window, Folder, Window,
+};
+use eframe::egui::{vec2, Role};
+use egui_kittest::kittest::{NodeT, Queryable};
 use mirrorbeat::project::Footage;
 
-/// 切到屬性面板的分頁。
+/// 切到屬性面板的分頁。視窗高一點，整頁才不必捲動。
 fn page(window: &mut Window, name: &str) {
+    window.set_size(vec2(1440.0, 1500.0));
     window.get_by_role_and_label(Role::Tab, name).click();
     settle(window);
 }
@@ -47,4 +53,79 @@ fn muting_a_video_keeps_its_volume() {
     window.state_mut().document_mut().items[0].shot.skip = true;
     settle(&mut window);
     assert!(window.query_by_label("關閉主畫面影片的原聲").is_none());
+}
+
+/// 欄位或按鈕能不能用。
+fn enabled(window: &Window, role: Role, name: &str) -> bool {
+    !window.get_by_role_and_label(role, name).accesskit_node().is_disabled()
+}
+
+#[test]
+fn rhythm_options_that_do_nothing_cannot_be_used() {
+    let folder = Folder::new("rhythm");
+    let mut window = window(&folder);
+    window.state_mut().open_files((0..3).map(|index| photo(&folder.0, index)).collect());
+    wait(&mut window, "照片", |app| !app.is_busy());
+    page(&mut window, "音樂");
+
+    // 沒有音樂：沒有拍點可以對，只看每張幾秒。
+    assert!(!enabled(&window, Role::Button, "拍點對齊"));
+    assert!(!enabled(&window, Role::SpinButton, "每張幾拍") && enabled(&window, Role::SpinButton, "每張"));
+    assert!(!enabled(&window, Role::CheckBox, "最後一張撐到結尾"));
+    assert!(window.query_by_label("鋪滿整首").is_none() && window.query_by_label("略過前幾拍").is_none());
+}
+
+#[test]
+fn rhythm_options_follow_the_music() {
+    let folder = Folder::new("rhythm_music");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    page(&mut window, "音樂");
+    assert!(enabled(&window, Role::Button, "拍點對齊") && enabled(&window, Role::SpinButton, "每張幾拍"));
+
+    // 鋪滿整首時由程式分配；有的照片指定了拍數，才需要「每張幾拍」來算比例。
+    window.get_by_label("鋪滿整首").click();
+    settle(&mut window);
+    assert!(!enabled(&window, Role::SpinButton, "每張幾拍"));
+    window.state_mut().document_mut().items[0].shot.hold = 4;
+    settle(&mut window);
+    assert!(enabled(&window, Role::SpinButton, "每張幾拍"));
+
+    // 最後一段撐不到結尾時要說。
+    window.get_by_label("最後一張撐到結尾").click();
+    settle(&mut window);
+    assert!(window.query_by_label_contains("不會撐到結尾").is_none());
+    window.state_mut().document_mut().items[3].shot.seconds = Some(0.5);
+    settle(&mut window);
+    shot(&mut window, "inspector-rhythm");
+    assert!(window.query_by_label_contains("自訂秒數，不會撐到結尾").is_some());
+
+    // 照片不跟著這首歌，就和沒有音樂一樣。
+    window.get_by_label("照片跟著這首的節拍").click();
+    settle(&mut window);
+    assert!(!enabled(&window, Role::Button, "拍點對齊") && window.query_by_label("鋪滿整首").is_none());
+}
+
+#[test]
+fn a_fixed_rhythm_keeps_the_seconds_that_were_typed() {
+    let folder = Folder::new("rhythm_step");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    window.state_mut().document_mut().setup.step = 0.8;
+    page(&mut window, "音樂");
+    window.get_by_label("固定節奏（每張等長）").click();
+    settle(&mut window);
+    assert_eq!(ends(&window), [0.8, 1.6, 2.4, 3.2]);
+    // 音樂比較長，不能建議把它拉長。
+    assert!(window.query_by_label_contains("把音樂剪短").is_some() && window.query_by_label_contains("把音樂拉長").is_none());
+    window.get_by_label("照 BPM 改成 1.000 秒").click();
+    settle(&mut window);
+    assert_eq!(ends(&window), [1.0, 2.0, 3.0, 4.0]);
+
+    // 再按一次已經選好的模式，不能清掉單獨調整過的長度。
+    window.state_mut().document_mut().items[1].shot.hold = 4;
+    settle(&mut window);
+    window.get_by_label("固定節奏（每張等長）").click();
+    settle(&mut window);
+    assert_eq!(ends(&window), [1.0, 3.0, 4.0, 5.0]);
 }

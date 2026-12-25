@@ -96,10 +96,9 @@ pub fn align_to_beats(
     }
     let count = indices.len() - 1;
     let notice = (count < schedule.photos).then(|| {
-        format!(
-            "警告: 拍點只夠切 {count} 段，但有 {} 張照片。請加大「每張幾拍」或勾選「鋪滿整首」",
-            schedule.photos
-        )
+        // 已經鋪滿的話，每張早就只剩一拍了。
+        let advice = if fit { "把音樂拉長或減少照片" } else { "減少「每張幾拍」或勾選「鋪滿整首」" };
+        format!("警告: 拍點只夠切 {count} 段，但有 {} 張照片。請{advice}", schedule.photos)
     });
     let spans = indices
         .windows(2)

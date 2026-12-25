@@ -54,7 +54,8 @@ fn beat_offset_keeps_intro_and_shortage_reports_the_number_of_photos_used() {
             end: 4.0
         }]
     );
-    assert!(plan.notice.unwrap().contains("只夠切 1 段"));
+    let notice = plan.notice.unwrap();
+    assert!(notice.contains("只夠切 1 段") && notice.contains("減少「每張幾拍」"), "{notice}");
 }
 
 #[test]

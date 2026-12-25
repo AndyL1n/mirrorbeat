@@ -15,6 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Home` and `End` go to the first and the last entry of the music library.
 - Transitions have their own switch and no longer need 「節拍動態效果」. The project format is now version 6; older projects open
   with their transitions as they were, but earlier versions of MirrorBeat cannot open projects saved by this one.
+- 「固定節奏」 keeps the seconds that were typed for each photo. A button recalculates them from the BPM.
 
 **Fixed**
 
@@ -38,6 +39,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A clip that stays for more than 64 beats and a volume above 200% are no longer cut back when the project is opened again.
 - The fade for the whole video fades only the music, not the sound of the videos. Where it overlaps the fade of a single song, the
   quieter one counts; they used to be multiplied.
+- The advice below 「節奏」 fits the problem. When the music was longer than the photos, it said to make the music longer, and the
+  command line said to raise 「每張幾拍」 when there were too few beats.
+- Rhythm options that have no effect are disabled or explained: 「拍點對齊」 without beats to follow, 「每張幾拍」 with 「鋪滿整首」, and
+  「最後一張撐到結尾」 when the last clip is a video or has its own seconds.
+- Clips on the timeline show seconds instead of beats when there is no music or 「固定節奏」 is used.
 
 ### 繁體中文
 
@@ -47,6 +53,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 照片排成一欄時，`←` `→` 會移動播放頭，以前按了沒有反應。
 - `Home` 與 `End` 可以跳到音樂素材庫的第一項與最後一項。
 - 轉場有自己的開關，不必再打開「節拍動態效果」。專案格式是第 6 版：舊專案打開後，轉場和原本一樣；更早的 MirrorBeat 打不開這個版本存的專案。
+- 切換到「固定節奏」時，自己輸入的每張秒數會留著，另外有按鈕可以照 BPM 重算。
 
 **修正**
 
@@ -66,6 +73,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 主畫面軌道的喇叭不再把「不輸出」的影片算進去。
 - 停留超過 64 拍的片段和超過 200% 的音量，重新開啟專案後不會再被改小。
 - 整支影片的「音樂淡入淡出」只影響音樂，不會連影片的原聲一起變小；和單段音樂的淡化重疊時取比較小聲的那個，以前會疊加。
+- 「節奏」下方的建議符合實際情況。以前音樂比照片長時也叫人把音樂拉長，命令列在拍點不夠時則叫人加大「每張幾拍」。
+- 沒有作用的節奏選項會停用或說明：沒有拍點可以跟時的「拍點對齊」、「鋪滿整首」時的「每張幾拍」，以及最後一段是影片或自訂秒數時的「最後一張撐到結尾」。
+- 沒有音樂或使用「固定節奏」時，時間軸的片段顯示秒數，不再寫「X 拍」。
 
 ## [2.0.1] - 2026-12-25
 

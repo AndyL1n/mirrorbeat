@@ -3,7 +3,7 @@
 use super::{layout::fold, viewer::percent, App, Pick};
 use crate::{
     icons::Icon,
-    model::{Document, Item},
+    model::{Document, Item, Song},
     theme,
     trim::clock,
 };
@@ -479,32 +479,44 @@ impl App {
     /// 照片跟著音樂換的方式。
     fn rhythm_section(&mut self, ui: &mut Ui) {
         let plan = self.plan();
+        // 還在分析的先當作有拍點，選項才不會閃一下。
+        let pending = |song: &Song| song.sound.leads && self.studio.is_analysing(&song.sound.path);
+        let follows = plan.score.follows || self.document.songs.iter().any(pending);
         section(ui, "節奏", |ui| {
-            let mut resync = false;
+            let setup = &mut self.document.setup;
+            let mut fixed = false;
             ui.horizontal_wrapped(|ui| {
-                resync |= ui.selectable_value(&mut self.document.setup.uniform, false, "拍點對齊").changed();
-                let fixed = ui.selectable_value(&mut self.document.setup.uniform, true, "固定節奏（每張等長）");
-                resync |= fixed.changed();
-                if fixed.on_hover_text("照片和影片都放一樣久，已經調整過的長度會取消").clicked() {
-                    self.document.even_out();
-                }
+                let align = |ui: &mut Ui| ui.selectable_value(&mut setup.uniform, false, "拍點對齊");
+                let hint = "要有音樂，而且打開了「照片跟著這首的節拍」";
+                ui.add_enabled_ui(follows, align).inner.on_disabled_hover_text(hint);
+                let button = ui.selectable_value(&mut setup.uniform, true, "固定節奏（每張等長）");
+                fixed = button.on_hover_text("照片和影片都放一樣久，已經調整過的長度會取消").changed();
             });
+            if fixed {
+                self.document.even_out();
+            }
             if self.document.setup.uniform {
                 self.uneven_rows(ui);
+            } else if !follows {
+                ui.weak("沒有可以跟的拍點，先照「每張」的秒數一個接一個放。");
             }
-            let Document { setup, songs, .. } = &mut self.document;
-            ui.horizontal_wrapped(|ui| {
-                resync |= number(ui, "每張幾拍", &mut setup.beats_per_photo, 1..=32, 0.05, "").changed();
-                if setup.uniform || songs.is_empty() {
-                    number(ui, "每張", &mut setup.step, 0.05..=10.0, 0.005, " 秒");
-                } else {
-                    number(ui, "略過前幾拍", &mut setup.offset, 0..=512, 0.1, "");
-                    ui.checkbox(&mut setup.fit, "鋪滿整首").on_hover_text("自動分配每張幾拍，剛好把音樂用完");
+            if !self.document.setup.uniform && follows {
+                self.beat_rows(ui);
+            } else {
+                self.step_rows(ui);
+            }
+            let fill = egui::Checkbox::new(&mut self.document.setup.fill_audio, "最後一張撐到結尾");
+            ui.add_enabled(follows, fill)
+                .on_hover_text("音樂比較長時，最後一張照片會一直停到音樂結束")
+                .on_disabled_hover_text("要有音樂，而且打開了「照片跟著這首的節拍」");
+            let last = plan.score.spans.len().checked_sub(1).and_then(|place| plan.item(place));
+            let last = last.and_then(|index| self.document.items.get(index)).map(|item| &item.shot);
+            if let Some(shot) = last.filter(|_| follows && self.document.setup.fill_audio) {
+                if shot.footage.is_some() {
+                    ui.weak("最後一段是影片，播完就沒有畫面，不會撐到結尾。");
+                } else if shot.seconds.is_some() {
+                    ui.weak("最後一段用了自訂秒數，不會撐到結尾。");
                 }
-            });
-            ui.checkbox(&mut self.document.setup.fill_audio, "最後一張撐到結尾");
-            if resync {
-                self.document.sync_step();
             }
             if self.document.active().next().is_none() {
                 return;
@@ -514,13 +526,61 @@ impl App {
                     ui.colored_label(theme::WARN, error);
                 }
                 (None, Some(notice)) => {
-                    ui.colored_label(theme::WARN, format!("⚠ {notice}。把音樂拉長、減少片段或調小「每張幾拍」就會全部放進去。"));
+                    ui.colored_label(theme::WARN, format!("⚠ {notice}。{}。", plan.score.advice));
                 }
                 (None, None) => {
                     ui.weak(format!("✓ {} 段，影片長 {}", plan.score.spans.len(), clock(plan.total())));
                 }
             }
         });
+    }
+
+    /// 「拍點對齊」的參數。
+    fn beat_rows(&mut self, ui: &mut Ui) {
+        // 鋪滿時總長固定，每張幾拍只用來和指定了拍數的照片比例分配。
+        let photos = self.document.active().map(|item| &item.shot);
+        let photos = photos.filter(|shot| shot.footage.is_none() && shot.seconds.is_none());
+        let own: BTreeSet<bool> = photos.map(|shot| shot.hold > 0).collect();
+        let mixed = own.len() > 1;
+        let mut resync = false;
+        let setup = &mut self.document.setup;
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(!setup.fit || mixed, |ui| {
+                let field = number(ui, "每張幾拍", &mut setup.beats_per_photo, 1..=32, 0.05, "");
+                resync = field.changed();
+                let hint = if setup.fit { "「鋪滿整首」時，用來和指定了拍數的照片比例分配" } else { "沒有另外指定長度的照片停幾拍" };
+                field.on_hover_text(hint).on_disabled_hover_text("「鋪滿整首」會自動分配，取消勾選才能自己決定");
+            });
+            number(ui, "略過前幾拍", &mut setup.offset, 0..=512, 0.1, "");
+            ui.checkbox(&mut setup.fit, "鋪滿整首").on_hover_text("自動分配每張幾拍，剛好把音樂用完");
+        });
+        if resync {
+            self.document.sync_step();
+        }
+    }
+
+    /// 不對拍時的參數：每張幾秒，或是由 BPM 算出來。
+    fn step_rows(&mut self, ui: &mut Ui) {
+        let known = self.document.bpm().is_some();
+        let mut resync = false;
+        let setup = &mut self.document.setup;
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(known, |ui| {
+                let field = number(ui, "每張幾拍", &mut setup.beats_per_photo, 1..=32, 0.05, "");
+                resync = field.changed();
+                field.on_disabled_hover_text("還不知道音樂的速度，請直接調整「每張」的秒數");
+            });
+            number(ui, "每張", &mut setup.step, 0.05..=10.0, 0.005, " 秒");
+        });
+        if resync {
+            self.document.sync_step();
+        }
+        // 自己輸入的秒數不會被蓋掉；想照音樂的速度時再按。
+        if let Some(step) = self.document.beat_step().filter(|step| (step - self.document.setup.step).abs() > 0.0005) {
+            if ui.button(format!("照 BPM 改成 {step:.3} 秒")).on_hover_text("60 ÷ BPM × 每張幾拍").clicked() {
+                self.document.setup.step = step;
+            }
+        }
     }
 
     /// 固定節奏時，說明還有哪些片段的長度不一樣。

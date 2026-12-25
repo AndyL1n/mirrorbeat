@@ -10,19 +10,20 @@ use egui_kittest::kittest::Queryable;
 use mirrorbeat::project::{Footage, Pulse, Sound};
 
 /// 四張照片與 8 秒、120 BPM 的音樂；每張停 2 拍，也就是 1 秒。
-fn fill(window: &mut Window, folder: &Folder) {
+pub(super) fn fill(window: &mut Window, folder: &Folder) {
     import(window, &folder.0);
     let document = window.state_mut().document_mut();
     document.setup.fit = false;
     // 分析出來的拍點會差個幾毫秒，換成剛好的才算得準。
     let beats = (0..=16).map(|beat| f64::from(beat) / 2.0).collect::<Vec<_>>();
     document.songs[0].sound.pulse = Some(Pulse { bpm: 120.0, beats: beats.into(), covers: (0.0, 8.0) });
+    document.sync_step();
     settle(window);
     assert_eq!(ends(window), [1.0, 2.0, 3.0, 4.0]);
 }
 
 /// 每個片段結束的時刻。
-fn ends(window: &Window) -> Vec<f64> {
+pub(super) fn ends(window: &Window) -> Vec<f64> {
     let plan = window.state().document().plan();
     plan.score.spans.iter().map(|span| (span.end * 100.0).round() / 100.0).collect()
 }
