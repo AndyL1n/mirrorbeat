@@ -1,7 +1,10 @@
 //! 按鍵現在歸誰管：左側的清單、時間軸、輸入框，還是最上面的對話框。
 
 use super::{drag, import, photo, press, settle, shot, title, tune, wait, window, Folder, Window};
-use crate::app::{App, Pick};
+use crate::{
+    app::{App, Pick},
+    model::{Cover, Item},
+};
 use eframe::egui::{pos2, vec2, Event, Key, Pos2, Role};
 use egui_kittest::kittest::Queryable;
 
@@ -269,4 +272,94 @@ fn undo_in_the_search_box_leaves_the_project_alone() {
     key(&mut window, Key::F2);
     press(&mut window, Key::Z);
     assert_eq!(window.state().document().setup.crf, 25);
+}
+
+#[test]
+fn every_key_press_is_one_step() {
+    let folder = Folder::new("focus_steps");
+    let mut window = window(&folder);
+    import(&mut window, &folder.0);
+    doubt(&mut window, &[2, 3]);
+    let count = |window: &Window| window.state().document().items.len();
+    let quick = |window: &mut Window, key| {
+        window.key_press(key);
+        window.step();
+    };
+
+    // 分割完馬上刪除是兩步，而且不用等就看得到這一步的名稱。
+    let place = window.state().spot("主畫面", 0.8);
+    click(&mut window, place);
+    quick(&mut window, Key::S);
+    assert_eq!((count(&window), window.state().undo_name()), (5, Some("分割片段")));
+    quick(&mut window, Key::Delete);
+    assert_eq!((count(&window), window.state().undo_name()), (4, Some("移除片段")));
+    press(&mut window, Key::Z);
+    assert_eq!((count(&window), window.state().undo_name()), (5, Some("分割片段")));
+    press(&mut window, Key::Z);
+    assert_eq!(count(&window), 4);
+
+    // F4 連按兩下也是兩步。
+    let sure = |window: &Window| window.state().document().items.iter().filter(|item| item.is_sure()).count();
+    let third = window.get_by_label("3. 照片 2.png").rect().center();
+    click(&mut window, third);
+    quick(&mut window, Key::F4);
+    quick(&mut window, Key::F4);
+    assert_eq!(sure(&window), 4);
+    press(&mut window, Key::Z);
+    assert_eq!(sure(&window), 3);
+
+    // 加入標題和接著打的字分開。
+    quick(&mut window, Key::T);
+    assert_eq!(window.state().undo_name(), Some("加入標題"));
+    window.step();
+    window.event(Event::Text("片名".into()));
+    settle(&mut window);
+    assert_eq!(window.state().undo_name(), Some("文字"));
+    let titles = |window: &Window| window.state().document().setup.texts.titles.len();
+    press(&mut window, Key::Z);
+    assert_eq!(titles(&window), 1);
+    press(&mut window, Key::Z);
+    assert_eq!(titles(&window), 0);
+
+    // 還沒算完成一步的時候，名稱就是現在按復原會退回的那件事。
+    window.state_mut().document_mut().setup.crf = 25;
+    window.run_steps(1);
+    assert_eq!(window.state().undo_name(), Some("輸出設定"));
+}
+
+#[test]
+fn splits_are_named_after_their_track() {
+    let folder = Folder::new("focus_names");
+    let mut window = window(&folder);
+    import(&mut window, &folder.0);
+    let document = window.state_mut().document_mut();
+    let mut long = title("片名");
+    long.seconds = 5.0;
+    document.titles_mut().push(long);
+    settle(&mut window);
+    let (from, to) = (window.state().spot("主畫面", 0.5), window.state().spot("新的子畫面", 1.0));
+    drag(&mut window, from, to);
+    let layer = window.state().document().covers[0].layer.clone();
+    let inside = layer.at + layer.length / 2.0;
+    for (lane, time, name) in [("文字", 2.0, "分割標題"), ("音樂", 3.0, "分割音樂"), ("子畫面", inside, "分割子畫面")] {
+        let (empty, place) = (window.state().spot("新的音樂", time), window.state().spot(lane, time));
+        click(&mut window, empty);
+        click(&mut window, place);
+        key(&mut window, Key::S);
+        assert_eq!(window.state().undo_name(), Some(name));
+    }
+    window.state_mut().document_mut().titles_mut().push(title("片名"));
+    window.run_steps(1);
+    assert_eq!(window.state().undo_name(), Some("加入標題"), "一樣的字不一定是分割出來的");
+
+    // 主畫面留著同一張照片時，把子畫面放回去也不是分割。
+    let document = window.state_mut().document_mut();
+    let (item, layer) = (document.items[0].clone(), document.covers[0].layer.clone());
+    document.covers.push(Cover::new(item.media.clone(), layer));
+    settle(&mut window);
+    let document = window.state_mut().document_mut();
+    document.covers.pop();
+    document.items.insert(1, Item::new(item.media, item.shot));
+    window.run_steps(1);
+    assert_eq!(window.state().undo_name(), Some("移到主畫面"));
 }

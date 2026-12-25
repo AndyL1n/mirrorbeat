@@ -756,6 +756,6 @@ impl App {
     }
 
     pub fn undo_name(&self) -> Option<&'static str> {
-        self.history.undo_name()
+        self.history.undo_name(&self.document)
     }
 }

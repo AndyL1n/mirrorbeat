@@ -226,12 +226,12 @@ impl App {
     }
 
     fn edit_buttons(&mut self, ui: &mut Ui) {
-        let undo = self.history.undo_name();
+        let undo = self.history.undo_name(&self.document);
         let button = icons::button(ui, Icon::Undo, "復原", undo.is_some());
         if button.on_hover_text(format!("復原：{}（Ctrl+Z）", undo.unwrap_or("沒有可以復原的"))).clicked() {
             self.undo(false);
         }
-        let redo = self.history.redo_name();
+        let redo = self.history.redo_name(&self.document);
         let button = icons::button(ui, Icon::Redo, "重做", redo.is_some());
         if button.on_hover_text(format!("重做：{}（Ctrl+Y）", redo.unwrap_or("沒有可以重做的"))).clicked() {
             self.undo(true);

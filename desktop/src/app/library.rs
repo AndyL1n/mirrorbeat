@@ -1043,7 +1043,7 @@ impl App {
         for (key, act) in keys {
             // 沒有東西可以試聽時，空白鍵照樣播放作品。
             if (key != Key::Space || self.shelf.is_enabled(act)) && pressed(Modifiers::NONE, key) {
-                self.act(act);
+                self.step(|app| app.act(act));
             }
         }
     }

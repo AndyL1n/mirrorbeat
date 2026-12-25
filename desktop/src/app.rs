@@ -595,6 +595,13 @@ impl App {
         }
     }
 
+    /// 用按鍵做的一個動作自成一步，連按得再快也不會和前後的混在一起。
+    fn step(&mut self, edit: impl FnOnce(&mut Self)) {
+        self.history.commit(&self.document);
+        edit(self);
+        self.history.commit(&self.document);
+    }
+
     fn shortcuts(&mut self, ui: &Ui, frame: &eframe::Frame) {
         if egui::DragAndDrop::has_any_payload(ui.ctx()) || self.timeline.is_dragging() {
             return; // 片段拖到一半時不能換掉選取的東西。
@@ -633,10 +640,10 @@ impl App {
             self.next_review();
         }
         if pressed(Modifiers::NONE, Key::F4) {
-            self.mark_ok();
+            self.step(Self::mark_ok);
         }
         if pressed(Modifiers::NONE, Key::Delete) {
-            self.remove_picked();
+            self.step(Self::remove_picked);
         }
         if pressed(Modifiers::NONE, Key::Space) {
             self.toggle_play();
