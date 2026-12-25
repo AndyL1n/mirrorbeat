@@ -15,8 +15,11 @@ use mirrorbeat::{detect::Found, photo};
 use std::{
     collections::{BTreeSet, HashMap},
     ops::Range,
+    path::PathBuf,
     sync::Arc,
 };
+
+const REVIEWED: &str = "需檢查的照片都看完了";
 
 /// 照片清單的一種檢視方式。
 pub(super) struct View {
@@ -223,11 +226,16 @@ impl App {
 
     /// 播放頭來到這個片段。其他軌道上選取的東西不變。
     pub(super) fn show_item(&mut self, index: usize) {
-        self.current = index;
+        self.look_at(index);
         self.selected = BTreeSet::from([index]);
-        self.viewer.picking = false;
         self.list.anchor = index;
         self.list.reveal = true;
+    }
+
+    /// 換成看這個片段。正在點選主體位置的話就不算了，免得點到別張。
+    fn look_at(&mut self, index: usize) {
+        self.current = index;
+        self.viewer.picking = false;
     }
 
     /// 從起點選到這張。add 是保留原本已經選取的照片。
@@ -238,7 +246,7 @@ impl App {
             self.selected.clear();
         }
         self.selected.extend(self.listed().into_iter().filter(|index| (ends.0..=ends.1).contains(index)));
-        self.current = index;
+        self.look_at(index);
         self.list.reveal = true;
     }
 
@@ -253,7 +261,7 @@ impl App {
             self.select_to(index, modifiers.command);
         } else if !modifiers.command {
             if self.pick.is_none() && self.selected.contains(&index) {
-                self.current = index; // 其他選到的等放開再說，才能一次拖好幾張。
+                self.look_at(index); // 其他選到的等放開再說，才能一次拖好幾張。
             } else {
                 self.select(index);
             }
@@ -272,8 +280,18 @@ impl App {
         if !self.selected.remove(&index) {
             self.selected.insert(index);
         }
-        self.current = index;
+        self.look_at(index);
         self.list.anchor = index;
+    }
+
+    /// 開始拖曳這個片段。選到的會一起搬；拖的是沒選到的，就只搬它。
+    pub(super) fn lift_item(&mut self, index: usize) {
+        self.pick = None;
+        if self.selected.contains(&index) {
+            self.look_at(index);
+        } else {
+            self.show_item(index);
+        }
     }
 
     pub(super) fn after_change_of_items(&mut self) {
@@ -327,6 +345,13 @@ impl App {
         self.after_change_of_items();
     }
 
+    /// 主畫面全部拿掉，不管清單上現在列出哪幾張。
+    pub(super) fn clear_items(&mut self) {
+        self.pick = None;
+        self.selected = (0..self.document.items.len()).collect();
+        self.remove_selected();
+    }
+
     pub(super) fn next_review(&mut self) -> bool {
         let count = self.document.items.len();
         let next = (1..=count)
@@ -351,19 +376,54 @@ impl App {
         if let Some(found) = &mut self.document.items[self.current].shot.found {
             found.confidence = 1.0;
         }
-        self.next_review();
+        if !self.next_review() {
+            self.status = REVIEWED.into();
+        }
+    }
+
+    /// 選取的片段裡，需要檢查而且已經有圓可以確認的。
+    fn unsure(&self) -> Vec<usize> {
+        let unsure = |index: &&usize| {
+            self.document.items.get(**index).is_some_and(|item| item.needs_review() && item.shot.found.is_some())
+        };
+        self.selected.iter().filter(unsure).copied().collect()
+    }
+
+    /// 選取的都標記沒問題；只有一張時和按 F4 一樣，接著看下一張。
+    fn mark_selected_ok(&mut self) {
+        for index in self.unsure() {
+            if let Some(found) = &mut self.document.items[index].shot.found {
+                found.confidence = 1.0;
+            }
+        }
+        if !self.document.items.iter().any(Item::needs_review) {
+            self.status = REVIEWED.into();
+        } else if self.selected.len() == 1 {
+            self.next_review();
+        }
+    }
+
+    /// 選取的檔案，同一個資料夾只留一個：一個資料夾開一個視窗就好。
+    fn selected_files(&self) -> Vec<Arc<PathBuf>> {
+        let mut files: Vec<Arc<PathBuf>> = Vec::new();
+        for item in self.selected.iter().filter_map(|&index| self.document.items.get(index)) {
+            if !files.iter().any(|file| file.parent() == item.media.path.parent()) {
+                files.push(item.media.path.clone());
+            }
+        }
+        files
     }
 
     /// 重新偵測這些照片，以它們共同的半徑互相校正。
     pub(super) fn detect_again(&mut self, indexes: &BTreeSet<usize>) {
-        let items = indexes.iter().filter_map(|&index| self.document.items.get(index));
-        let search = |item: &Item| Search {
-            id: item.id,
-            path: item.media.path.clone(),
-            name: item.media.name.clone(),
-            time: item.shot.footage.map_or(0.0, |footage| footage.start),
-        };
-        let searches: Vec<Search> = items.map(search).collect();
+        let mut searches: Vec<Search> = Vec::new();
+        for &index in indexes {
+            // 影片找的是現在看到的那一格，和「點選主體位置」一樣；播放頭不在上面的就是它的第一格。
+            let time = self.moment_of(index);
+            if let Some(Item { id, media, .. }) = self.document.items.get(index) {
+                searches.push(Search { id: *id, path: media.path.clone(), name: media.name.clone(), time });
+            }
+        }
         if !searches.is_empty() {
             let cancel = self.start("重新偵測主體");
             tasks::detect_again(self.outbox.clone(), self.ffmpeg.clone(), searches, cancel);
@@ -511,7 +571,7 @@ impl App {
         let doubtful = self.document.items.iter().filter(|item| item.needs_review()).count();
         if doubtful == 0 {
             if std::mem::take(&mut self.review_only) && !self.document.items.is_empty() {
-                self.status = "需檢查的照片都看完了".into();
+                self.status = REVIEWED.into();
             }
             return;
         }
@@ -555,7 +615,8 @@ impl App {
                     return; // 剛從右鍵選單移除了照片，編號都變了，下一格再重畫。
                 }
             }
-            if moving {
+            // 只列出一部分時，看不出放開後會排在哪兩張之間。
+            if moving && !self.review_only {
                 self.move_photos(ui, &grid, origin);
             }
         });
@@ -574,7 +635,7 @@ impl App {
         }
         // 只列出一部分時看不出真正的前後順序，不給拖。
         if response.drag_started_by(PointerButton::Primary) && !self.review_only {
-            self.selected.insert(index);
+            self.lift_item(index);
             DragAndDrop::set_payload(ui.ctx(), Moving);
         }
 
@@ -689,18 +750,24 @@ impl App {
         if ui.button(format!("重新偵測{these}")).clicked() {
             self.detect_again(&self.selected.clone());
         }
-        if ui.add_enabled(self.can_mark_ok(), egui::Button::new("偵測沒問題").shortcut_text("F4")).clicked() {
-            self.mark_ok();
+        let sure = if count > 1 { egui::Button::new(format!("{these}偵測沒問題")) } else { egui::Button::new("偵測沒問題").shortcut_text("F4") };
+        if ui.add_enabled(!self.unsure().is_empty(), sure).clicked() {
+            self.mark_selected_ok();
         }
-        let mut skip = self.first_selected().is_some_and(|item| item.shot.skip);
+        // 有的輸出、有的不輸出時沒有打勾，按一下就全部不輸出。
+        let mut chosen = self.selected.iter().filter_map(|&index| self.document.items.get(index)).peekable();
+        let mut skip = chosen.peek().is_some() && chosen.all(|item| item.shot.skip);
         if ui.checkbox(&mut skip, "不輸出").clicked() {
             self.edit_selected(|item| item.shot.skip = skip);
             ui.close();
         }
         ui.separator();
         if ui.button("在檔案總管中顯示").clicked() {
-            if let Some(item) = self.document.items.get(self.current) {
-                open_with_system(&item.media.path, true);
+            const MOST: usize = 5;
+            let files = self.selected_files();
+            files.iter().take(MOST).for_each(|file| open_with_system(file, true));
+            if files.len() > MOST {
+                self.say(format!("選取的檔案在 {} 個資料夾，只打開前 {MOST} 個", files.len()));
             }
         }
         if ui.add(egui::Button::new("全選").shortcut_text("Ctrl+A")).clicked() {
@@ -753,6 +820,10 @@ impl App {
     /// 目前這張與所有選取的照片。
     pub fn chosen(&self) -> (usize, Vec<usize>) {
         (self.current, self.selected.iter().copied().collect())
+    }
+
+    pub fn files_to_show(&self) -> Vec<Arc<PathBuf>> {
+        self.selected_files()
     }
 
     pub fn undo_name(&self) -> Option<&'static str> {

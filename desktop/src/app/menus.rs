@@ -28,9 +28,7 @@ impl App {
                 self.select_all();
             }
             if item(some, "清空主畫面".into(), "") {
-                self.pick = None;
-                self.select_all();
-                self.remove_selected();
+                self.clear_items();
             }
             if item(true, "加入標題".into(), "T") {
                 self.add_title();
