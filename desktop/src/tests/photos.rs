@@ -565,7 +565,7 @@ fn text_positions_can_be_typed() {
     assert_eq!(titles(&window)[0].text, "第一行");
     shot(&mut window, "texts");
     assert!(window.query_by_label_contains("有 2 段沒有相機寫入的拍攝時間").is_some());
-    for (name, text) in [("X", "25"), ("顯示", "7.5 秒")] {
+    for (name, text) in [("X", "25"), ("顯示時間", "7.5 秒")] {
         let at = window.get_all_by_role_and_label(Role::SpinButton, name).next().unwrap().rect().center();
         window.hover_at(at);
         window.drag_at(at);

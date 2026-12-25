@@ -375,3 +375,21 @@ fn covers_are_centred_one_axis_at_a_time_and_start_inside_the_video() {
     let layer = layer(&window);
     assert_eq!((layer.footage.unwrap().start, layer.length), (2.5, 0.5), "只剩半秒可以放");
 }
+
+#[test]
+fn a_title_is_never_too_short_to_see() {
+    let folder = Folder::new("title");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    window.key_press(Key::T);
+    settle(&mut window);
+    window.set_size(vec2(1440.0, 1500.0));
+    settle(&mut window);
+    for (text, seconds) in [("0.01", 0.05), ("2", 2.0), ("0", 0.0)] {
+        enter(&mut window, "顯示時間", text);
+        assert_eq!(window.state().document().setup.texts.titles[0].seconds, seconds);
+    }
+    window.get_by_role_and_label(Role::CheckBox, "顯示這個標題").click();
+    settle(&mut window);
+    assert!(!window.state().document().setup.texts.titles[0].style.on);
+}

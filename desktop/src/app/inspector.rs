@@ -727,13 +727,16 @@ impl App {
                 }
                 ui.horizontal_wrapped(|ui| {
                     number(ui, "開始", &mut title_clip.at, 0.0..=86_400.0, 0.02, " 秒");
-                    let title = title(ui, "顯示", 64.0);
+                    let title = title(ui, "顯示時間", 64.0);
                     let field = seconds_field(&mut title_clip.seconds, "到結尾").range(0.0..=86_400.0);
-                    ui.add(field).labelled_by(title).on_hover_text("顯示幾秒；調到 0 就是一直到影片結束");
+                    let field = ui.add(field).labelled_by(title).on_hover_text("顯示幾秒；調到 0 就是一直到影片結束");
+                    if field.changed() && title_clip.seconds > 0.0 {
+                        title_clip.seconds = title_clip.seconds.max(SHORTEST);
+                    }
                 });
                 style_rows(ui, "title", &mut title_clip.style, fonts);
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut title_clip.style.on, "顯示");
+                    ui.checkbox(&mut title_clip.style.on, "顯示這個標題");
                     if ui.button("移除標題").clicked() {
                         removed = Some(index);
                     }
