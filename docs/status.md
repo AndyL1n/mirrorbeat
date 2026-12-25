@@ -95,4 +95,4 @@ macOS 桌面版自 2026-12-24 起暫緩，維護者通知之後才恢復；[行�
 | Core feature 拆分 | `Cargo.toml` 與 `src/lib.rs` 加入 `desktop`、`ffi` feature，桌面／CLI 測試標記 `required-features = ["desktop"]` | 已在 `feat/ios-core` 分支實作；本機已通過 24 項 Rust 純核心測試，尚未於 `macos-15` CI 實測 |
 | C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已在 `feat/ios-core` 分支實作；本機已通過 24 項 Rust 純核心測試與 4/4 iOS Simulator XCTest，待 CI 驗證 |
 | 自動建置與發布 | `.github/workflows/ios-core.yml` 於 `core-v*` tag 發布 `MirrorBeatCore.xcframework.zip`、`.sha256` 與 Swift 封裝 | 尚未加入本 PR、尚未於 `macos-15` 實測（因推送 workflow 檔受權限限制，目前先備份於本機分支） |
-| 圓形偵測純緩衝介面 | 讓 `detect.rs` 可接收原始像素與尺寸，而不綁定 `photo::Photo` | 待辦 |
+| 圓形偵測純緩衝介面 | `src/detect.rs` 提供原始像素偵測（`detect_bgr`、`detect_rgba`、`whole_bgr`、`candidates_bgr`、`near_bgr`），C ABI 暴露 `mb_detect_circle`／`mb_free_detect_result`，Swift 封裝提供 `MirrorBeatEngine.detectCircle` | 已在 `feat/detect-raw-ffi` 分支實作；本機通過 29 項純核心與 FFI 測試（1 項基準測試 ignored）及 C 標頭檔／Swift 型別檢查，待 CI 驗證 |

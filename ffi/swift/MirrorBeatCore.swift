@@ -60,6 +60,16 @@ public struct SubjectPlacement: Sendable, Equatable {
     public let sampling: SamplingMode
 }
 
+public struct DetectedSubject: Sendable, Equatable {
+    public let circle: SubjectCircle
+    public let confidence: Double
+
+    public init(circle: SubjectCircle, confidence: Double) {
+        self.circle = circle
+        self.confidence = confidence
+    }
+}
+
 public enum MirrorBeatEngine {
     /// 與 Rust 核心一致的拍點偵測取樣率（單聲道 f32）。
     public static let sampleRate: Double = 22_050
@@ -193,6 +203,50 @@ public enum MirrorBeatEngine {
             x: raw.x,
             y: raw.y,
             sampling: SamplingMode(rawValue: raw.sampling) ?? .original
+        )
+    }
+
+    public static func detectCircle(
+        rgba: [UInt8],
+        width: UInt32,
+        height: UInt32
+    ) throws -> DetectedSubject? {
+        try rgba.withUnsafeBufferPointer { buffer in
+            try detectCircle(rgba: buffer, width: width, height: height)
+        }
+    }
+
+    public static func detectCircle(
+        rgba: Data,
+        width: UInt32,
+        height: UInt32
+    ) throws -> DetectedSubject? {
+        try rgba.withUnsafeBytes { rawBuffer in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            return try detectCircle(rgba: bytes, width: width, height: height)
+        }
+    }
+
+    public static func detectCircle(
+        rgba: UnsafeBufferPointer<UInt8>,
+        width: UInt32,
+        height: UInt32
+    ) throws -> DetectedSubject? {
+        var raw = MbDetectResult()
+        defer { mb_free_detect_result(&raw) }
+
+        let status = mb_detect_circle(
+            rgba.baseAddress,
+            rgba.count,
+            width,
+            height,
+            &raw
+        )
+        try throwIfFailed(status: status, errorPointer: raw.error)
+        guard raw.found else { return nil }
+        return DetectedSubject(
+            circle: SubjectCircle(x: raw.x, y: raw.y, radius: raw.radius),
+            confidence: raw.confidence
         )
     }
 
