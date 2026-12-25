@@ -414,10 +414,7 @@ impl App {
         egui::Sides::new().shrink_left().truncate().show(
             ui,
             |ui| ui.label(RichText::new(title).strong()).on_hover_text("在清單裡拖曳照片可以調整順序"),
-            |ui| {
-                self.close_library_button(ui);
-                self.view_choice(ui);
-            },
+            |ui| self.view_choice(ui),
         );
         self.review_row(ui);
         egui::Panel::bottom("photo-actions").show_separator_line(false).show(ui, |ui| {

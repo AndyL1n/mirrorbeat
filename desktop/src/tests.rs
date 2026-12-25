@@ -2,6 +2,7 @@
 //!
 //! 設定 MIRRORBEAT_SHOTS 資料夾時會把畫面存成 PNG，方便檢查版面。
 
+mod library;
 mod photos;
 mod trim;
 mod youtube;
@@ -58,11 +59,15 @@ fn photo(folder: &Path, index: u32) -> PathBuf {
 
 /// 每 0.5 秒一下的短音，也就是 120 BPM。
 fn song(folder: &Path, seconds: u32) -> PathBuf {
+    tune(folder, "節拍", seconds, 880.0)
+}
+
+fn tune(folder: &Path, name: &str, seconds: u32, pitch: f64) -> PathBuf {
     const RATE: u32 = 22_050;
     let mut data = Vec::new();
     for index in 0..RATE * seconds {
         let time = f64::from(index % (RATE / 2)) / f64::from(RATE);
-        let value = (time * 880.0 * std::f64::consts::TAU).sin() * (-time * 40.0).exp() * 24_000.0;
+        let value = (time * pitch * std::f64::consts::TAU).sin() * (-time * 40.0).exp() * 24_000.0;
         data.extend((value as i16).to_le_bytes());
     }
     let mut wave = b"RIFF".to_vec();
@@ -73,7 +78,7 @@ fn song(folder: &Path, seconds: u32) -> PathBuf {
     wave.extend(b"\x02\0\x10\0data");
     wave.extend((data.len() as u32).to_le_bytes());
     wave.extend(data);
-    let path = folder.join("節拍.wav");
+    let path = folder.join(format!("{name}.wav"));
     fs::write(&path, wave).unwrap();
     path
 }
@@ -458,7 +463,8 @@ fn restores_unsaved_work_after_a_crash() {
     let document = window.state().document();
     assert!((document.setup.crf, document.setup.fps, document.items[1].hold) == (30, 60, 3));
     let music = document.music.clone().unwrap();
-    assert!(document.items.len() == 4 && music.source == folder.0.join("節拍.wav") && music.range.1 > 1.0);
+    let library = window.state().library();
+    assert!(document.items.len() == 4 && music.source == library.source(&library.tracks()[0]) && music.range.1 > 1.0);
     assert!(sessions().iter().any(|session| music.clip.starts_with(session)), "片段要搬到這次的工作資料夾");
     assert!(window.state().is_dirty() && window.state().project_path() == Some(&path));
     wait(&mut window, "換成新的備份", |_| backed_up(&folder) == [30] && backups(&folder).len() == 4);
@@ -530,6 +536,7 @@ fn clears_only_what_nobody_uses() {
             source: folder.0.join("音樂.wav"),
             range: (0.0, 1.0),
             clip: Arc::new(clip.clone()),
+            library: None,
             bpm: 120.0,
             beats: Arc::default(),
             duration: 1.0,

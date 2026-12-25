@@ -1,6 +1,7 @@
 //! 主視窗：左邊照片，右上釘住的雙預覽，右下可捲動的設定。
 
 mod layout;
+pub mod library;
 mod menus;
 mod photos;
 mod preferences;
@@ -9,6 +10,7 @@ mod recovery;
 mod youtube;
 
 use self::{
+    library::Shelf,
     photos::List,
     project::{is_project, Next, Storage},
     recovery::Recovery,
@@ -154,9 +156,8 @@ pub struct App {
     sound: Option<Arc<PathBuf>>,
     live: Option<Live>,
     trim: Option<Trim>,
+    shelf: Shelf,
     youtube: Import,
-    /// 正在擷取的片段：名稱、來源與範圍。
-    pending: Option<(String, PathBuf, (f64, f64))>,
     busy: Option<Busy>,
     notice: Option<(String, String)>,
     exported: Option<PathBuf>,
@@ -265,6 +266,7 @@ impl App {
             context: context.clone(),
         };
         let recovery = Recovery::new(&settings, &outbox);
+        let shelf = Shelf::new(settings.folder.as_deref());
         let mut app = Self {
             context: context.clone(),
             outbox,
@@ -295,8 +297,8 @@ impl App {
             sound: None,
             live: None,
             trim: None,
+            shelf,
             youtube: Import::default(),
-            pending: None,
             busy: None,
             notice: None,
             exported: None,
@@ -333,6 +335,12 @@ impl App {
 
     fn start(&mut self, title: &'static str) -> Arc<AtomicBool> {
         self.player.stop();
+        self.stop_audition();
+        self.begin(title)
+    }
+
+    /// 開始一件不影響播放的工作。
+    fn begin(&mut self, title: &'static str) -> Arc<AtomicBool> {
         let cancel = Arc::new(AtomicBool::new(false));
         self.busy = Some(Busy {
             title,
@@ -368,17 +376,21 @@ impl App {
                     }
                 }
                 Message::Log(text) | Message::Notice(text) => self.say(text),
-                Message::Photos(photos) => self.add_photos(photos),
+                Message::Photos(photos) => {
+                    self.add_photos(photos);
+                    self.import_waiting();
+                }
                 Message::Opened(opening) => self.show_project(*opening),
                 Message::Saved(path, saved) => self.finish_save(path, saved),
                 Message::Downloaded(download) => self.downloaded(download),
                 Message::Track(track) => {
                     self.busy = None;
-                    let need = self.document.photo_ends();
-                    self.trim =
-                        Some(Trim::new(track.title, track.source, &track.samples, track.stereo, track.range, need));
+                    let editing = track.source.editing.as_ref().map(|editing| &*editing.clip);
+                    self.shelf.select(track.source.track.as_deref(), editing);
+                    self.trim = Some(Trim::new(track, self.document.photo_ends()));
                 }
                 Message::Clip(clip) => self.use_clip(clip),
+                Message::Library(event) => self.library_event(event),
                 Message::Sound(clip, sound) if self.sound.as_ref() == Some(&clip) => match sound {
                     Ok(sound) => self.player.load(Some(sound)),
                     Err(error) => self.say(format!("這段音樂不能播放：{error}")),
@@ -413,8 +425,8 @@ impl App {
                 }
                 Message::Failed(error) => {
                     let title = self.busy.take().map_or("失敗", |busy| busy.title);
-                    self.pending = None;
                     self.storage.next = None;
+                    self.shelf.waiting.clear();
                     if error == mirrorbeat::CANCELLED {
                         self.say(format!("已取消：{title}"));
                     } else {
@@ -478,18 +490,23 @@ impl App {
         let analysis = clip.analysis;
         let text = format!("拍點分析完成：{:.1} BPM，{} 個拍點", analysis.bpm, analysis.beats.len());
         let old = self.document.music.take();
-        let (title, source, range) = match self.pending.take() {
-            Some(pending) => pending,
-            None => match old {
-                Some(music) => (music.title, music.source, music.range),
-                None => return,
-            },
+        let (title, source, range, library) = match (clip.origin, old) {
+            (Some(origin), _) => {
+                self.document.bpm_hint = origin.bpm_hint;
+                if let Some((track, clip)) = &origin.library {
+                    self.shelf.select(Some(track), Some(clip));
+                }
+                (origin.title, origin.source, origin.range, origin.library)
+            }
+            (None, Some(music)) => (music.title, music.source, music.range, music.library),
+            (None, None) => return,
         };
         self.document.music = Some(Music {
             title,
             source,
             range,
             clip: Arc::new(clip.path),
+            library,
             bpm: analysis.bpm,
             beats: Arc::new(analysis.beats),
             duration: analysis.duration,
@@ -521,7 +538,7 @@ impl App {
             return self.leave(Next::Open(path.clone()));
         }
         let mut photos = Vec::new();
-        let mut music = None;
+        let mut music = Vec::new();
         for file in files {
             if file.is_dir() {
                 match photo::list_photos(&file) {
@@ -531,51 +548,34 @@ impl App {
             } else if is_photo(&file) {
                 photos.push(file);
             } else if photo::has_extension(&file, &audio::EXTENSIONS) {
-                music = Some(file);
+                music.push(file);
             } else {
                 self.say(format!("不支援的檔案：{}", file.display()));
             }
         }
         photos.retain(|path| !self.document.items.iter().any(|item| *item.photo.path == *path));
-        if !photos.is_empty() {
+        if photos.is_empty() {
+            self.import_music(music);
+        } else {
+            self.shelf.waiting = music; // 一次做一件事，讀完照片再處理音樂。
             let cancel = self.start("加入照片");
             tasks::load_photos(self.outbox.clone(), photos, cancel);
-        } else if let Some(music) = music {
-            let title = music.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            self.open_track(title, music, None);
         }
-    }
-
-    fn open_track(&mut self, title: String, source: PathBuf, range: Option<(f64, f64)>) {
-        if let Some(program) = self.need_ffmpeg() {
-            let cancel = self.start("讀取音樂");
-            tasks::open_track(self.outbox.clone(), program, title, source, range, cancel);
-        }
-    }
-
-    fn analyse(&mut self, cut: Option<(PathBuf, (f64, f64))>, clip: PathBuf) {
-        if let Some(program) = self.need_ffmpeg() {
-            let hint = (self.document.bpm_hint > 0.0).then_some(self.document.bpm_hint);
-            let cancel = self.start("分析拍點");
-            tasks::prepare_clip(self.outbox.clone(), program, cut, clip, hint, cancel);
-        }
-    }
-
-    fn accept_trim(&mut self, trim: Trim) {
-        if let Err(error) = std::fs::create_dir_all(&self.session) {
-            self.warn("無法建立暫存資料夾", error.to_string());
-            return;
-        }
-        self.clips += 1;
-        let clip = self.session.join(format!("clip_{}.wav", self.clips));
-        self.pending = Some((trim.title.clone(), trim.source.clone(), trim.range));
-        self.document.bpm_hint = 0.0; // 指定的 BPM 是跟著歌的，不沿用上一首的。
-        self.analyse(Some((trim.source.clone(), trim.range)), clip);
     }
 
     fn analyse_again(&mut self) {
-        if let Some(clip) = self.document.music.as_ref().map(|music| music.clip.to_path_buf()) {
-            self.analyse(None, clip);
+        let Some(music) = self.document.music.clone() else {
+            return;
+        };
+        if let Some(program) = self.need_ffmpeg() {
+            let clip = tasks::Analysing {
+                path: music.clip.to_path_buf(),
+                range: music.range,
+                bpm_hint: self.document.bpm_hint,
+                place: music.library,
+            };
+            let cancel = self.start("分析拍點");
+            tasks::analyse_again(self.outbox.clone(), program, self.shelf.library.clone(), clip, cancel);
         }
     }
 
@@ -669,6 +669,7 @@ impl App {
         if egui::DragAndDrop::has_any_payload(ui.ctx()) {
             return; // 照片拖到一半時不能換掉選取的照片。
         }
+        self.library_shortcuts(ui);
         let typing = ui.ctx().egui_wants_keyboard_input();
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
         // 正在輸入數字或文字時也一樣復原整個專案，而不是只復原那一格。
@@ -684,7 +685,9 @@ impl App {
             if pressed(Modifiers::NONE, Key::Space) {
                 self.toggle_music();
             }
-            self.photo_shortcuts(ui);
+            if !self.is_library_visible() {
+                self.photo_shortcuts(ui);
+            }
         }
         if pressed(Modifiers::NONE, Key::F3) {
             self.next_review();
@@ -1175,9 +1178,12 @@ impl App {
                 if ui.button("從 YouTube…").on_hover_text("貼上影片連結，下載聲音後可以框選要用的段落").clicked() {
                     self.ask_youtube();
                 }
+                if ui.button("素材庫…").on_hover_text("從音樂素材庫挑選用過的音樂或片段（Ctrl+M）").clicked() {
+                    self.show_library(true);
+                }
                 if let Some(music) = self.document.music.clone() {
                     if ui.button("重新選取片段…").on_hover_text("用同一個音源重新框選要用的段落").clicked() {
-                        self.open_track(music.title.clone(), music.source.clone(), Some(music.range));
+                        self.trim_again(&music);
                     }
                     let (start, end) = music.range;
                     ui.label(format!("{}　[{} → {}]", music.title, clock(start), clock(end)));
@@ -1522,17 +1528,15 @@ impl App {
 
     fn dialogs(&mut self, frame: &eframe::Frame) {
         let context = self.context.clone();
-        if let Some(trim) = &mut self.trim {
-            match trim.show(&context) {
-                Some(Choice::Use) => {
-                    if let Some(trim) = self.trim.take() {
-                        self.accept_trim(trim);
-                    }
-                }
-                Some(Choice::Cancel) => self.trim = None,
-                None => {}
+        if let Some(choice) = self.trim.as_mut().and_then(|trim| trim.show(&context)) {
+            let trim = self.trim.take();
+            match (choice, trim) {
+                (Choice::Use, Some(trim)) => self.accept_trim(trim, false),
+                (Choice::Store, Some(trim)) => self.accept_trim(trim, true),
+                _ => {}
             }
         }
+        self.remove_dialog();
         self.leave_dialog(frame);
         self.recovery_dialog();
         self.youtube_dialog(frame);
@@ -1701,6 +1705,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.receive();
         self.sync_player();
+        self.watch_library(ui);
         self.check_close(ui);
         self.update_title();
         let dropped: Vec<PathBuf> = dropped_files(ui);
@@ -1710,6 +1715,7 @@ impl eframe::App for App {
             || self.exported.is_some()
             || self.storage.asking.is_some()
             || self.recovery.is_asking()
+            || self.shelf.asking.is_some()
             || self.youtube.open
             || self.show_settings;
         if !dropped.is_empty() && !modal {

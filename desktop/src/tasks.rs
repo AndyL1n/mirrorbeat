@@ -1,5 +1,6 @@
 //! 背景工作。每件事都在自己的執行緒完成，用訊息把進度與結果送回介面。
 
+use crate::app::library::Event as LibraryEvent;
 use eframe::egui;
 use mirrorbeat::{
     alignment::Size,
@@ -7,7 +8,9 @@ use mirrorbeat::{
     detect::{self, Found},
     encoders::{self, Report},
     export::{self, Event, Job},
+    files,
     housekeeping::{Backup, Places},
+    library::Library,
     photo::{capture_time, open_photo, TimeSource},
     project::{self, Audio, Opened, Project, Saved, Saving, Setup},
     youtube::{self, Download, Step},
@@ -47,17 +50,58 @@ pub struct Opening {
     pub backup: Option<Backup>,
 }
 
-pub struct Track {
+/// 要拿來選取片段的音樂。
+#[derive(Default)]
+pub struct Source {
     pub title: String,
-    pub source: PathBuf,
+    pub path: PathBuf,
+    /// 素材庫裡的歌曲代號；None 是沒有存進去。
+    pub track: Option<String>,
+    /// 一開始就選好的範圍。
     pub range: Option<(f64, f64)>,
+    pub editing: Option<Editing>,
+}
+
+/// 正在編輯素材庫的哪個片段。
+pub struct Editing {
+    pub clip: String,
+    pub name: String,
+    /// 一開始要不要勾選覆蓋；不覆蓋就另存一份。
+    pub replace: bool,
+}
+
+pub struct Track {
+    pub source: Source,
     pub samples: Vec<f32>,
     pub stereo: Sound,
+}
+
+/// 在選段視窗選好的一段。
+pub struct Cut {
+    pub source: Source,
+    pub range: (f64, f64),
+    /// 片段名稱，可以留空。
+    pub name: String,
+    pub replace: bool,
+    /// 只存進素材庫，專案的音樂不變。
+    pub store_only: bool,
+}
+
+/// 換成新的音樂時的來歷。
+pub struct Origin {
+    pub title: String,
+    pub source: PathBuf,
+    pub range: (f64, f64),
+    /// 素材庫裡的歌曲與片段代號。
+    pub library: Option<(String, String)>,
+    pub bpm_hint: f64,
 }
 
 pub struct Clip {
     pub path: PathBuf,
     pub analysis: Analysis,
+    /// None 是重新分析目前的片段。
+    pub origin: Option<Origin>,
 }
 
 /// 播放用的波形。
@@ -74,6 +118,7 @@ pub enum Message {
     Downloaded(Download),
     Track(Track),
     Clip(Clip),
+    Library(LibraryEvent),
     Sound(Arc<PathBuf>, Result<Sound, String>),
     Found(Arc<PathBuf>, Found),
     /// 重新偵測的結果；None 是找不到。
@@ -104,7 +149,7 @@ impl Outbox {
     }
 }
 
-fn spawn(outbox: Outbox, work: impl FnOnce(&Outbox) -> Result<Message, String> + Send + 'static) {
+pub fn spawn(outbox: Outbox, work: impl FnOnce(&Outbox) -> Result<Message, String> + Send + 'static) {
     thread::spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&outbox)));
         outbox.finish(result.unwrap_or_else(|_| Err("發生未預期的錯誤".into())));
@@ -249,6 +294,8 @@ pub struct SaveJob {
     pub bundle: bool,
     /// 這次執行的暫存資料夾；裡面的東西關閉程式就會消失，一定要複製。
     pub session: PathBuf,
+    /// 音樂素材庫；裡面的歌之後可能會刪掉，也一定要複製。
+    pub library: Option<PathBuf>,
     pub keep: HashSet<PathBuf>,
     pub known: HashMap<PathBuf, PathBuf>,
 }
@@ -256,7 +303,10 @@ pub struct SaveJob {
 pub fn save_project(outbox: Outbox, job: SaveJob, cancel: Arc<AtomicBool>) {
     spawn(outbox, move |outbox| {
         let options = Saving {
-            copy: &|path| job.bundle || path.starts_with(&job.session),
+            copy: &|path| {
+                let library = job.library.as_ref().is_some_and(|folder| path.starts_with(folder));
+                job.bundle || library || path.starts_with(&job.session)
+            },
             keep: &job.keep,
             known: &job.known,
             cancel: &cancel,
@@ -339,48 +389,184 @@ pub fn download(
     });
 }
 
-/// 解碼整首音樂，準備選取片段。
+/// 重新讀取素材庫的清單。
+pub fn list_tracks(outbox: &Outbox, library: &Library) {
+    outbox.send(Message::Library(LibraryEvent::Listed(library.tracks())));
+}
+
+/// 先把整首存進素材庫再解碼，準備選取片段。之後就算取消選取，整首也已經留著。
+/// library 是 None 就不存。
 pub fn open_track(
     outbox: Outbox,
     program: PathBuf,
-    title: String,
-    source: PathBuf,
-    range: Option<(f64, f64)>,
+    library: Option<Library>,
+    mut source: Source,
     cancel: Arc<AtomicBool>,
 ) {
     spawn(outbox, move |outbox| {
-        outbox.send(Message::Stage("讀取音樂並繪製波形".into()));
-        let (samples, stereo) = rayon::join(
-            || audio::decode(&program, &source, &cancel),
-            || audio::decode_stereo(&program, &source, &cancel),
-        );
-        Ok(Message::Track(Track {
-            title,
-            samples: samples?,
-            stereo: Arc::new(stereo?),
-            source,
-            range,
+        let mut failure = None;
+        if let Some(library) = &library {
+            let report = |text: &str| outbox.send(Message::Stage(text.into()));
+            match library.add(&source.path, &program, Some(&source.title), None, &cancel, &report) {
+                Ok(track) => {
+                    source.path = library.source(&track);
+                    source.editing = source.editing.filter(|editing| track.clip(&editing.clip).is_some());
+                    source.title = track.title;
+                    source.track = Some(track.id);
+                    list_tracks(outbox, library);
+                }
+                Err(error) if error == mirrorbeat::CANCELLED => return Err(error),
+                Err(error) => failure = Some(error),
+            }
+        }
+        let track = read_track(outbox, &program, source, &cancel)?;
+        // 磁碟滿了之類：音樂照樣能用。讀不出來的檔案在上面就已經回報了。
+        if let Some(error) = failure {
+            outbox.send(Message::Library(LibraryEvent::NotStored(error)));
+        }
+        Ok(Message::Track(track))
+    });
+}
+
+/// 解碼整首音樂。
+pub fn read_track(outbox: &Outbox, program: &Path, source: Source, cancel: &AtomicBool) -> Result<Track, String> {
+    outbox.send(Message::Stage("讀取音樂並繪製波形".into()));
+    let (samples, stereo) = rayon::join(
+        || audio::decode(program, &source.path, cancel),
+        || audio::decode_stereo(program, &source.path, cancel),
+    );
+    Ok(Track {
+        samples: samples?,
+        stereo: Arc::new(stereo?),
+        source,
+    })
+}
+
+/// 專案的一份片段，和它在素材庫裡的位置。
+pub struct Analysing {
+    pub path: PathBuf,
+    pub range: (f64, f64),
+    /// 指定的 BPM；0 是自動。
+    pub bpm_hint: f64,
+    /// 素材庫裡的歌曲與片段代號。
+    pub place: Option<(String, String)>,
+}
+
+/// 找出片段的拍點，並記在素材庫的片段裡，再次使用就不必重新分析。
+fn find_beats(
+    outbox: &Outbox,
+    program: &Path,
+    library: Option<&Library>,
+    clip: &Analysing,
+    cancel: &AtomicBool,
+) -> Result<Analysis, String> {
+    outbox.send(Message::Stage("分析拍點".into()));
+    let hint = (clip.bpm_hint > 0.0).then_some(clip.bpm_hint);
+    let analysis = audio::analyse(&audio::decode(program, &clip.path, cancel)?, hint)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(mirrorbeat::CANCELLED.into());
+    }
+    if let (Some(library), Some((track, place))) = (library, &clip.place) {
+        // 失敗通常是片段剛好被刪掉或改過了，只是下次要重新分析。
+        let _ = library.set_analysis(track, place, clip.range, clip.bpm_hint, &analysis);
+        list_tracks(outbox, library);
+    }
+    Ok(analysis)
+}
+
+pub fn analyse_again(
+    outbox: Outbox,
+    program: PathBuf,
+    library: Option<Library>,
+    clip: Analysing,
+    cancel: Arc<AtomicBool>,
+) {
+    spawn(outbox, move |outbox| {
+        let analysis = find_beats(outbox, &program, library.as_ref(), &clip, &cancel)?;
+        Ok(Message::Clip(Clip { path: clip.path, analysis, origin: None }))
+    });
+}
+
+/// 把選好的一段剪到 path、存進素材庫，再找出拍點給專案使用。
+pub fn cut_clip(
+    outbox: Outbox,
+    program: PathBuf,
+    library: Option<Library>,
+    cut: Cut,
+    path: PathBuf,
+    cancel: Arc<AtomicBool>,
+) {
+    spawn(outbox, move |outbox| {
+        let Cut { source, range, name, replace, store_only } = cut;
+        outbox.send(Message::Stage("擷取片段".into()));
+        audio::extract(&program, &source.path, range, &path, &cancel)?;
+        let mut place = None;
+        if let (Some(library), Some(track)) = (&library, source.track) {
+            let old = source.editing.as_ref().filter(|_| replace).map(|editing| &*editing.clip);
+            let stored = library.save_clip(&track, range, &path, &name, old);
+            list_tracks(outbox, library);
+            if store_only {
+                let _ = std::fs::remove_file(&path);
+                return stored.map(|clip| Message::Library(LibraryEvent::Stored(track, clip)));
+            }
+            match stored {
+                Ok(clip) => place = Some((track, clip.id)),
+                Err(error) => outbox.send(Message::Library(LibraryEvent::NotStored(error))),
+            }
+        }
+        let clip = Analysing { path, range, bpm_hint: 0.0, place };
+        let analysis = find_beats(outbox, &program, library.as_ref(), &clip, &cancel)?;
+        Ok(Message::Clip(Clip {
+            path: clip.path,
+            analysis,
+            origin: Some(Origin {
+                title: source.title,
+                source: source.path,
+                range,
+                library: clip.place,
+                bpm_hint: 0.0, // 指定的 BPM 是跟著歌的，不沿用上一首的。
+            }),
         }))
     });
 }
 
-/// 擷取片段並找出拍點。clip 已經存在時只重新分析。
-pub fn prepare_clip(
+/// 使用素材庫的片段。專案用自己的一份（path），之後素材庫的檔案改掉或刪掉都不影響。
+pub fn reuse_clip(
     outbox: Outbox,
     program: PathBuf,
-    cut: Option<(PathBuf, (f64, f64))>,
-    clip: PathBuf,
-    bpm: Option<f64>,
+    library: Library,
+    (track, clip): (String, String),
+    path: PathBuf,
     cancel: Arc<AtomicBool>,
 ) {
     spawn(outbox, move |outbox| {
-        if let Some((source, range)) = cut {
-            outbox.send(Message::Stage("擷取片段".into()));
-            audio::extract(&program, &source, range, &clip, &cancel)?;
-        }
-        outbox.send(Message::Stage("分析拍點".into()));
-        let analysis = audio::analyse(&audio::decode(&program, &clip, &cancel)?, bpm)?;
-        Ok(Message::Clip(Clip { path: clip, analysis }))
+        outbox.send(Message::Stage("取出片段".into()));
+        let file = library.clip_file(&track, &clip, &program, &cancel);
+        let found = library.track(&track);
+        let (Ok(file), Some(song)) = (&file, &found) else {
+            list_tracks(outbox, &library); // 可能是在另一個視窗刪掉的。
+            return Err(file.err().unwrap_or_else(|| "這首歌已經不在素材庫裡".into()));
+        };
+        let found = song.clip(&clip).ok_or("這個片段已經不在素材庫裡")?;
+        files::copy(file, &path, &cancel)?;
+        let range = found.range;
+        let bpm_hint = found.bpm_hint;
+        let clip = Analysing { path, range, bpm_hint, place: Some((track, clip)) };
+        let analysis = match &found.analysis {
+            Some(analysis) => analysis.clone(),
+            None => find_beats(outbox, &program, Some(&library), &clip, &cancel)?,
+        };
+        Ok(Message::Clip(Clip {
+            path: clip.path,
+            analysis,
+            origin: Some(Origin {
+                title: song.title.clone(),
+                source: library.source(song),
+                range,
+                library: clip.place,
+                bpm_hint,
+            }),
+        }))
     });
 }
 

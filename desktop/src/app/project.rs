@@ -45,6 +45,20 @@ pub(super) struct Storage {
     title: String,
 }
 
+impl Storage {
+    /// 拿來比對有沒有變動的內容。檔案換了位置時要一起更新，才不會變成還沒存檔。
+    pub fn documents_mut(&mut self) -> impl Iterator<Item = &mut Document> {
+        self.clean.iter_mut().chain(&mut self.saving)
+    }
+
+    /// 素材換了位置，但內容沒變；下次存檔不必再複製一次。
+    pub fn moved(&mut self, from: &Path, to: &Path) {
+        if let Some(copy) = self.copies.get(from).cloned() {
+            self.copies.insert(to.to_owned(), copy);
+        }
+    }
+}
+
 pub(super) fn is_project(path: &Path) -> bool {
     has_extension(path, &[EXTENSION])
 }
@@ -245,6 +259,7 @@ impl App {
             path,
             bundle: self.settings.bundle,
             session: self.session.clone(),
+            library: self.library_folder(),
             keep: self.history.files(),
             known: self.storage.copies.clone(),
         };

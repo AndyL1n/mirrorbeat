@@ -250,6 +250,13 @@ impl App {
         }
     }
 
+    /// 素材換了位置，已經寫下的備份還指著舊的，所以馬上重寫，不等下一次。
+    pub(super) fn renew_backup(&mut self) {
+        if self.recovery.written.is_some() && self.recovery.backed.as_ref() != Some(&self.document) {
+            self.write_backup(None);
+        }
+    }
+
     fn write_backup(&mut self, replaces: Option<Backup>) {
         self.recovery.send(Order::Save {
             project: Box::new(self.document.to_project()),

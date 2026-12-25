@@ -57,13 +57,15 @@ impl Item {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Music {
     pub title: String,
     pub source: PathBuf,
     pub range: (f64, f64),
     /// 擷取好的片段，分析、播放與輸出都用它。
     pub clip: Arc<PathBuf>,
+    /// 對應素材庫的歌曲與片段代號；不是從那裡來的就是 None。只在這台電腦有意義，不存進專案檔。
+    pub library: Option<(String, String)>,
     pub bpm: f64,
     pub beats: Arc<Vec<f64>>,
     pub duration: f64,
@@ -101,6 +103,7 @@ impl Music {
             source: audio.source.unwrap_or_else(|| audio.path.clone()),
             range,
             clip: Arc::new(audio.path),
+            library: None,
             bpm: analysis.bpm,
             beats: Arc::new(analysis.beats),
             duration: analysis.duration,
@@ -321,6 +324,11 @@ impl History {
     /// 這個樣子已經停下來，算完成一步。
     pub fn is_settled(&self, document: &Document) -> bool {
         self.settled == *document
+    }
+
+    /// 每一份紀錄。只用來更新不算編輯的事，例如檔案換了位置。
+    pub fn documents_mut(&mut self) -> impl Iterator<Item = &mut Document> {
+        self.undo.iter_mut().chain(&mut self.redo).chain([&mut self.settled, &mut self.seen])
     }
 
     pub fn is_pending(&self) -> bool {

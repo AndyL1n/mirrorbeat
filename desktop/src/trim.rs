@@ -3,23 +3,32 @@
 mod wave;
 
 use self::wave::Grab;
-use crate::player::Player;
+use crate::{
+    player::Player,
+    tasks::{Source, Track},
+};
 use eframe::egui;
 use mirrorbeat::onset::SAMPLE_RATE;
-use std::{path::PathBuf, sync::Arc};
 
 const BLOCK: usize = 64;
 const SHORTEST: f64 = 0.5;
 
 pub enum Choice {
     Use,
+    /// 只存到素材庫，專案的音樂不變。
+    Store,
     Cancel,
 }
 
 pub struct Trim {
-    pub title: String,
-    pub source: PathBuf,
+    pub source: Source,
     pub range: (f64, f64),
+    /// 片段名稱，可以留空。
+    pub name: String,
+    /// 覆蓋正在編輯的片段，不另存一份。
+    pub replace: bool,
+    /// 不能播放的原因。
+    error: String,
     /// 每張照片放完的時刻，從選取的起點算起；空的是還不知道節奏。
     ends: Vec<f64>,
     lock: bool,
@@ -40,23 +49,21 @@ pub fn clock(seconds: f64) -> String {
 }
 
 impl Trim {
-    pub fn new(
-        title: String,
-        source: PathBuf,
-        samples: &[f32],
-        stereo: Arc<Vec<i16>>,
-        range: Option<(f64, f64)>,
-        ends: Vec<f64>,
-    ) -> Self {
+    pub fn new(track: Track, ends: Vec<f64>) -> Self {
+        let Track { source, samples, stereo } = track;
         let duration = samples.len() as f64 / f64::from(SAMPLE_RATE);
         let peak = |block: &[f32]| block.iter().fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
         let mut player = Player::default();
         player.load(Some(stereo));
-        let range = range
+        let range = source
+            .range
             .filter(|&(start, end)| start >= 0.0 && end > start && start < duration)
             .map_or((0.0, duration), |(start, end)| (start, end.min(duration)));
+        let old = source.editing.as_ref().filter(|editing| editing.replace);
         Self {
-            title,
+            name: old.map(|editing| editing.name.clone()).unwrap_or_default(),
+            replace: old.is_some(),
+            error: String::new(),
             source,
             range,
             ends,
@@ -78,7 +85,7 @@ impl Trim {
         let modal = egui::Modal::new(egui::Id::unique("trim")).show(context, |ui| {
             ui.set_width(width);
             ui.heading("選取音樂片段");
-            ui.label(format!("{}　—　長度 {}", self.title, clock(self.duration)));
+            ui.label(format!("{}　—　長度 {}", self.source.title, clock(self.duration)));
             ui.weak("拖曳邊緣調整起訖，拖曳中間移動整段，空白處拉出新的一段，點一下移動播放游標；滾輪縮放波形，按住 Shift 左右移動。");
             self.wave(ui);
             self.scroll_bar(ui);
@@ -115,12 +122,24 @@ impl Trim {
                 ui.label(format!("長度 {}", clock(self.length())));
             });
             self.need_row(ui);
+            let stored = self.source.track.is_some();
+            if stored {
+                self.name_row(ui);
+            }
+            if !self.error.is_empty() {
+                ui.colored_label(ui.visuals().error_fg_color, &self.error);
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 self.listen_buttons(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(egui::RichText::new("使用這段").strong()).clicked() {
                         choice = Some(Choice::Use);
+                    }
+                    let store = egui::Button::new("只存到素材庫");
+                    let hover = "把這段存起來以後用，目前專案的音樂不變";
+                    if stored && ui.add(store).on_hover_text(hover).clicked() {
+                        choice = Some(Choice::Store);
                     }
                     if ui.button("取消").clicked() {
                         choice = Some(Choice::Cancel);
@@ -162,6 +181,26 @@ impl Trim {
             } else {
                 let rest = if length > need + 0.05 { format!("，多出 {:.2} 秒", length - need) } else { String::new() };
                 ui.weak(format!("✓ 這段 {length:.2} 秒夠放完 {photos} 張{rest}。建議長度 {need:.2} 秒。"));
+            }
+        });
+    }
+
+    fn name_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let title = ui.label("片段名稱").id;
+            let field = egui::TextEdit::singleline(&mut self.name).hint_text("可留空").char_limit(200).desired_width(260.0);
+            ui.add(field).labelled_by(title);
+            let Some(editing) = &self.source.editing else {
+                return;
+            };
+            let hover = "不勾選就另外存成一個新片段，原本的保留";
+            if ui.checkbox(&mut self.replace, "覆蓋原本的片段").on_hover_text(hover).changed() {
+                // 另存新片段時不要沿用舊名字，免得兩個片段分不清楚。
+                if self.replace && self.name.is_empty() {
+                    self.name.clone_from(&editing.name);
+                } else if !self.replace && self.name == editing.name {
+                    self.name.clear();
+                }
             }
         });
     }

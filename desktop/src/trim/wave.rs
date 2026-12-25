@@ -39,9 +39,7 @@ impl Trim {
         } else {
             (self.range.0, Some(self.range.1))
         };
-        if let Err(error) = self.player.play(start, end) {
-            self.title = error;
-        }
+        self.error = self.player.play(start, end).err().unwrap_or_default();
     }
 
     fn toggle(&mut self, all: bool) {

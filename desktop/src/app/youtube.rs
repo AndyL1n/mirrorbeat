@@ -1,7 +1,7 @@
 //! 從 YouTube 匯入音樂的視窗。下載交給使用者自己安裝的 yt-dlp。
 
 use super::{open_with_system, App};
-use crate::tasks;
+use crate::tasks::{self, Source};
 use eframe::egui::{self, Event, Key, RichText, Ui, ViewportCommand};
 use mirrorbeat::youtube::{self, Download};
 use std::path::{Path, PathBuf};
@@ -207,7 +207,7 @@ impl App {
         let known = self.youtube.downloads.iter().find(|known| known.id == id && known.path.is_file());
         if let Some(Download { title, path, .. }) = known.cloned() {
             self.say(format!("已經下載過，直接使用：{title}"));
-            return self.open_track(title, path, None);
+            return self.open_track(Source { title, path, ..Default::default() }, false);
         }
         let (Some(program), Some(ffmpeg)) = (self.youtube.program.clone(), self.need_ffmpeg()) else {
             return;
@@ -226,7 +226,7 @@ impl App {
         self.busy = None;
         self.say(format!("已下載：{}", download.title));
         self.youtube.downloads.push(download.clone());
-        self.open_track(download.title, download.path, None);
+        self.open_track(Source { title: download.title, path: download.path, ..Default::default() }, false);
     }
 }
 

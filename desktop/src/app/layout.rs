@@ -57,7 +57,7 @@ impl App {
         let widest = (ui.available_width() - REST).max(LIBRARY);
         let width = self.settings.library_width.clamp(LIBRARY, widest);
         let panel = egui::Panel::left("library").resizable(false).exact_size(width).show_separator_line(false);
-        let area = panel.show(ui, |ui| self.photo_panel(ui, frame)).response.rect;
+        let area = panel.show(ui, |ui| self.side_panel(ui, frame)).response.rect;
         let edge = Rect::from_center_size(area.right_center(), vec2(GRIP, area.height()));
         let grip = grip(ui, edge, "素材庫的寬度").on_hover_text("左右拖曳可調整素材庫的寬度");
         if let Some(pointer) = grip.interact_pointer_pos().filter(|_| grip.dragged()) {

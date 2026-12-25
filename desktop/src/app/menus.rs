@@ -39,6 +39,10 @@ impl App {
             if ui.add(library).clicked() {
                 self.toggle_library();
             }
+            let music = Button::selectable(self.is_library_visible(), "音樂素材庫").shortcut_text("Ctrl+M");
+            if ui.add(music).clicked() {
+                self.show_library(!self.is_library_visible());
+            }
             ui.separator();
             let chosen = self.view();
             for (index, view) in VIEWS.iter().enumerate() {
