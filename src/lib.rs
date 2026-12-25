@@ -47,6 +47,7 @@ pub mod timeline;
 pub mod tools;
 #[cfg(feature = "desktop")]
 pub mod video;
+#[cfg(feature = "desktop")]
 mod vision;
 #[cfg(feature = "desktop")]
 pub mod youtube;

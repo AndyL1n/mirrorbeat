@@ -48,6 +48,10 @@ serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
 sha2 = { version = "=0.11.3", default-features = false, optional = true }
 flate2 = { version = "1", optional = true }
 
+[lib]
+name = "mirrorbeat"
+crate-type = ["rlib", "staticlib"]
+
 [[bin]]
 name = "mirrorbeat"
 path = "src/main.rs"
