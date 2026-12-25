@@ -7,7 +7,7 @@ use super::{
     App,
 };
 use crate::tasks::{self, Message, Outbox};
-use eframe::egui::{self, vec2, Button, Key, RichText, Role, ScrollArea, Ui, WidgetInfo};
+use eframe::egui::{self, vec2, Button, RichText, Role, ScrollArea, Ui, WidgetInfo};
 use mirrorbeat::{
     tools::{Installed, Step, Tool, Toolbox},
     youtube::{self, Download, Programs},
@@ -20,6 +20,10 @@ use std::{
 
 /// 從 YouTube 匯入要用到的程式，依安裝的順序。
 const FOR_YOUTUBE: [Tool; 3] = [Tool::YtDlp, Tool::Deno, Tool::Ffmpeg];
+
+/// 都是我們安裝的，或電腦上原有的已經能用時，安裝按鈕上的字。
+const UPDATE: &str = "更新";
+const ANOTHER: &str = "另外安裝";
 
 /// 背景工作送回來的消息。
 pub enum Event {
@@ -35,15 +39,15 @@ pub enum Event {
 /// 沒有做成、要問使用者怎麼辦的事。
 pub enum Trouble {
     NotInstalled(Tool, String),
-    /// 電腦上原有的 yt-dlp 可能太舊；改用我們安裝的最新版也許就能下載。
+    /// 不是我們安裝的 yt-dlp 可能太舊；改用我們安裝的最新版也許就能下載。
     Outdated(String),
 }
 
 /// 沒有做成的時候，可以照樣再做一次的事。
 enum Job {
     Install(Vec<Tool>),
-    /// 下載 YouTube 的音樂；true 是先換成我們安裝的最新版 yt-dlp。
-    Download(bool),
+    /// 下載 YouTube 的音樂；裡面是電腦上已經有、但要先換成我們安裝的最新版的程式。
+    Download(Vec<Tool>),
 }
 
 /// 找到的程式，以及它的來歷。
@@ -104,15 +108,24 @@ pub(super) fn primary<'a>(ui: &Ui, text: &str) -> Button<'a> {
 
 /// 會下載什麼、從哪裡來、放在哪裡。在安裝的按鈕旁邊說清楚，按下去才算是同意。
 fn terms(ui: &mut Ui, tools: &[Tool]) {
+    sizes(ui, "只要安裝一次，下載", tools);
+    promise(ui);
+}
+
+/// 要下載多少，以及每個程式的授權。
+fn sizes(ui: &mut Ui, lead: &str, tools: &[Tool]) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.weak(format!("只要安裝一次，下載{}：", megabytes(tools)));
+        ui.weak(format!("{lead}{}：", megabytes(tools)));
         for (index, tool) in tools.iter().enumerate() {
             link(ui, tool.label(), tool.page());
             let end = if index + 1 < tools.len() { "、" } else { "。" };
             ui.weak(format!("（{} 授權）{end}", tool.license()));
         }
     });
+}
+
+fn promise(ui: &mut Ui) {
     ui.weak(
         "都從官方的 GitHub 發行頁下載，內容和公布的檢查碼相同才會安裝。\
          只放在 MirrorBeat 自己的資料夾，不需要系統管理員，也不會更動電腦上的其他程式。",
@@ -350,14 +363,43 @@ impl App {
     }
 
     /// 交給下載 YouTube 音樂的背景工作：現有的程式，以及要先安裝的。
-    /// renew 是電腦上原有的 yt-dlp 太舊，使用者同意改用我們安裝的。
-    pub(super) fn supplies(&mut self, renew: bool) -> Supplies {
-        self.setup.job = Some(Job::Download(renew));
-        let needed = |tool: &Tool| self.setup.program(*tool).is_none() || (renew && *tool != Tool::Ffmpeg);
-        Supplies {
+    /// renew 是現有的太舊，使用者同意改用我們安裝的。
+    pub(super) fn supplies(&mut self, renew: Vec<Tool>) -> Supplies {
+        let needed = |tool: &Tool| self.setup.program(*tool).is_none() || renew.contains(tool);
+        let supplies = Supplies {
             toolbox: self.settings.toolbox.clone(),
             paths: Tool::ALL.map(|tool| self.setup.program(tool).map(|program| program.path.clone())),
             needed: FOR_YOUTUBE.into_iter().filter(needed).collect(),
+        };
+        self.setup.job = Some(Job::Download(renew));
+        supplies
+    }
+
+    /// 再做一次沒有做成的事。使用者可能剛把缺少的程式放好，先重新找一遍，找到的就不必再下載。
+    fn try_again(&mut self) {
+        let outdated = matches!(self.setup.trouble.take(), Some(Trouble::Outdated(_)));
+        let missing = Tool::ALL.map(|tool| self.setup.program(tool).is_none());
+        self.find_tools();
+        let found = Tool::ALL.map(|tool| self.setup.program(tool).is_some());
+        let placed = |tool: &Tool| missing[*tool as usize] && found[*tool as usize];
+        match self.setup.job.take() {
+            Some(Job::Install(mut tools)) => {
+                tools.retain(|tool| !placed(tool));
+                if tools.is_empty() {
+                    self.say("找到剛才放好的程式了，不必再下載");
+                    self.go_on();
+                } else {
+                    self.install_tools(tools);
+                }
+            }
+            Some(Job::Download(mut renew)) => {
+                if outdated {
+                    renew = vec![Tool::YtDlp, Tool::Deno];
+                }
+                renew.retain(|tool| !placed(tool));
+                self.download(renew);
+            }
+            None => {}
         }
     }
 
@@ -405,21 +447,20 @@ impl App {
 
     fn ffmpeg_dialog(&mut self, frame: &eframe::Frame) {
         let (mut start, mut pick, mut later) = (false, false, false);
-        egui::Modal::new(egui::Id::unique("setup")).show(&self.context.clone(), |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("setup")).show(&self.context.clone(), |ui| {
             ui.set_width(460.0);
             ui.heading("先安裝 FFmpeg 就可以開始");
             ui.label("讀取音樂、找出拍點和輸出影片都要靠 FFmpeg，它是免費的開放原始碼程式。");
             ui.add_space(6.0);
             terms(ui, &[Tool::Ffmpeg]);
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 start = ui.add(primary(ui, "一鍵安裝")).clicked();
                 pick = ui.button("我已經有了，指定位置…").clicked();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    later = ui.button("稍後").clicked() || ui.input(|input| input.key_pressed(Key::Escape));
-                });
+                later = ui.button("稍後").clicked();
             });
         });
+        later |= modal.should_close();
         if start {
             self.install_tools(vec![Tool::Ffmpeg]);
         } else if pick {
@@ -437,12 +478,18 @@ impl App {
         self.shelf.dropped.clear();
     }
 
+    /// 現在用的是使用者自己指定的那一個。
+    fn is_chosen(&self, tool: Tool) -> bool {
+        self.setup.program(tool).is_some_and(|program| program.chosen)
+    }
+
     fn trouble_dialog(&mut self, frame: &eframe::Frame) {
         let Some(trouble) = &self.setup.trouble else {
             return;
         };
+        let whose = if self.is_chosen(Tool::YtDlp) { "你自己指定的" } else { "這台電腦上原有的" };
         let (mut again, mut pick, mut close) = (false, None, false);
-        egui::Modal::new(egui::Id::unique("setup_trouble")).show(&self.context.clone(), |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("setup_trouble")).show(&self.context.clone(), |ui| {
             ui.set_width(460.0);
             let (heading, reason) = match trouble {
                 Trouble::NotInstalled(tool, reason) => (format!("沒有裝好 {}", tool.label()), reason),
@@ -461,13 +508,13 @@ impl App {
                     sentence(ui, "也可以自己安裝：從", ("官方的發行頁", tool.page()), rest);
                 }
                 Trouble::Outdated(_) => {
-                    ui.label("現在用的是這台電腦上原有的 yt-dlp。可以另外安裝一份最新的，原有的不會更動。");
+                    ui.label(format!("現在用的是{whose} yt-dlp。可以另外安裝一份最新的並改用它，原本的檔案不會更動。"));
                     ui.add_space(6.0);
                     terms(ui, &[Tool::YtDlp, Tool::Deno]);
                 }
             }
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (label, tool) = match trouble {
                     Trouble::NotInstalled(tool, _) => ("再試一次", Some(*tool)),
                     Trouble::Outdated(_) => ("安裝最新版並再試一次", None),
@@ -476,18 +523,12 @@ impl App {
                 if let Some(tool) = tool.filter(|tool| *tool != Tool::Deno) {
                     pick = ui.button("指定位置…").clicked().then_some(tool);
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = ui.button("關閉").clicked() || ui.input(|input| input.key_pressed(Key::Escape));
-                });
+                close = ui.button("關閉").clicked();
             });
         });
+        close |= modal.should_close();
         if again {
-            let renew = matches!(self.setup.trouble.take(), Some(Trouble::Outdated(_)));
-            match self.setup.job.take() {
-                Some(Job::Install(tools)) => self.install_tools(tools),
-                Some(Job::Download(renewing)) => self.download(renew || renewing),
-                None => {}
-            }
+            self.try_again();
         } else if let Some(tool) = pick {
             self.pick_tool(tool, frame);
         } else if close {
@@ -514,8 +555,15 @@ impl App {
         }
         self.say(format!("{}：{}", tool.label(), file.display()));
         self.choose_tool(tool, Some(file));
-        self.setup.trouble = None;
-        self.go_on();
+        let stopped = self.setup.trouble.take().is_some();
+        match self.setup.job.take() {
+            // 下載停在缺少這個程式，現在有了就接著下載。
+            Some(Job::Download(mut renew)) if stopped => {
+                renew.retain(|other| *other != tool);
+                self.download(renew);
+            }
+            _ => self.go_on(),
+        }
     }
 
     // ------------------------------------------------------------ 其他視窗裡的部分
@@ -540,14 +588,29 @@ impl App {
             self.setup_group(ui, frame, "讀取音樂、輸出影片", &[Tool::Ffmpeg]);
             ui.add_space(6.0);
             self.setup_group(ui, frame, "從 YouTube 匯入音樂", &[Tool::YtDlp, Tool::Deno]);
+            ui.add_space(6.0);
+            promise(ui);
         });
+    }
+
+    /// 安裝的按鈕現在該寫什麼、會裝哪幾個。自己指定的不會被換掉，全部都是自己指定的就沒有東西可裝。
+    fn offer(&self, tools: &[Tool]) -> (&'static str, Vec<Tool>) {
+        let missing: Vec<_> = tools.iter().copied().filter(|&tool| self.setup.program(tool).is_none()).collect();
+        if !missing.is_empty() {
+            return ("一鍵安裝", missing);
+        }
+        let others: Vec<_> = tools.iter().copied().filter(|&tool| !self.is_chosen(tool)).collect();
+        let ours = !others.is_empty() && others.iter().all(|&tool| self.setup.installed(tool).is_some());
+        (if ours { UPDATE } else { ANOTHER }, others)
     }
 
     /// 每個程式固定一行，按鈕固定一列，狀態改變時其他東西才不會移動。
     fn setup_group(&mut self, ui: &mut Ui, frame: &eframe::Frame, purpose: &str, tools: &[Tool]) {
         ui.weak(purpose);
         for &tool in tools {
-            let label = tool.label();
+            // 指定的檔案不見了就由程式決定，但要說出來。
+            let lost = self.chosen_tool(tool).filter(|_| !self.is_chosen(tool));
+            let label = format!("{}{}", tool.label(), if lost.is_some() { "（自己指定的檔案不見了）" } else { "" });
             let mut color = ui.visuals().text_color();
             let (text, hint) = match self.setup.program(tool) {
                 Some(Program { path, chosen: true, .. }) => {
@@ -569,34 +632,43 @@ impl App {
                     (text, format!("{} 授權，來自 {}", tool.license(), tool.page()))
                 }
             };
+            let hint = lost.map_or(hint.clone(), |lost| format!("{hint}\n原本指定的：{}", lost.display()));
             ui.add(egui::Label::new(RichText::new(text).color(color)).truncate()).on_hover_text(hint);
         }
-        let ours = tools.iter().all(|&tool| self.setup.installed(tool).is_some());
-        let (names, first) = (list(tools), tools[0]);
+        sizes(ui, "由 MirrorBeat 安裝時下載", tools);
+        let first = tools[0];
+        let (text, wanted) = self.offer(tools);
+        let names = list(if wanted.is_empty() { tools } else { &wanted });
         ui.horizontal(|ui| {
             // 正在用它檢查顯示卡編碼器時不能換掉，等一下就好。
             let ready = !(self.probing && first == Tool::Ffmpeg);
             // 名稱相同的按鈕，用報讀軟體時也要分得出來。
-            let button = |ui: &mut Ui, text: &str, name: String, hint: String| {
-                let button = ui.add_enabled(ready, Button::new(text).min_size(vec2(76.0, 0.0)));
-                button.widget_info(|| WidgetInfo::labeled(Role::Button, ready, &name));
-                button.on_hover_text(hint).clicked()
+            let button = |ui: &mut Ui, enabled: bool, text: &str, name: String, hint: String| {
+                let enabled = ready && enabled;
+                let button = ui.add_enabled(enabled, Button::new(text).min_size(vec2(76.0, 0.0)));
+                button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &name));
+                button.on_hover_text(&hint).on_disabled_hover_text(hint).clicked()
             };
-            let (text, hint) = if ours {
-                ("更新", "到官方的發行頁確認，有新版才會下載".into())
-            } else {
-                let size = megabytes(tools);
-                let hint = format!("從官方的發行頁下載{size}，放在 MirrorBeat 自己的資料夾。\n電腦上原有的版本不會更動");
-                ("一鍵安裝", hint)
-            };
-            let install = button(ui, text, format!("{text} {names}"), hint);
             let label = first.label();
-            let hint = format!("已經有 {}.exe 時，可以改用自己的", first.name());
-            let pick = button(ui, "指定位置…", format!("指定 {label} 的位置…"), hint);
+            let size = megabytes(&wanted);
+            let hint = match text {
+                _ if wanted.is_empty() => format!("現在用的是自己指定的 {names}。要換成 MirrorBeat 安裝的，先按「改回自動」"),
+                UPDATE => "到官方的發行頁確認，有新版才會下載".into(),
+                ANOTHER => format!("從官方的發行頁下載{size}，之後改用這一份。\n電腦上原有的版本不會更動"),
+                _ => format!("從官方的發行頁下載{size}，放在 MirrorBeat 自己的資料夾"),
+            };
+            let install = button(ui, !wanted.is_empty(), text, format!("{text} {names}"), hint);
+            // 一組有兩個程式時，要看得出來只指定其中一個。
+            let shown = if tools.len() > 1 { format!("指定 {label} 位置…") } else { "指定位置…".into() };
+            let mut hint = format!("已經有 {}.exe 時，可以改用自己的", first.name());
+            if tools.contains(&Tool::Deno) {
+                hint += "。\nDeno 不必指定，把 deno.exe 放在 MirrorBeat.exe 旁邊就會找到";
+            }
+            let pick = button(ui, true, &shown, format!("指定 {label} 的位置…"), hint);
             let hint = "不用自己指定的檔案，由程式決定要用哪一個".into();
-            let automatic = self.chosen_tool(first).is_some() && button(ui, "改回自動", format!("{label} 改回自動"), hint);
+            let automatic = self.is_chosen(first) && button(ui, true, "改回自動", format!("{label} 改回自動"), hint);
             if install {
-                self.install_tools(tools.to_vec());
+                self.install_tools(wanted);
             } else if pick {
                 self.pick_tool(first, frame);
             } else if automatic {

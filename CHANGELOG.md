@@ -47,6 +47,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Songs in a dropped folder are imported together with its photos and videos.
 - Dropping files says which ones were not used: files that are already there, unsupported files, empty folders, and everything
   dropped while a dialog is open.
+- “再試一次” finds a program that has just been put in place by hand, and does not download it again.
+- Choosing a program with “指定位置…” after a download had stopped for lack of it continues that download.
+- Settings no longer offers “一鍵安裝” for components that already work. The button installs only what is missing, is called
+  “另外安裝” when a copy exists, and never replaces a program you chose. The size and the license are always visible.
+- Settings says when a chosen program no longer exists, and the button to choose yt-dlp says that it is only about yt-dlp.
+- The question about an outdated yt-dlp says whether it is one you chose or one found on the computer.
+- The dialogs about installing components can be closed with `Esc` or a click beside them, and leave `Esc` to a dialog above them.
 
 ### 繁體中文
 
@@ -80,6 +87,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 把影片拖到音樂軌或音樂素材庫，會當成音樂，只取聲音。
 - 拖進來的資料夾裡有音樂時，會和照片、影片一起匯入。
 - 拖放檔案時會說明哪些沒有用到：已經加入過的、不支援的、空的資料夾，以及對話框開著時拖進來的。
+- 自己把缺少的程式放好之後，按「再試一次」會先找到它，不必再下載。
+- 下載停在缺少某個程式時，用「指定位置…」選好就會接著下載。
+- 「設定」裡已經能用的元件不再顯示「一鍵安裝」：按鈕只安裝缺少的，已經有的寫成「另外安裝」，自己指定的不會被換掉；下載大小與授權直接看得到。
+- 自己指定的檔案不見時，「設定」會說明；指定 yt-dlp 的按鈕也寫明只和 yt-dlp 有關。
+- 詢問要不要換掉太舊的 yt-dlp 時，會分清楚是自己指定的，還是電腦上原有的。
+- 安裝元件的對話框可以按 `Esc` 或點外面關閉，上面還有別的視窗時不會搶走 `Esc`。
 
 ## [2.0.1] - 2026-12-25
 

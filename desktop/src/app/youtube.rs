@@ -3,7 +3,10 @@
 use super::{open_with_system, setup::primary, App};
 use crate::tasks::{self, Source};
 use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
-use mirrorbeat::youtube::{self, Download};
+use mirrorbeat::{
+    tools::Tool,
+    youtube::{self, Download},
+};
 use std::path::Path;
 
 const TERMS: &str = "https://www.youtube.com/t/terms";
@@ -133,11 +136,11 @@ impl App {
             self.say(format!("已經下載過，直接使用：{title}"));
             return self.open_track(Source { title, path, ..Default::default() }, false);
         }
-        self.download(false);
+        self.download(Vec::new());
     }
 
-    /// 下載剛才貼上的連結。renew 是先安裝最新版的 yt-dlp，不用電腦上原有的。
-    pub(super) fn download(&mut self, renew: bool) {
+    /// 下載剛才貼上的連結。renew 是要先換成最新版的程式，不用現有的。
+    pub(super) fn download(&mut self, renew: Vec<Tool>) {
         if let Err(error) = std::fs::create_dir_all(&self.session) {
             return self.warn("無法建立暫存資料夾", error.to_string());
         }
