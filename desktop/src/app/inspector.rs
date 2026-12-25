@@ -123,15 +123,15 @@ fn style_rows(ui: &mut Ui, id: &str, style: &mut Style, fonts: &mut Option<Vec<S
 
 /// 影片素材的原聲音量。回傳有沒有改。
 fn own_sound(ui: &mut Ui, footage: &mut Footage) -> bool {
-    let mut on = footage.volume > 0.0;
+    let mut on = !footage.mute;
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
         if ui.checkbox(&mut on, "播放影片原本的聲音").changed() {
-            footage.volume = if on { 1.0 } else { 0.0 };
+            footage.mute = !on;
             changed = true;
         }
         if on {
-            changed |= share(ui, "音量", &mut footage.volume, 0.01..=4.0, "100% 是原本的音量");
+            changed |= share(ui, "音量", &mut footage.volume, 0.0..=4.0, "100% 是原本的音量");
         }
     });
     changed

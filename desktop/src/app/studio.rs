@@ -53,7 +53,7 @@ fn needed(document: &Document) -> HashMap<PathBuf, ((f64, f64), f64)> {
     let shots = document.items.iter().map(|item| (&item.media, item.shot.footage));
     for (media, footage) in shots.chain(document.covers.iter().map(|cover| (&cover.media, cover.layer.footage))) {
         let audible = media.video.as_ref().is_some_and(|video| video.sound);
-        if let Some(footage) = footage.filter(|footage| audible && footage.volume > 0.0) {
+        if let Some(footage) = footage.filter(|footage| audible && footage.loudness() > 0.0) {
             add(&media.path, (footage.start, footage.length), footage.length);
         }
     }

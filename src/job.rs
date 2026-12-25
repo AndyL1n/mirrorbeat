@@ -73,7 +73,7 @@ impl Project {
                 from: footage.start,
                 at,
                 length: length.min(footage.rest()),
-                volume: footage.volume,
+                volume: footage.loudness(),
                 fade: (0.0, 0.0),
             })
         };
@@ -216,7 +216,7 @@ mod tests {
     fn uses_every_sound_that_can_be_heard() {
         let mut project = project(2);
         project.setup.fit = false;
-        let footage = |volume| Some(Footage { start: 1.0, length: 1.6, volume });
+        let footage = |volume| Some(Footage { start: 1.0, volume, mute: false, ..Footage::new(1.6) });
         project.shots[1].footage = footage(0.5);
         project.shots[1].hold = 1;
         let layer = |volume, at, track| Layer {

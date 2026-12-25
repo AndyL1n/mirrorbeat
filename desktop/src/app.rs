@@ -366,7 +366,7 @@ impl App {
                 let media = app.media(loaded);
                 // 影片裡不一定有主體，沒把握就整張放進畫面，之後還可以改。
                 let whole = media.video.is_some() && found.is_none_or(|found| found.confidence < 0.5);
-                let footage = media.video.as_ref().map(|video| Footage { start: 0.0, length: video.seconds, volume: 0.0 });
+                let footage = media.video.as_ref().map(|video| Footage::new(video.seconds));
                 let shot = Shot { name: media.name.clone(), found, whole, footage, ..Shot::new(media.path.to_path_buf()) };
                 app.document.items.push(Item::new(media, shot));
             }

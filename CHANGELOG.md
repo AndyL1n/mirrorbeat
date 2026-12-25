@@ -33,6 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Enter` and `Esc` answer only the dialog on top, not also the question about unsaved work or the backup below it.
 - `Enter` after typing the start or the end of a clip confirms the number. It used to accept the clip and close the window.
 - 「時機」 is disabled while both the beat zoom and the flash are 0, because it has nothing to act on.
+- Muting the sound of a video and turning it on again keeps its volume. It used to go back to 100%.
+- The speaker of the main track ignores videos that are not exported.
 
 ### 繁體中文
 
@@ -57,6 +59,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Enter` 與 `Esc` 只回答最上面的對話框，不會連底下的「尚未儲存」或「還原上次的內容」一起回答。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
 - 「拍點放大」與「閃光」都是 0 時，「時機」會停用，因為沒有效果可以觸發。
+- 影片的原聲關掉再打開，音量會留著，以前會回到 100%。
+- 主畫面軌道的喇叭不再把「不輸出」的影片算進去。
 
 ## [2.0.1] - 2026-12-25
 

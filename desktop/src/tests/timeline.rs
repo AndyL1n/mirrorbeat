@@ -66,7 +66,7 @@ fn a_fixed_rhythm_makes_every_main_clip_equally_long() {
         // 一段設了拍數、一段自訂秒數、一段是影片。
         let items = &mut window.state_mut().document_mut().items;
         (items[0].shot.hold, items[1].shot.seconds) = (5, Some(0.3));
-        items[2].shot.footage = Some(Footage { start: 0.0, length: 3.0, volume: 0.0 });
+        items[2].shot.footage = Some(Footage::new(3.0));
     }
     window.get_by_label("音樂").click();
     settle(&mut window);

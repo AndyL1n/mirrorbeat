@@ -583,10 +583,13 @@ impl App {
                         self.show_library(true);
                     }
                 }
-                Lane::Main if self.document.items.iter().any(|item| own_sound(&item.media)) => {
-                    let loud = self.document.items.iter().any(|item| is_loud(item.shot.footage));
+                // 不輸出的影片聽不到，不能讓喇叭看起來是開著的。
+                Lane::Main if self.document.active().any(|item| own_sound(&item.media)) => {
+                    let mut items: Vec<_> =
+                        self.document.items.iter_mut().filter(|item| !item.shot.skip && own_sound(&item.media)).collect();
+                    let loud = items.iter().any(|item| is_loud(item.shot.footage));
                     if mute_button(ui, corner, "main-sound", !loud, "主畫面影片的原聲") {
-                        self.document.items.iter_mut().for_each(|item| set_loud(&mut item.shot.footage, !loud));
+                        items.iter_mut().for_each(|item| set_loud(&mut item.shot.footage, !loud));
                     }
                 }
                 Lane::Cover(track) if !row.empty => {
@@ -613,12 +616,15 @@ impl App {
 }
 
 fn is_loud(footage: Option<mirrorbeat::project::Footage>) -> bool {
-    footage.is_some_and(|footage| footage.volume > 0.0)
+    footage.is_some_and(|footage| footage.loudness() > 0.0)
 }
 
 fn set_loud(footage: &mut Option<mirrorbeat::project::Footage>, loud: bool) {
     if let Some(footage) = footage {
-        footage.volume = if loud { 1.0 } else { 0.0 };
+        footage.mute = !loud;
+        if loud && footage.volume <= 0.0 {
+            footage.volume = 1.0; // 音量是 0 的話，打開了還是聽不到。
+        }
     }
 }
 

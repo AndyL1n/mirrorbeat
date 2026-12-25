@@ -348,7 +348,7 @@ mod tests {
     }
 
     fn video(seconds: f64) -> Shot {
-        Shot { footage: Some(Footage { start: 1.0, length: 1.0 + seconds, volume: 0.0 }), ..Shot::new("a.mp4".into()) }
+        Shot { footage: Some(Footage { start: 1.0, ..Footage::new(1.0 + seconds) }), ..Shot::new("a.mp4".into()) }
     }
 
     fn arrange(setup: &Setup, shots: &[Shot], sounds: &[Sound]) -> Score {
