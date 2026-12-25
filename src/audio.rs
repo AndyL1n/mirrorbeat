@@ -1,7 +1,18 @@
 //! 音訊解碼、擷取與拍點分析。解碼交給 FFmpeg，任何它認得的影音檔都能用。
 
-use crate::{ffmpeg, onset, tempo};
-use std::{path::Path, sync::atomic::AtomicBool};
+use crate::{
+    ffmpeg,
+    mix::{Wave, CHANNELS, RATE},
+    onset,
+    photo::has_extension,
+    tempo,
+};
+use std::{
+    io::{self, Read},
+    path::Path,
+    process::Command,
+    sync::{atomic::AtomicBool, Arc},
+};
 
 /// 可匯入的副檔名，檔案對話框、拖放與專案檔檢查共用。影片只取聲音。
 pub const EXTENSIONS: [&str; 19] = [
@@ -18,8 +29,25 @@ pub struct Analysis {
 
 /// 解成分析用的單聲道波形（取樣率見 [`onset::SAMPLE_RATE`]）。
 pub fn decode(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
-    let rate = onset::SAMPLE_RATE.to_string();
-    let bytes = pcm(program, input, &["-ac", "1", "-ar", &rate, "-f", "f32le", "-c:a", "pcm_f32le"], cancel)?;
+    mono(reading(program, input, 0)?, cancel)
+}
+
+/// 同 [`decode`]，但只解 start 到 end 秒；秒數的算法見 [`decode_range`]。
+pub fn decode_part(
+    program: &Path,
+    input: &Path,
+    (start, end): (f64, f64),
+    cancel: &AtomicBool,
+) -> Result<Vec<f32>, String> {
+    let place = |seconds: f64| (seconds * f64::from(onset::SAMPLE_RATE)).round() as u64;
+    check_range((start, end))?;
+    mono(cut(program, input, onset::SAMPLE_RATE, (place(start), place(end)))?, cancel)
+}
+
+fn mono(mut command: Command, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
+    command.args(["-ac", "1", "-ar", &onset::SAMPLE_RATE.to_string()]);
+    command.args(["-f", "f32le", "-c:a", "pcm_f32le", "pipe:1"]);
+    let bytes = ffmpeg::capture(&mut command, cancel, None).map_err(unreadable)?;
     let (samples, remainder) = bytes.as_chunks::<4>();
     if samples.is_empty() || !remainder.is_empty() {
         return Err("音訊檔沒有完整的波形資料".into());
@@ -29,8 +57,7 @@ pub fn decode(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<Vec<f
 
 /// 解成播放用的 48 kHz 雙聲道。
 pub fn decode_stereo(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<Vec<i16>, String> {
-    let bytes = pcm(program, input, &["-ac", "2", "-ar", "48000", "-f", "s16le", "-c:a", "pcm_s16le"], cancel)?;
-    Ok(bytes.as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes).collect())
+    stereo(reading(program, input, 0)?, 0, cancel)
 }
 
 /// 整首的秒數。只拆開容器、不解碼，很長的合輯也很快；沒有聲音可讀就失敗。
@@ -53,21 +80,84 @@ pub fn duration(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<f64
 
 /// 試聽用，格式同 [`decode_stereo`]。只解開頭的 15 分鐘，長達數小時的合輯才不會佔滿記憶體。
 pub fn decode_opening(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<Vec<i16>, String> {
-    let format = ["-t", "900", "-ac", "2", "-ar", "48000", "-f", "s16le", "-c:a", "pcm_s16le"];
-    let bytes = pcm(program, input, &format, cancel)?;
-    Ok(bytes.as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes).collect())
+    let mut command = reading(program, input, 0)?;
+    command.args(["-t", "900"]);
+    stereo(command, 0, cancel)
 }
 
-fn pcm(program: &Path, input: &Path, format: &[&str], cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+/// 只解開 start 到 end 秒，格式同 [`decode_stereo`]。再長的檔案也只花這一段的時間與記憶體。
+///
+/// 秒數從檔案開始播放時算起。影片的聲音比畫面晚開始時前面會補靜音，兩者才對得上；檔案比 end 早結束
+/// 就只到結尾為止。內容和整首解開時的同一段一模一樣，只有 WebM、Matroska 與 WMA 例外：它們的時間
+/// 只記到毫秒，可能差 1 毫秒。
+pub fn decode_range(
+    program: &Path,
+    input: &Path,
+    (start, end): (f64, f64),
+    cancel: &AtomicBool,
+) -> Result<Wave, String> {
+    // 前後各多解 1 毫秒。混音時秒數換成格可能差一格，接起來的地方不能剛好少掉那一格。
+    const SPARE: u64 = RATE as u64 / 1000;
+    check_range((start, end))?;
+    let rate = f64::from(RATE);
+    let first = ((start * rate) as u64).saturating_sub(SPARE);
+    let last = ((end * rate) as u64).saturating_add(SPARE);
+    let samples = stereo(cut(program, input, RATE, (first, last))?, last - first, cancel)?;
+    Ok(Wave { samples: Arc::new(samples), start: first as f64 / rate })
+}
+
+fn check_range((start, end): (f64, f64)) -> Result<(), String> {
+    if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
+        return Err("音樂片段的起訖不正確".into());
+    }
+    Ok(())
+}
+
+/// 讀出第 first 格到第 last 格之前，rate 是解出來的取樣率。
+fn cut(program: &Path, input: &Path, rate: u32, (first, last): (u64, u64)) -> Result<Command, String> {
+    /// MP3、AAC 與 Opus 的每一小段都要靠前面的內容才還原得出來，所以提早幾秒開始解，再丟掉多的。
+    const PREROLL: u64 = 2;
+    // 從整秒開始，換算取樣率之後的每一格才會和整首解開時落在同樣的位置。
+    // 沒有容器的 AC-3 沒有時間可查，FFmpeg 只能照檔案大小估計，只好從頭解。
+    let rough = has_extension(input, &["ac3"]);
+    let seek = if rough { 0 } else { (first / u64::from(rate)).saturating_sub(PREROLL) };
+    let origin = seek * u64::from(rate);
+    let mut command = reading(program, input, seek)?;
+    command.arg("-af").arg(format!(
+        "aresample={rate}:async=1:first_pts=0,atrim=start_sample={}:end_sample={}",
+        first - origin,
+        last - origin,
+    ));
+    Ok(command)
+}
+
+/// 讀出檔案裡的第一條聲音，從第 seek 秒開始；還要接上輸出的格式。
+fn reading(program: &Path, input: &Path, seek: u64) -> Result<Command, String> {
     ffmpeg::check(program)?;
     let mut command = ffmpeg::command(program);
-    command
-        .args(["-v", "error", "-nostdin"])
-        .args(ffmpeg::media_input(input)?)
-        .args(["-map", "0:a:0", "-vn"])
-        .args(format)
-        .arg("pipe:1");
-    ffmpeg::capture(&mut command, cancel, None).map_err(unreadable)
+    command.args(["-v", "error", "-nostdin"]);
+    if seek > 0 {
+        command.args(["-ss", &seek.to_string()]);
+    }
+    command.args(ffmpeg::media_input(input)?).args(["-map", "0:a:0", "-vn"]);
+    Ok(command)
+}
+
+/// frames 是預計有多少格，不知道就填 0。邊收邊轉換，記憶體裡不會同時有兩份。
+fn stereo(mut command: Command, frames: u64, cancel: &AtomicBool) -> Result<Vec<i16>, String> {
+    const MOST: u64 = 10 * 60 * RATE as u64; // 專案檔寫的長度不一定是真的，先留 10 分鐘，不夠再加。
+    command.args(["-ac", "2", "-ar", &RATE.to_string(), "-f", "s16le", "-c:a", "pcm_s16le", "pipe:1"]);
+    let take = |mut output: std::process::ChildStdout| -> io::Result<Vec<i16>> {
+        let mut samples = Vec::with_capacity(frames.min(MOST) as usize * CHANNELS);
+        let mut block = Vec::new();
+        while output.by_ref().take(1 << 20).read_to_end(&mut block)? > 0 {
+            samples.extend(block.as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes));
+            block.clear();
+        }
+        samples.shrink_to_fit();
+        Ok(samples)
+    };
+    ffmpeg::read(&mut command, cancel, None, take).map_err(unreadable)
 }
 
 /// 給使用者看的說明。FFmpeg 前面幾行是檔案的完整路徑和記憶體位址，只留最後一行的原因。
@@ -88,9 +178,7 @@ pub fn extract(
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     ffmpeg::check(program)?;
-    if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
-        return Err("音樂片段的起訖不正確".into());
-    }
+    check_range((start, end))?;
     let mut command = ffmpeg::command(program);
     command
         .args(["-y", "-v", "error", "-nostdin", "-ss", &format!("{start:.3}")])

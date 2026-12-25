@@ -33,6 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Package the Rust desktop program as a folder and zip file, with license texts and a `--selftest` option.
 - Keep DLLs next to an opened project from being loaded by the Rust version.
 - Fix exports that never finished with FFmpeg 9.1 when a mono song had bass right after silence.
+- The live preview of the Rust version follows the sound that can be heard. Music no longer clicks when it starts or
+  stops in the middle of a song, and is played to its very end.
 
 ### 繁體中文
 
@@ -60,6 +62,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rust 桌面程式可打包成資料夾版與壓縮檔，附上授權全文，並可用 `--selftest` 自我檢查。
 - Rust 版不會載入放在專案旁邊的 DLL。
 - 修正使用 FFmpeg 9.1 時，單聲道音樂在靜音後接低音會讓輸出永遠不結束的問題。
+- Rust 版的即時預覽跟著真正聽得到的聲音走。從歌的中間開始或停下來不再有「啪」的一聲，也會完整播到最後一刻。
 
 ## [1.1.0] - 2026-12-24
 

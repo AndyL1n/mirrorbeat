@@ -4,9 +4,9 @@ use std::{
     env,
     ffi::OsString,
     fs,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStdout, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
@@ -109,19 +109,29 @@ pub fn capture(
     cancel: &AtomicBool,
     timeout: Option<Duration>,
 ) -> Result<Vec<u8>, String> {
+    read(command, cancel, timeout, |mut output| {
+        let mut data = Vec::new();
+        output.read_to_end(&mut data).map(|_| data)
+    })
+}
+
+/// 同 [`capture`]，標準輸出由 take 邊收邊處理，資料很多時不必先整份放進記憶體。
+pub fn read<T: Send>(
+    command: &mut Command,
+    cancel: &AtomicBool,
+    timeout: Option<Duration>,
+    take: impl FnOnce(ChildStdout) -> io::Result<T> + Send,
+) -> Result<T, String> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("無法啟動 FFmpeg：{error}"))?;
-    let mut stdout = child.stdout.take().expect("已設為 pipe");
+    let stdout = child.stdout.take().expect("已設為 pipe");
     let mut stderr = child.stderr.take().expect("已設為 pipe");
     thread::scope(|scope| {
-        let output = scope.spawn(move || {
-            let mut data = Vec::new();
-            stdout.read_to_end(&mut data).map(|_| data)
-        });
+        let output = scope.spawn(move || take(stdout));
         let message = scope.spawn(move || {
             let mut data = Vec::new();
             let _ = stderr.read_to_end(&mut data);
