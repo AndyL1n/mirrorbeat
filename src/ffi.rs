@@ -1,0 +1,566 @@
+//! 給原生 App（例如 iOS Swift）呼叫的穩定 C ABI。
+//!
+//! 只暴露純演算法核心（拍點偵測、排程、對齊計算），不帶入檔案系統、影像解碼或 FFmpeg。
+//! 每個進入點都攔截 panic，避免跨越 C ABI 邊界導致未定義行為。
+
+use crate::alignment::{self, Circle, Sampling, Size};
+use crate::onset;
+use crate::planner::{self, Schedule, Span};
+use crate::tempo;
+use std::ffi::{c_char, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ptr;
+use std::slice;
+
+pub const MB_OK: i32 = 0;
+pub const MB_ERR_INPUT: i32 = -1;
+pub const MB_ERR_PANIC: i32 = -2;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MbSpan {
+    pub start: f64,
+    pub end: f64,
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct MbPlanResult {
+    pub spans: *mut MbSpan,
+    pub len: usize,
+    pub notice: *mut c_char,
+    pub error: *mut c_char,
+}
+
+impl Default for MbPlanResult {
+    fn default() -> Self {
+        Self {
+            spans: ptr::null_mut(),
+            len: 0,
+            notice: ptr::null_mut(),
+            error: ptr::null_mut(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct MbBeatsResult {
+    pub bpm: f64,
+    pub duration: f64,
+    pub beats: *mut f64,
+    pub len: usize,
+    pub error: *mut c_char,
+}
+
+impl Default for MbBeatsResult {
+    fn default() -> Self {
+        Self {
+            bpm: 0.0,
+            duration: 0.0,
+            beats: ptr::null_mut(),
+            len: 0,
+            error: ptr::null_mut(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct MbPlacementResult {
+    pub width: u32,
+    pub height: u32,
+    pub x: i64,
+    pub y: i64,
+    /// 0 = Original, 1 = Area, 2 = Lanczos4
+    pub sampling: u8,
+    pub error: *mut c_char,
+}
+
+impl Default for MbPlacementResult {
+    fn default() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            x: 0,
+            y: 0,
+            sampling: 0,
+            error: ptr::null_mut(),
+        }
+    }
+}
+
+fn to_c_string(message: impl AsRef<str>) -> *mut c_char {
+    // 若訊息意外包含 NUL 字元，改以取代字元避免 CString 建構失敗。
+    let text = message.as_ref();
+    CString::new(text)
+        .or_else(|_| CString::new(text.replace('\0', " ")))
+        .map(CString::into_raw)
+        .unwrap_or(ptr::null_mut())
+}
+
+fn slice_from_raw<'a, T>(ptr: *const T, len: usize) -> Result<&'a [T], &'static str> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if ptr.is_null() {
+        return Err("傳入的陣列指標為空");
+    }
+    Ok(unsafe { slice::from_raw_parts(ptr, len) })
+}
+
+fn boxed_slice_into_raw<T>(values: Vec<T>) -> (*mut T, usize) {
+    if values.is_empty() {
+        return (ptr::null_mut(), 0);
+    }
+    let len = values.len();
+    let ptr = Box::into_raw(values.into_boxed_slice()) as *mut T;
+    (ptr, len)
+}
+
+unsafe fn free_boxed_slice<T>(ptr: *mut T, len: usize) {
+    if !ptr.is_null() && len > 0 {
+        drop(Box::from_raw(slice::from_raw_parts_mut(ptr, len)));
+    }
+}
+
+unsafe fn free_c_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        drop(CString::from_raw(ptr));
+    }
+}
+
+fn write_plan(out: &mut MbPlanResult, result: Result<planner::Plan, &'static str>) -> i32 {
+    match result {
+        Ok(plan) => {
+            let spans: Vec<MbSpan> = plan
+                .spans
+                .into_iter()
+                .map(|Span { start, end }| MbSpan { start, end })
+                .collect();
+            let (ptr, len) = boxed_slice_into_raw(spans);
+            *out = MbPlanResult {
+                spans: ptr,
+                len,
+                notice: plan.notice.map(to_c_string).unwrap_or(ptr::null_mut()),
+                error: ptr::null_mut(),
+            };
+            MB_OK
+        }
+        Err(message) => {
+            *out = MbPlanResult {
+                error: to_c_string(message),
+                ..MbPlanResult::default()
+            };
+            MB_ERR_INPUT
+        }
+    }
+}
+
+/// 回傳核心版本字串（靜態生命週期，呼叫端不可釋放）。
+#[no_mangle]
+pub extern "C" fn mb_core_version() -> *const c_char {
+    static VERSION: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes();
+    VERSION.as_ptr().cast()
+}
+
+/// 分析 22,050 Hz 單聲道 f32 波形的速度與拍點時間（秒）。
+///
+/// # Safety
+/// 若 `len > 0`，`samples` 必須指向至少 `len` 個有效的 `f32`。`out` 必須是可寫的有效指標。
+#[no_mangle]
+pub unsafe extern "C" fn mb_analyze_beats(
+    samples: *const f32,
+    len: usize,
+    has_bpm_override: bool,
+    bpm_override: f64,
+    out: *mut MbBeatsResult,
+) -> i32 {
+    if out.is_null() {
+        return MB_ERR_INPUT;
+    }
+    let out = &mut *out;
+    *out = MbBeatsResult::default();
+    let status = catch_unwind(AssertUnwindSafe(|| {
+        let waveform = slice_from_raw(samples, len)?;
+        if has_bpm_override && (!bpm_override.is_finite() || !(1.0..=1000.0).contains(&bpm_override))
+        {
+            return Err("BPM 須介於 1 到 1000");
+        }
+        let duration = waveform.len() as f64 / f64::from(onset::SAMPLE_RATE);
+        let envelope = onset::envelope(waveform)?;
+        let rate = f64::from(onset::SAMPLE_RATE) / onset::HOP as f64;
+        let bpm = if has_bpm_override {
+            bpm_override
+        } else {
+            tempo::estimate(&envelope, rate)?
+        };
+        let frames = tempo::track(&envelope, 60.0 * rate / bpm, 100.0)?;
+        let beats: Vec<f64> = frames.into_iter().map(|frame| frame as f64 / rate).collect();
+        Ok((bpm, duration, beats))
+    }));
+    match status {
+        Ok(Ok((bpm, duration, beats))) => {
+            let (ptr, len) = boxed_slice_into_raw(beats);
+            *out = MbBeatsResult {
+                bpm,
+                duration,
+                beats: ptr,
+                len,
+                error: ptr::null_mut(),
+            };
+            MB_OK
+        }
+        Ok(Err(message)) => {
+            out.error = to_c_string(message);
+            MB_ERR_INPUT
+        }
+        Err(_) => {
+            out.error = to_c_string("核心執行發生非預期錯誤");
+            MB_ERR_PANIC
+        }
+    }
+}
+
+/// 依拍點時間表計算照片的起訖時間。
+///
+/// # Safety
+/// `holds` 與 `beats` 若長度大於零，必須指向有效的陣列；`out` 必須可寫。
+#[no_mangle]
+pub unsafe extern "C" fn mb_plan_beats(
+    duration: f64,
+    photos: usize,
+    beats_per_photo: u32,
+    holds: *const u32,
+    holds_len: usize,
+    fill_audio: bool,
+    beats: *const f64,
+    beats_len: usize,
+    offset: isize,
+    fit: bool,
+    out: *mut MbPlanResult,
+) -> i32 {
+    if out.is_null() {
+        return MB_ERR_INPUT;
+    }
+    let out = &mut *out;
+    *out = MbPlanResult::default();
+    let status = catch_unwind(AssertUnwindSafe(|| {
+        let holds = slice_from_raw(holds, holds_len)?;
+        let beats = slice_from_raw(beats, beats_len)?;
+        let schedule = Schedule {
+            duration,
+            photos,
+            beats_per_photo,
+            holds,
+            fill_audio,
+        };
+        planner::align_to_beats(&schedule, beats, offset, fit)
+    }));
+    match status {
+        Ok(result) => write_plan(out, result),
+        Err(_) => {
+            out.error = to_c_string("核心執行發生非預期錯誤");
+            MB_ERR_PANIC
+        }
+    }
+}
+
+/// 依固定節奏（BPM 或每張秒數）計算照片的起訖時間。
+///
+/// # Safety
+/// `holds` 若長度大於零，必須指向有效的陣列；`out` 必須可寫。
+#[no_mangle]
+pub unsafe extern "C" fn mb_plan_uniform(
+    duration: f64,
+    photos: usize,
+    beats_per_photo: u32,
+    holds: *const u32,
+    holds_len: usize,
+    fill_audio: bool,
+    has_bpm: bool,
+    bpm: f64,
+    has_step: bool,
+    step: f64,
+    offset_seconds: f64,
+    out: *mut MbPlanResult,
+) -> i32 {
+    if out.is_null() {
+        return MB_ERR_INPUT;
+    }
+    let out = &mut *out;
+    *out = MbPlanResult::default();
+    let status = catch_unwind(AssertUnwindSafe(|| {
+        let holds = slice_from_raw(holds, holds_len)?;
+        let schedule = Schedule {
+            duration,
+            photos,
+            beats_per_photo,
+            holds,
+            fill_audio,
+        };
+        planner::uniform(
+            &schedule,
+            has_bpm.then_some(bpm),
+            has_step.then_some(step),
+            offset_seconds,
+        )
+    }));
+    match status {
+        Ok(result) => write_plan(out, result),
+        Err(_) => {
+            out.error = to_c_string("核心執行發生非預期錯誤");
+            MB_ERR_PANIC
+        }
+    }
+}
+
+/// 計算主體等比對齊後的整數像素放置位置與縮放尺寸。
+///
+/// # Safety
+/// `out` 必須是可寫的有效指標。
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mb_compute_placement(
+    source_width: u32,
+    source_height: u32,
+    canvas_width: u32,
+    canvas_height: u32,
+    subject_x: f64,
+    subject_y: f64,
+    subject_radius: f64,
+    has_target: bool,
+    target_x: f64,
+    target_y: f64,
+    target_radius: f64,
+    out: *mut MbPlacementResult,
+) -> i32 {
+    if out.is_null() {
+        return MB_ERR_INPUT;
+    }
+    let out = &mut *out;
+    *out = MbPlacementResult::default();
+    let status = catch_unwind(AssertUnwindSafe(|| {
+        let source = Size {
+            width: source_width,
+            height: source_height,
+        };
+        let canvas = Size {
+            width: canvas_width,
+            height: canvas_height,
+        };
+        let subject = Circle {
+            x: subject_x,
+            y: subject_y,
+            radius: subject_radius,
+        };
+        let target = has_target.then_some(Circle {
+            x: target_x,
+            y: target_y,
+            radius: target_radius,
+        });
+        alignment::placement(source, canvas, subject, target)
+    }));
+    match status {
+        Ok(Ok(placement)) => {
+            let sampling = match placement.sampling {
+                Sampling::Original => 0,
+                Sampling::Area => 1,
+                Sampling::Lanczos4 => 2,
+            };
+            *out = MbPlacementResult {
+                width: placement.size.width,
+                height: placement.size.height,
+                x: placement.x,
+                y: placement.y,
+                sampling,
+                error: ptr::null_mut(),
+            };
+            MB_OK
+        }
+        Ok(Err(message)) => {
+            out.error = to_c_string(message);
+            MB_ERR_INPUT
+        }
+        Err(_) => {
+            out.error = to_c_string("核心執行發生非預期錯誤");
+            MB_ERR_PANIC
+        }
+    }
+}
+
+/// 釋放 `MbBeatsResult` 內部配置的記憶體並將欄位歸零。
+///
+/// # Safety
+/// `result` 必須為空指標或先前由 `mb_analyze_beats` 填寫的結構。
+#[no_mangle]
+pub unsafe extern "C" fn mb_free_beats_result(result: *mut MbBeatsResult) {
+    if result.is_null() {
+        return;
+    }
+    let result = &mut *result;
+    free_boxed_slice(result.beats, result.len);
+    free_c_string(result.error);
+    *result = MbBeatsResult::default();
+}
+
+/// 釋放 `MbPlanResult` 內部配置的記憶體並將欄位歸零。
+///
+/// # Safety
+/// `result` 必須為空指標或先前由 `mb_plan_beats` 或 `mb_plan_uniform` 填寫的結構。
+#[no_mangle]
+pub unsafe extern "C" fn mb_free_plan_result(result: *mut MbPlanResult) {
+    if result.is_null() {
+        return;
+    }
+    let result = &mut *result;
+    free_boxed_slice(result.spans, result.len);
+    free_c_string(result.notice);
+    free_c_string(result.error);
+    *result = MbPlanResult::default();
+}
+
+/// 釋放 `MbPlacementResult` 內的錯誤字串並將欄位歸零。
+///
+/// # Safety
+/// `result` 必須為空指標或先前由 `mb_compute_placement` 填寫的結構。
+#[no_mangle]
+pub unsafe extern "C" fn mb_free_placement_result(result: *mut MbPlacementResult) {
+    if result.is_null() {
+        return;
+    }
+    let result = &mut *result;
+    free_c_string(result.error);
+    *result = MbPlacementResult::default();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CStr;
+
+    #[test]
+    fn exposes_package_version() {
+        let version = unsafe { CStr::from_ptr(mb_core_version()) }.to_str().unwrap();
+        assert_eq!(version, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn plans_beats_and_uniform_and_frees_safely() {
+        let beats = [0.5, 1.0, 1.5, 2.0, 2.5];
+        let mut result = MbPlanResult::default();
+        let code = unsafe {
+            mb_plan_beats(
+                4.0,
+                2,
+                2,
+                ptr::null(),
+                0,
+                true,
+                beats.as_ptr(),
+                beats.len(),
+                0,
+                true,
+                &mut result,
+            )
+        };
+        assert_eq!(code, MB_OK);
+        assert!(result.error.is_null());
+        let spans = unsafe { slice::from_raw_parts(result.spans, result.len) };
+        assert_eq!(spans.len(), 2);
+        assert_eq!((spans[0].start, spans[0].end), (0.0, 1.5));
+        assert_eq!((spans[1].start, spans[1].end), (1.5, 4.0));
+        unsafe {
+            mb_free_plan_result(&mut result);
+            mb_free_plan_result(&mut result);
+        }
+
+        let holds = [0_u32, 4];
+        let code = unsafe {
+            mb_plan_uniform(
+                4.0,
+                2,
+                2,
+                holds.as_ptr(),
+                holds.len(),
+                false,
+                false,
+                0.0,
+                true,
+                1.0,
+                0.0,
+                &mut result,
+            )
+        };
+        assert_eq!(code, MB_OK);
+        let spans = unsafe { slice::from_raw_parts(result.spans, result.len) };
+        assert_eq!((spans[0].start, spans[0].end), (0.0, 1.0));
+        assert_eq!((spans[1].start, spans[1].end), (1.0, 3.0));
+        assert!(!result.notice.is_null());
+        unsafe { mb_free_plan_result(&mut result) };
+    }
+
+    #[test]
+    fn analyzes_silence_and_rejects_null_nonempty_input() {
+        let mut result = MbBeatsResult::default();
+        let code = unsafe { mb_analyze_beats(ptr::null(), 10, false, 0.0, &mut result) };
+        assert_eq!(code, MB_ERR_INPUT);
+        assert!(!result.error.is_null());
+        unsafe { mb_free_beats_result(&mut result) };
+
+        let silence = vec![0.0_f32; onset::SAMPLE_RATE as usize];
+        let code = unsafe {
+            mb_analyze_beats(silence.as_ptr(), silence.len(), false, 0.0, &mut result)
+        };
+        assert_eq!(code, MB_OK);
+        assert_eq!(result.bpm, 120.0);
+        assert!((result.duration - 1.0).abs() < 1e-6);
+        assert_eq!(result.len, 0);
+        unsafe { mb_free_beats_result(&mut result) };
+    }
+
+    #[test]
+    fn computes_placement_and_reports_invalid_circle() {
+        let mut result = MbPlacementResult::default();
+        let code = unsafe {
+            mb_compute_placement(
+                1000,
+                1000,
+                1080,
+                1920,
+                500.0,
+                500.0,
+                250.0,
+                false,
+                0.0,
+                0.0,
+                0.0,
+                &mut result,
+            )
+        };
+        assert_eq!(code, MB_OK);
+        assert!(result.width > 1000 && result.height > 1000);
+        assert_eq!(result.sampling, 2); // Lanczos4
+        unsafe { mb_free_placement_result(&mut result) };
+
+        let code = unsafe {
+            mb_compute_placement(
+                1000,
+                1000,
+                1080,
+                1920,
+                500.0,
+                500.0,
+                0.0,
+                false,
+                0.0,
+                0.0,
+                0.0,
+                &mut result,
+            )
+        };
+        assert_eq!(code, MB_ERR_INPUT);
+        assert!(!result.error.is_null());
+        unsafe { mb_free_placement_result(&mut result) };
+    }
+}
