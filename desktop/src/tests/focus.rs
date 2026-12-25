@@ -36,6 +36,14 @@ fn stock(folder: &Folder) -> Window {
     window
 }
 
+/// 只有 doubtful 這幾張需要檢查。
+fn doubt(window: &mut Window, doubtful: &[usize]) {
+    for (index, item) in window.state_mut().document_mut().items.iter_mut().enumerate() {
+        item.shot.found.as_mut().unwrap().confidence = if doubtful.contains(&index) { 0.2 } else { 1.0 };
+    }
+    settle(window);
+}
+
 fn search(window: &mut Window, text: &str) {
     window.get_all_by_role(Role::TextInput).next().unwrap().focus();
     window.run_steps(2);
@@ -211,4 +219,54 @@ fn delete_follows_the_last_click() {
     settle(&mut window);
     key(&mut window, Key::Delete);
     assert_eq!(counts(&window), (2, 1, 1));
+}
+
+#[test]
+fn review_keys_wait_until_typing_is_done() {
+    let folder = Folder::new("focus_typing");
+    let mut window = window(&folder);
+    import(&mut window, &folder.0);
+    doubt(&mut window, &[1, 2]);
+    let sure = |window: &Window| window.state().document().items.iter().filter(|item| item.is_sure()).count();
+    let second = window.get_by_label("2. 照片 1.png").rect().center();
+    click(&mut window, second);
+    key(&mut window, Key::T);
+    key(&mut window, Key::F4);
+    key(&mut window, Key::F3);
+    assert_eq!((sure(&window), window.state().chosen().0), (2, 1), "正在打標題");
+    assert_eq!(window.state().picked(), Some(Pick::Title(0)));
+    key(&mut window, Key::Escape);
+    key(&mut window, Key::F4);
+    assert_eq!((sure(&window), window.state().chosen().0), (3, 2));
+}
+
+#[test]
+fn undo_in_the_search_box_leaves_the_project_alone() {
+    if mirrorbeat::ffmpeg::find().is_none() {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    }
+    let folder = Folder::new("focus_undo");
+    let mut window = stock(&folder);
+    window.state_mut().document_mut().setup.crf = 25;
+    settle(&mut window);
+    window.get_all_by_role(Role::TextInput).next().unwrap().focus();
+    window.run_steps(2);
+    window.event(Event::Text("主題".into()));
+    settle(&mut window);
+    press(&mut window, Key::Z);
+    assert_eq!(window.state().document().setup.crf, 25, "搜尋的字不是專案的內容");
+    key(&mut window, Key::Escape);
+    press(&mut window, Key::Z);
+    assert_eq!(window.state().document().setup.crf, 18);
+
+    // 改名的欄位也一樣。
+    press(&mut window, Key::Y);
+    window.state_mut().search_music("");
+    window.run_steps(2);
+    let place = row(&window, "主題曲");
+    click(&mut window, place);
+    key(&mut window, Key::F2);
+    press(&mut window, Key::Z);
+    assert_eq!(window.state().document().setup.crf, 25);
 }

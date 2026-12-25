@@ -602,17 +602,14 @@ impl App {
         self.library_shortcuts(ui);
         let typing = ui.ctx().egui_wants_keyboard_input();
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
-        // 正在輸入數字或文字時也一樣復原整個專案，而不是只復原那一格。
-        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
-            self.undo(true);
-        } else if pressed(Modifiers::COMMAND, Key::Z) {
-            self.undo(false);
-        }
-        if pressed(Modifiers::NONE, Key::F3) {
-            self.next_review();
-        }
-        if pressed(Modifiers::NONE, Key::F4) {
-            self.mark_ok();
+        // 正在輸入數字或標題時也一樣復原整個專案，而不是只復原那一格。
+        // 素材庫的搜尋與改名不是專案的內容，留給輸入框自己復原，才不會改到沒在看的東西。
+        if !library::is_typing(ui.ctx()) {
+            if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
+                self.undo(true);
+            } else if pressed(Modifiers::COMMAND, Key::Z) {
+                self.undo(false);
+            }
         }
         if pressed(Modifiers::COMMAND, Key::B) {
             self.toggle_library();
@@ -631,6 +628,12 @@ impl App {
         self.project_shortcuts(ui, frame);
         if typing {
             return;
+        }
+        if pressed(Modifiers::NONE, Key::F3) {
+            self.next_review();
+        }
+        if pressed(Modifiers::NONE, Key::F4) {
+            self.mark_ok();
         }
         if pressed(Modifiers::NONE, Key::Delete) {
             self.remove_picked();

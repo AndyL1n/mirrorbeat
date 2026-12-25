@@ -24,6 +24,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   that was selected on the timeline, so `Delete` does not remove it.
 - A collapsed panel on the left no longer receives keys.
 - A new name in the music library is kept when its row disappears from the list while it is being typed.
+- `F3` and `F4` no longer change photos while text or a number is being typed.
+- `Ctrl+Z` and `Ctrl+Y` in the search and name fields of the music library change the typed text, not the project.
 
 ### 繁體中文
 
@@ -40,6 +42,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 點照片清單的空白處，或切換到照片分頁，會取消選取時間軸上的標題、子畫面或音樂，按 `Delete` 不會再刪到它。
 - 左側面板收起來之後不會再收走按鍵。
 - 在音樂素材庫改名到一半，那一列從清單上消失時，打好的名稱會留著。
+- 正在輸入文字或數字時，`F3` 與 `F4` 不會再動到照片。
+- 在音樂素材庫的搜尋欄和改名時，`Ctrl+Z` 與 `Ctrl+Y` 復原的是正在打的字，不是專案。
 
 ## [2.0.1] - 2026-12-25
 

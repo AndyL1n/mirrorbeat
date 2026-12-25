@@ -125,6 +125,20 @@ pub(super) struct Shelf {
     area: Option<Rect>,
 }
 
+/// 搜尋與改名的輸入框。識別碼固定：清單在背景重讀、列數變了，也不會失去焦點。
+fn search_field() -> egui::Id {
+    egui::Id::unique("music-search")
+}
+
+fn name_field() -> egui::Id {
+    egui::Id::unique("music-name")
+}
+
+/// 正在素材庫的搜尋或改名欄位裡打字。
+pub(super) fn is_typing(context: &egui::Context) -> bool {
+    context.memory(|memory| memory.focused()).is_some_and(|id| id == search_field() || id == name_field())
+}
+
 /// 列表用的時間，四捨五入到秒。
 fn minutes(seconds: f64) -> String {
     let seconds = seconds.max(0.0).round() as u64;
@@ -736,7 +750,7 @@ impl App {
             ui.weak("還沒有音樂。匯入的音樂都會自動存到這裡，之後可以重複使用。");
         } else {
             ui.label(RichText::new(format!("{} 首音樂、{clips} 個片段", tracks.len())).strong());
-            let field = egui::TextEdit::singleline(&mut self.shelf.search).hint_text("搜尋曲名或片段");
+            let field = egui::TextEdit::singleline(&mut self.shelf.search).id(search_field()).hint_text("搜尋曲名或片段");
             ui.add(field.desired_width(f32::INFINITY));
         }
         let actions = egui::Panel::bottom("library-actions").show_separator_line(false).frame(egui::Frame::NONE);
@@ -946,8 +960,7 @@ impl App {
         let Some(renaming) = &mut self.shelf.renaming else {
             return;
         };
-        // 固定的識別碼：清單在背景重讀、列數變了，輸入框也不會失去焦點。
-        let field = egui::TextEdit::singleline(&mut renaming.name).id(egui::Id::unique("music-name")).char_limit(200);
+        let field = egui::TextEdit::singleline(&mut renaming.name).id(name_field()).char_limit(200);
         let field = ui.put(area.shrink(1.0), field);
         if !renaming.ready {
             renaming.ready = true;
