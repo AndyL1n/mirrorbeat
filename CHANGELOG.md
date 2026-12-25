@@ -54,6 +54,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings says when a chosen program no longer exists, and the button to choose yt-dlp says that it is only about yt-dlp.
 - The question about an outdated yt-dlp says whether it is one you chose or one found on the computer.
 - The dialogs about installing components can be closed with `Esc` or a click beside them, and leave `Esc` to a dialog above them.
+- “從 YouTube…” recognises a video that was downloaded before: the button is “直接使用”, and only FFmpeg is installed if it is
+  missing. The song opens right after that.
+- Text that you paste into the “從 YouTube…” window is kept even if you paste at once, and unrelated clipboard text no longer
+  shows up there when the clipboard answers late.
 
 ### 繁體中文
 
@@ -93,6 +97,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 自己指定的檔案不見時，「設定」會說明；指定 yt-dlp 的按鈕也寫明只和 yt-dlp 有關。
 - 詢問要不要換掉太舊的 yt-dlp 時，會分清楚是自己指定的，還是電腦上原有的。
 - 安裝元件的對話框可以按 `Esc` 或點外面關閉，上面還有別的視窗時不會搶走 `Esc`。
+- 「從 YouTube…」認得已經下載過的影片：按鈕是「直接使用」，缺少 FFmpeg 時也只安裝它，裝好就接著開啟這首歌。
+- 在「從 YouTube…」視窗一打開就自己貼上的內容不會不見；剪貼簿回應得比較慢時，也不會把無關的文字貼進去。
 
 ## [2.0.1] - 2026-12-25
 

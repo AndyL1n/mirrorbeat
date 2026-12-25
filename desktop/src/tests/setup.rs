@@ -575,3 +575,36 @@ fn setup_dialogs_close_like_the_others() {
         assert!(!failed(&window) && !is_shown(&window, QUESTION), "{close:?}");
     }
 }
+
+#[test]
+fn downloaded_music_only_needs_ffmpeg() {
+    let Some(bench) = Bench::new("setup_cached") else {
+        return;
+    };
+    let fake = FakeYtDlp::new(&bench.folder.0.join("原有的"));
+    song(&bench.folder.0.join("原有的"), 8);
+    fake.plan("plan", &[r#"info {"title": "節拍"}"#, "copy 節拍.wav"]);
+    let found: [(Tool, &Path); 3] =
+        [(Tool::Ffmpeg, &bench.ffmpeg), (Tool::YtDlp, &fake.program), (Tool::Deno, compiled())];
+    let mut window = launch(bench.settings(&found), Vec::new());
+    settle(&mut window);
+    open(&mut window, LINK);
+    press(&mut window, "下載");
+    wait(&mut window, "波形", App::is_trimming);
+    press(&mut window, "取消");
+    drop(window);
+
+    // 之後三個程式都不見了。下載過的不需要 yt-dlp 與 Deno，裝好 FFmpeg 就接著使用。
+    bench.publish_ffmpeg();
+    let mut window = launch(bench.settings(&[]), Vec::new());
+    settle(&mut window);
+    press(&mut window, "稍後");
+    open(&mut window, LINK);
+    settle(&mut window);
+    shots(&mut window, "setup-13-cached");
+    assert!(is_shown(&window, "約 100 MB") && window.query_by_label("安裝並下載").is_none());
+    press(&mut window, "安裝並使用");
+    wait(&mut window, "波形", App::is_trimming);
+    assert_eq!((window.state().tool(Tool::Ffmpeg), fake.calls().len()), (Some(&*bench.ours(Tool::Ffmpeg)), 1));
+    assert!(!is_shown(&window, QUESTION));
+}

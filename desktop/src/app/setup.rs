@@ -339,7 +339,7 @@ impl App {
 
     /// 有 FFmpeg 了，接著匯入剛才在等它的影片與音樂。
     fn go_on(&mut self) {
-        if self.ffmpeg.is_some() {
+        if self.ffmpeg.is_some() && !self.fetch_waiting() {
             let files = std::mem::take(&mut self.shelf.dropped);
             if files.is_empty() {
                 self.import_waiting();
@@ -349,7 +349,7 @@ impl App {
         }
     }
 
-    fn install_tools(&mut self, tools: Vec<Tool>) {
+    pub(super) fn install_tools(&mut self, tools: Vec<Tool>) {
         self.setup.job = Some(Job::Install(tools.clone()));
         let cancel = self.start("安裝影音元件");
         if let Some(busy) = &mut self.busy {
@@ -474,6 +474,7 @@ impl App {
     fn give_up(&mut self) {
         self.setup.trouble = None;
         self.setup.asking = false;
+        self.youtube.waiting = None;
         self.shelf.waiting.clear();
         self.shelf.dropped.clear();
     }
@@ -568,16 +569,26 @@ impl App {
 
     // ------------------------------------------------------------ 其他視窗裡的部分
 
-    /// 匯入 YouTube 音樂的視窗：缺少什麼就先說明。回傳要不要先安裝。
-    pub(super) fn youtube_terms(&self, ui: &mut Ui) -> bool {
-        let missing: Vec<_> = FOR_YOUTUBE.into_iter().filter(|&tool| self.setup.program(tool).is_none()).collect();
+    /// 匯入 YouTube 音樂還缺少的程式。已經下載過的只需要 FFmpeg。
+    fn missing_for_youtube(&self, downloaded: bool) -> Vec<Tool> {
+        let needed = |tool: &Tool| self.setup.program(*tool).is_none() && (*tool == Tool::Ffmpeg || !downloaded);
+        FOR_YOUTUBE.into_iter().filter(needed).collect()
+    }
+
+    pub(super) fn needs_setup(&self, downloaded: bool) -> bool {
+        !self.missing_for_youtube(downloaded).is_empty()
+    }
+
+    /// 匯入 YouTube 音樂的視窗：缺少什麼就先說明。button 是按下去才安裝的按鈕。回傳要不要先安裝。
+    pub(super) fn youtube_terms(&self, ui: &mut Ui, downloaded: bool, button: &str) -> bool {
+        let missing = self.missing_for_youtube(downloaded);
         if missing.is_empty() {
-            if self.setup.installed(Tool::YtDlp).is_some() {
+            if !downloaded && self.setup.installed(Tool::YtDlp).is_some() {
                 ui.weak("yt-dlp 太舊而不能下載時，會先從官方網站更新再試一次。");
             }
             return false;
         }
-        ui.label("要先安裝下面的免費程式，按「安裝並下載」會一次完成。");
+        ui.label(format!("要先安裝下面的免費程式，按「{button}」會一次完成。"));
         terms(ui, &missing);
         true
     }

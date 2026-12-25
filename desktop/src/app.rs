@@ -350,6 +350,7 @@ impl App {
                     let title = self.busy.take().map_or("失敗", |busy| busy.title);
                     self.storage.next = None;
                     self.shelf.waiting.clear();
+                    self.youtube.waiting = None;
                     self.recovery.files.clear();
                     self.remarks.clear();
                     if error == mirrorbeat::CANCELLED {
@@ -965,6 +966,7 @@ impl eframe::App for App {
             self.history.commit(&self.document); // 按下滑鼠就是下一步，動作再快也能一步一步復原。
         }
         self.receive();
+        self.fill_from_clipboard();
         self.watch_library(ui);
         self.check_close(ui);
         self.update_title();
