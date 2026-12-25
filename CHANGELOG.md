@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   The first song starts at the beginning, later ones at the playhead.
 - "More → Replace the main song…" in the music library replaces it after a confirmation.
 - Several songs dropped at once are placed one after the other. They used to go only into the library.
+- A click outside the window for choosing a clip closes it, like `Esc`.
 - Every song on the timeline has its own switch for fading in and out. The seconds are kept while it is off. This raises the
   project format to version 6: older projects open as before, but MirrorBeat 2.0 cannot open projects saved by this version.
 
@@ -39,6 +40,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Music chosen with "add music files…" while FFmpeg is missing is added after the installation. It used to be forgotten.
 - Library music with known beats can be used without FFmpeg.
 - Choosing another part of the same song keeps the length of the photos that was typed in for a fixed rhythm.
+- In the window for choosing a clip:
+  - The length needed for all photos follows the tempo of the song being chosen, not of the song already on the timeline.
+  - A song that is too short for all photos can no longer be locked, which used to leave nothing that could be moved.
+  - While the length is fixed, the start and the end fields move the whole part, as `I` and `O` do. They used to switch it off.
+  - A start behind the end no longer moves both ends.
+  - A click on the waveform while listening to the chosen part no longer switches to listening to the whole song.
+  - The two buttons for listening do the same as `Space` and `Shift+Space`.
+  - The explanation above the waveform tells what the mouse does right now.
+- A BPM that was entered for a song stays when another part of it is chosen.
 - After a project is opened again, its music is recognized in the music library. MirrorBeat no longer offers to add songs that
   are already there, and "choose the clip again" can overwrite the original clip.
 - Saving the same part of a song under another name adds a clip. It used to rename the existing one, even with "overwrite the
@@ -56,6 +66,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   以前會直接換掉主音樂，還沿用它的音量與淡化。第一首從頭放，之後的從播放頭開始。
 - 要換掉主音樂，在音樂素材庫按「更多 → 替換主音樂…」，確認後才會換。
 - 一次拖進好幾首時，會一首接著一首放上時間軸，以前只存進素材庫。
+- 選取音樂片段時，點視窗外面就會關閉，和按 `Esc` 一樣。
 - 時間軸上的每段音樂都有自己的淡入淡出開關，關閉時秒數會留著。專案格式因此升到第 6 版：舊專案照常開啟，
   但這一版存的專案不能用 MirrorBeat 2.0 開啟。
 
@@ -74,6 +85,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 還沒有 FFmpeg 時，用「加入音樂檔…」選好的檔案會在裝好之後接著加入，以前會不見。
 - 已經知道拍點的素材庫音樂，沒有 FFmpeg 也能使用。
 - 固定節奏時自己輸入的每張秒數，不會因為同一首歌換了段落就被改掉。
+- 選取音樂片段的視窗：
+  - 放完所有照片需要的長度，照正在選的這首歌的速度計算，不再用時間軸上原本那一首的。
+  - 整首都不夠放完照片時不能固定長度，以前會鎖成整首而且動不了。
+  - 固定長度時，修改起點或終點會移動整段，和 `I`、`O` 一樣，以前會悄悄取消固定。
+  - 起點超過終點時，不會再兩端一起跳走。
+  - 試聽選取的這段時點波形，不會再變成試聽全曲。
+  - 兩個試聽按鈕和空白鍵、`Shift`＋空白鍵的作用完全相同。
+  - 波形上方的說明會寫出現在用滑鼠會怎麼樣。
+- 同一首歌換了段落之後，指定過的 BPM 會留著。
 - 重新開啟專案後，認得出已經在音樂素材庫裡的音樂：不會再一直顯示「收藏目前專案的音樂」，「重新選取片段…」也能覆蓋原本的片段。
 - 用別的名稱存同一段音樂會多一個片段。以前就算取消勾選「覆蓋原本的片段」，也會改掉原本的名稱。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。

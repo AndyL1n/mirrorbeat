@@ -293,7 +293,8 @@ impl App {
                     self.busy = None;
                     let editing = track.source.editing.as_ref().map(|editing| &*editing.clip);
                     self.shelf.select(track.source.track.as_deref(), editing);
-                    self.trim = Some(Trim::new(track, self.document.photo_ends()));
+                    let ends = self.document.photo_ends(track.bpm, track.source.target);
+                    self.trim = Some(Trim::new(track, ends));
                 }
                 Message::Picked(picked) => self.use_picked(*picked),
                 Message::Library(event) => self.library_event(event),

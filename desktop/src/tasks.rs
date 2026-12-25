@@ -15,6 +15,7 @@ use mirrorbeat::{
     job::Taken,
     library::Library,
     mix::Wave,
+    onset::SAMPLE_RATE,
     peaks::Peaks,
     photo::{capture_time, file_time, open_photo, Photo, TimeSource},
     project::{self, Opened, Project, Pulse, Saved, Saving, Sound},
@@ -23,6 +24,7 @@ use mirrorbeat::{
 };
 use rayon::prelude::*;
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
@@ -76,6 +78,8 @@ pub struct Source {
     pub track: Option<String>,
     /// 一開始就選好的範圍。
     pub range: Option<(f64, f64)>,
+    /// 指定的 BPM，0 是自動；None 是沿用素材庫裡這首歌記得的。
+    pub bpm_hint: Option<f64>,
     pub editing: Option<Editing>,
     /// 選好之後換掉時間軸上的哪一段；None 是新增一段。
     pub target: Option<u64>,
@@ -93,6 +97,8 @@ pub struct Track {
     pub source: Source,
     pub samples: Vec<f32>,
     pub stereo: Stereo,
+    /// 這首歌的速度；找不到拍子，或很長而沒有分析過就是 None。
+    pub bpm: Option<f64>,
 }
 
 /// 在選段視窗選好的一段。
@@ -520,7 +526,7 @@ pub fn download(
         if source.track.is_some() {
             outbox.send(Message::Log(format!("已下載並存進音樂素材庫：{}", source.title)));
         }
-        open_source(outbox, &ffmpeg, source, failure, &cancel)
+        open_source(outbox, &ffmpeg, library.as_ref(), source, failure, &cancel)
     });
 }
 
@@ -540,7 +546,7 @@ pub fn open_track(
 ) {
     spawn(outbox, move |outbox| {
         let failure = store(outbox, &program, library.as_ref(), &mut source, None, &cancel)?;
-        open_source(outbox, &program, source, failure, &cancel)
+        open_source(outbox, &program, library.as_ref(), source, failure, &cancel)
     });
 }
 
@@ -578,7 +584,8 @@ fn store(
 fn open_source(
     outbox: &Outbox,
     program: &Path,
-    source: Source,
+    library: Option<&Library>,
+    mut source: Source,
     failure: Option<String>,
     cancel: &AtomicBool,
 ) -> Result<Message, String> {
@@ -587,11 +594,29 @@ fn open_source(
         || audio::decode(program, &source.path, cancel),
         || audio::decode_stereo(program, &source.path, cancel),
     );
-    let track = Track {
-        samples: samples?,
-        stereo: Arc::new(stereo?),
-        source,
+    let (samples, stereo) = (samples?, Arc::new(stereo?));
+    // 先知道這首歌的速度，選段視窗才算得出放完照片要多長；用別首歌的速度算出來的是錯的。
+    let stored = source.track.as_ref().and_then(|id| library?.track(id));
+    let known = stored.as_ref().map(|track| track.bpm_hint);
+    let hint = source.bpm_hint.or(known).unwrap_or(0.0);
+    source.bpm_hint = Some(hint);
+    let length = samples.len() as f64 / f64::from(SAMPLE_RATE);
+    let pulse = stored.and_then(|track| track.pulse);
+    let bpm = match &pulse {
+        Some(pulse) if known == Some(hint) => Some(pulse.bpm),
+        _ if length > LONG => None, // 整首分析太久，選好之後只分析用到的部分。
+        _ => {
+            outbox.send(Message::Stage("分析拍點".into()));
+            // 只是開來看看，不能換掉素材庫裡用別的 BPM 分析好的結果。
+            let library = library.filter(|_| pulse.is_none());
+            match find_pulse(program, library, &source.path, Some(&samples), ((0.0, length), length), hint, cancel) {
+                Ok(pulse) => Some(pulse.bpm),
+                Err(error) if error == mirrorbeat::CANCELLED => return Err(error),
+                Err(_) => None,
+            }
+        }
     };
+    let track = Track { samples, stereo, bpm, source };
     if let Some(error) = failure {
         outbox.send(Message::Library(LibraryEvent::NotStored(error)));
     }
@@ -599,11 +624,12 @@ fn open_source(
 }
 
 /// 找出音源的拍點。整首分析一次就好，之後怎麼剪切點都不會跑掉；素材庫裡的歌會記著，換個專案也不必重來。
-/// 很長的合輯只分析 range 前後這一段。
+/// 很長的合輯只分析 range 前後這一段。whole 是已經解開的整首，有的話就不必再解一次。
 fn find_pulse(
     program: &Path,
     library: Option<&Library>,
     path: &Path,
+    whole: Option<&[f32]>,
     (range, length): ((f64, f64), f64),
     bpm_hint: f64,
     cancel: &AtomicBool,
@@ -614,7 +640,10 @@ fn find_pulse(
         return Ok(pulse);
     }
     let part = part_of(length, range);
-    let samples = audio::decode_part(program, path, part, cancel)?;
+    let samples = match whole.filter(|_| part == (0.0, length)) {
+        Some(samples) => Cow::Borrowed(samples),
+        None => Cow::Owned(audio::decode_part(program, path, part, cancel)?),
+    };
     let analysis = audio::analyse(&samples, (bpm_hint > 0.0).then_some(bpm_hint))?;
     if cancel.load(Ordering::Relaxed) {
         return Err(mirrorbeat::CANCELLED.into());
@@ -645,7 +674,7 @@ pub fn analyse(outbox: Outbox, program: PathBuf, library: Option<Library>, sound
     let length = sound.length.unwrap_or(range.1);
     thread::spawn(move || {
         let cancel = AtomicBool::new(false);
-        let pulse = find_pulse(&program, library.as_ref(), &path, (range, length), bpm_hint, &cancel);
+        let pulse = find_pulse(&program, library.as_ref(), &path, None, (range, length), bpm_hint, &cancel);
         outbox.send(Message::Pulse(path, bpm_hint, pulse));
     });
 }
@@ -660,7 +689,7 @@ fn with_pulse(
 ) -> Result<Sound, String> {
     outbox.send(Message::Stage("分析拍點".into()));
     let length = sound.length.unwrap_or(sound.range.1);
-    match find_pulse(program, library, &sound.path, (sound.range, length), sound.bpm_hint, cancel) {
+    match find_pulse(program, library, &sound.path, None, (sound.range, length), sound.bpm_hint, cancel) {
         Ok(pulse) => sound.pulse = Some(pulse),
         Err(error) if error == mirrorbeat::CANCELLED => return Err(error),
         Err(error) => {
@@ -699,7 +728,8 @@ pub fn cut_clip(
             }
         }
         // 指定的 BPM 是跟著歌的，不沿用上一首的。
-        let sound = Sound { length: Some(length), ..Sound::new(source.title, source.path, range) };
+        let bpm_hint = source.bpm_hint.unwrap_or(0.0);
+        let sound = Sound { length: Some(length), bpm_hint, ..Sound::new(source.title, source.path, range) };
         let sound = with_pulse(outbox, &program, library.as_ref(), sound, &cancel)?;
         Ok(Message::Picked(Box::new(Picked { target: source.target, sound, library: place })))
     });

@@ -370,6 +370,7 @@ impl App {
             path: sound.path,
             track: None,
             range: Some(sound.range),
+            bpm_hint: Some(sound.bpm_hint),
             editing: clip.map(|clip| Editing {
                 clip: clip.id,
                 name: clip.name,
@@ -391,6 +392,7 @@ impl App {
             path: library.source(track),
             track: Some(track.id.clone()),
             range: clip.map(|clip| clip.range),
+            bpm_hint: None,
             editing: clip.map(|clip| Editing {
                 clip: clip.id.clone(),
                 name: clip.name.clone(),

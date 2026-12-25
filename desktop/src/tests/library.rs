@@ -192,13 +192,13 @@ fn keeps_and_reuses_music_in_the_library() {
 
     // 沒有拍點的歌在使用時才分析，結果記回素材庫。
     let song = tune(&folder.0, "間奏", 12, 660.0);
-    window.state_mut().open_files(vec![song]);
-    finish_trim(&mut window, (1.5, 12.0), "只存到素材庫");
+    window.state_mut().store_music(vec![song]);
+    wait(&mut window, "加入", |app| !app.is_busy());
+    settle(&mut window);
     let other = library.tracks().into_iter().find(|track| track.title == "間奏").unwrap();
     assert!(other.pulse.is_none());
     pick(&mut window, "間奏");
-    window.key_press(Key::ArrowDown);
-    window.key_press(Key::Enter);
+    window.get_by_label("加到時間軸").click();
     window.step();
     wait(&mut window, "分析", |app| app.is_playable() && app.document().songs.len() == 2);
     let pulse = library.track(&other.id).unwrap().pulse.unwrap();
@@ -576,7 +576,7 @@ fn imported_music_never_replaces_what_is_there() {
     assert_eq!((added.sound.volume, added.sound.fading()), (1.0, (0.0, 0.0)));
     assert!((added.sound.at - at).abs() < 0.05 && added.sound.track == 1, "{:?}", added.sound);
     press(&mut window, Key::Z);
-    assert_eq!(window.state().document().songs, [before.clone()]);
+    assert_eq!(window.state().document().songs, std::slice::from_ref(&before));
 
     // 按鈕、雙擊與 Enter 都是新增。
     press(&mut window, Key::M);
