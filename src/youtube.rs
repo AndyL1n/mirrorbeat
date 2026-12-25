@@ -437,8 +437,12 @@ const REASONS: [(&[&str], &str); 10] = [
         "連不上 YouTube，請檢查網路、防火牆或 VPN。",
     ),
     (
-        &["Video unavailable", "has been removed", "no longer available", "This video is not available"],
-        "找不到這支影片，可能已經刪除或下架。請確認在瀏覽器裡能正常播放。",
+        &[
+            "Video unavailable", "video is unavailable", "has been removed", "no longer available",
+            "This video is not available",
+        ],
+        "找不到這支影片，可能已經刪除或下架。請確認在瀏覽器裡能正常播放；可以播放的話，\
+         請到「設定」安裝最新的 yt-dlp 再試一次。",
     ),
 ];
 
@@ -602,6 +606,7 @@ mod tests {
                 "地區",
             ),
             ("ERROR: [youtube] abcdefghijk: Video unavailable. This video has been removed by the uploader", "刪除"),
+            ("ERROR: [youtube] abcdefghijk: This video is unavailable", "刪除"),
             ("ERROR: [youtube] abcdefghijk: Unable to download API page: HTTP Error 429: Too Many Requests", "一個小時"),
             ("ERROR: [youtube] abcdefghijk: Failed to perform, curl: (6) Could not resolve host", "網路"),
             ("ERROR: [youtube] abcdefghijk: Failed to establish a new connection: [WinError 10061]", "網路"),

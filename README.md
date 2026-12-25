@@ -25,7 +25,9 @@
 
 ## 安裝
 
-兩種方式都需要 [FFmpeg](https://ffmpeg.org/download.html)（除非執行檔打包時已內附）。Windows 可以這樣安裝，裝完請重開終端機：
+[Rust 版](#rust-桌面程式測試版)會在程式裡一鍵裝好需要的東西，可以直接跳到那一節。
+
+下面兩種方式都需要 [FFmpeg](https://ffmpeg.org/download.html)（除非執行檔打包時已內附）。Windows 可以這樣安裝，裝完請重開終端機：
 
 ```powershell
 winget install Gyan.FFmpeg
@@ -273,9 +275,14 @@ python mirror_beat.py all --images photos --audio music.mp3 --out out.mp4
 
 ## 隱私與安全
 
-- 照片、音樂和專案都只在你的電腦上處理。只有「從 YouTube…」會連線到網路。
-  Rust 版按下「下載」後才由 yt-dlp 連線，不使用你的 YouTube 帳號、瀏覽器 Cookie 或 yt-dlp 設定檔。
-  開啟這個視窗時會看一次剪貼簿，不是影片連結就丟掉。
+- 照片、音樂和專案都只在你的電腦上處理。只有「從 YouTube…」和 Rust 版的安裝按鈕會連線到網路，而且要按下去才開始：
+
+  | 按鈕 | 連到哪裡 | 說明 |
+  |---|---|---|
+  | 「從 YouTube…」的「下載」 | YouTube | 由 yt-dlp 取回這支影片的聲音，不使用你的 YouTube 帳號、瀏覽器 Cookie 或 yt-dlp 設定檔。下載失敗而且可能是一鍵安裝的 yt-dlp 太舊時，會先到 GitHub 更新再試一次 |
+  | 「一鍵安裝」「更新」「安裝並下載」 | GitHub | 從[官方的發行頁](#影音元件一鍵安裝)下載 FFmpeg、yt-dlp 或 Deno，只告訴網站程式的名稱是 `MirrorBeat`，不附上你或作品的任何資料 |
+
+- 開啟「從 YouTube…」視窗時會看一次剪貼簿，不是影片連結就丟掉。
 - **分享專案前請留意**：`.mbproj` 會記錄素材的原始完整路徑，其中可能包含你的使用者名稱；
   `_assets` 裡的照片是原檔，保留了拍攝時間與地點等資訊。
 - **開啟別人的專案時**，檔案內容一律當成不可信任的資料：
@@ -284,6 +291,7 @@ python mirror_beat.py all --images photos --audio music.mp3 --out out.mp4
     專案本身就放在同一台伺服器上時不受影響。
   - 清理素材時，只刪除檔名符合本程式命名規則的檔案。
 - FFmpeg 只從安裝路徑或 `PATH` 尋找，不會執行目前資料夾裡的同名程式。FFmpeg 也只能讀取本機檔案。
+- 一鍵安裝的檔案先核對 SHA-256，和官方公布的相同才會解開與執行。FFmpeg 固定使用測試過的版本，檢查碼寫在程式裡。
 - Rust 版不會從啟動時所在的資料夾載入 DLL，也不會佔住那個資料夾；雙擊別人給的專案檔時，放在旁邊的 DLL 不會被執行。
 
 相關測試在 [`_test/test_security.py`](_test/test_security.py)，Rust 版的專案檢查在 [`_test/test_rust_project.py`](_test/test_rust_project.py)。發現安全問題時，請用 [GitHub 的私下回報功能](../../security/advisories/new)，不要公開細節。
@@ -358,6 +366,28 @@ cargo build --workspace --release --locked
 Python 版的功能都已經移植，包含自動偵測、選取片段、即時預覽、音樂素材庫、YouTube 匯入、專案、當機復原與輸出。
 目前還在驗收，正式發行的仍是 Python 版。
 
+#### 影音元件一鍵安裝
+
+讀取音樂和輸出影片要靠 FFmpeg，從 YouTube 匯入音樂還需要 yt-dlp 與 Deno。它們都是免費的開放原始碼程式，**不必自己安裝**：
+第一次開啟程式時按「一鍵安裝」就會裝好 FFmpeg，其餘兩個在第一次從 YouTube 下載時一起裝好，都不必重新開啟程式。
+
+| 元件 | 下載大小 | 裝好後 | 官方的發行頁 | 授權 |
+|---|---|---|---|---|
+| [FFmpeg](https://ffmpeg.org/) | 約 100 MB | 約 235 MB | [gyan.dev 的 9.1 版](https://github.com/GyanD/codexffmpeg/releases/tag/9.1)，列在 [FFmpeg 官網](https://ffmpeg.org/download.html#build-windows) | GPL-3.0 |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 約 23 MB | 約 40 MB | [最新版](https://github.com/yt-dlp/yt-dlp/releases/latest) | GPL-3.0 |
+| [Deno](https://deno.com/) | 約 42 MB | 約 97 MB | [最新版](https://github.com/denoland/deno/releases/latest) | MIT |
+
+- 檔案放在 `%LOCALAPPDATA%\MirrorBeat\tools`，不需要系統管理員，不改 `PATH`，電腦上其他地方的版本也不會動到。
+  不想留著時，關閉程式後刪掉這個資料夾就好；清除快取不會刪掉它們。
+- 電腦上已經有的會直接使用，不會再詢問。「設定」的「影音元件」可以看到目前用的是哪一個，也能安裝、更新、
+  用「指定位置…」換成自己的，或按「改回自動」交給程式決定。
+- YouTube 常常改版，過一陣子舊的 yt-dlp 就不能用。由 MirrorBeat 安裝的會自動更新並再試一次；
+  是電腦上原有的，會先詢問要不要改用最新版。
+- 沒有裝好時會說明原因。這台電腦連不上 GitHub 的話，可以在別的電腦從上面的發行頁下載，整個壓縮檔解開後，
+  按「指定位置…」選裡面的執行檔。Deno 不必指定，把 `deno.exe` 放在 `MirrorBeat.exe` 旁邊就會找到。
+
+#### 和 Python 版不同的地方
+
 介面與快捷鍵和上面的說明一致，另外：
 
 - 在照片上按右鍵，可以重新偵測、標記沒問題、設為不輸出、在檔案總管中顯示或移除。
@@ -375,8 +405,8 @@ Python 版的功能都已經移植，包含自動偵測、選取片段、即時�
 選單「專案」和 `Ctrl+N`、`Ctrl+O`、`Ctrl+S`、`Ctrl+Shift+S` 的用法不變，關閉前同樣會詢問是否儲存。
 存檔時只複製新加入的素材，`_assets` 裡已有的檔案不會改名或覆寫；新內容確實寫入之後，才清掉不再使用的素材。
 
-**從 YouTube 匯入**需要另外安裝免費的 [yt-dlp](https://github.com/yt-dlp/yt-dlp)（2025.11.12 以上）。
-在終端機執行 `winget install yt-dlp.yt-dlp`，會一併裝好 Deno 與 FFmpeg；不用這個功能就不必安裝。
+**從 YouTube 匯入**先複製影片的連結，再按「從 YouTube…」，連結會自動填好。還缺少的[元件](#影音元件一鍵安裝)會列在下面，
+按「安裝並下載」就一次完成；都裝好之後，按鈕是「下載」。自己安裝的 yt-dlp 要 2025.11.12 以上。
 每次只下載一支影片的聲音，保留原本的編碼，播放清單、直播與超過 500 MB 的影片會被拒絕。
 請確認你有權使用該音樂，並遵守 [YouTube 服務條款](https://www.youtube.com/t/terms)。
 

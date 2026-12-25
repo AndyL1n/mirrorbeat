@@ -39,8 +39,11 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
   影格數相同，每個像素最多差 2（滿分 255）；12 種字型、102 種寫法的文字範圍內平均差約 1。
   12 張 3024×4032 照片輸出 24 秒的 1080×1920 影片，一般品質 14.0 秒、含 FFmpeg 的記憶體峰值 1.4 GB，
   同機 Python 15.0 秒、2.8 GB。
-- [YouTube 匯入](../src/youtube.rs)改用使用者自行安裝的 yt-dlp，發行包不隨附。連結只取出影片代號再重新組合，
+- [YouTube 匯入](../src/youtube.rs)交給獨立的 yt-dlp，發行包不隨附。連結只取出影片代號再重新組合，
   不讀使用者的 yt-dlp 設定與外掛。[下載測試](../tests/youtube.rs)使用假的 yt-dlp，不連網路；真的從 YouTube 下載待人工驗收。
+- FFmpeg、yt-dlp 與 Deno 由程式[一鍵安裝](../README.md#影音元件一鍵安裝)：從官方發行頁[下載](../src/tools.rs)，SHA-256 相符才解開與執行，
+  確定能執行才換掉舊版。[安裝測試](../tests/tools.rs)與[操作測試](../desktop/src/tests/setup.rs)用本機的伺服器涵蓋內容不符、
+  中斷、取消、同時安裝與使用中的舊版。在 Windows 11 實機從官方網站安裝三個元件共約 30 秒，下載 165 MB、占用 371 MB。
 - [打包](building.md#rust-版)、授權清單、`--selftest` 自檢與 CI 產物已完成。連結進去的 196 個元件沒有採用 GPL 或 LGPL 的套件，
   執行檔只依賴 Windows 內建的 DLL。乾淨 Windows 11 的驗收步驟寫在打包文件，待人工執行。
 - [專案檔](../src/project.rs)沿用 Python 版的 `.mbproj` 第 4 版格式，桌面程式與 CLI 都已接上。[專案對照測試](../_test/test_rust_project.py)

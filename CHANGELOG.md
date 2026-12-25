@@ -22,7 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Add beat effects, titles, capture dates, music fades and hardware encoding to the Rust export.
 - Add a first Rust desktop program: import, detection, music trimming, live preview, undo and export.
 - Open and save projects in the Rust version, in the same format as before, including projects from older versions.
-- Import music from YouTube in the Rust version through a separately installed yt-dlp.
+- Import music from YouTube in the Rust version through yt-dlp.
 - Add the music library to the Rust version. Both versions share the same songs, clips and analysed beats.
 - Complete the Rust desktop interface: four photo list views, drag sorting, menus, shortcuts, settings and the full
   clip window.
@@ -33,6 +33,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Package the Rust desktop program as a folder and zip file, with license texts and a `--selftest` option.
 - Keep DLLs next to an opened project from being loaded by the Rust version.
 - Fix exports that never finished with FFmpeg 9.1 when a mono song had bass right after silence.
+- Install missing components with one click in the Rust version. FFmpeg is offered at start-up, yt-dlp and Deno are
+  installed together with the first YouTube download. Everything that waited for them goes on without a restart.
+- Update yt-dlp automatically and try once more when a YouTube download fails because it is too old.
 - Install FFmpeg, yt-dlp and Deno from their official releases with the Rust command `install-tools`. The SHA-256 is
   checked before anything is unpacked or run.
 
@@ -53,7 +56,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rust 輸出新增節拍效果、標題、拍攝日期、音樂淡化與顯示卡編碼。
 - 新增 Rust 桌面程式的第一版：匯入、偵測、音樂選段、即時預覽、復原與輸出。
 - Rust 版可以開啟與儲存專案，格式與原本相同，也能開啟舊版本的專案。
-- Rust 版可以從 YouTube 匯入音樂，需要另外安裝 yt-dlp。
+- Rust 版可以透過 yt-dlp 從 YouTube 匯入音樂。
 - Rust 版新增音樂素材庫，兩個版本共用同一份歌曲、片段與分析好的拍點。
 - 補齊 Rust 桌面介面：四種照片檢視、拖曳排序、選單、快捷鍵、設定與完整的選段視窗。
 - Rust 版可以在當機後還原還沒存的內容，並清掉殘留的暫存。兩個版本能清理、還原彼此留下的東西。
@@ -62,6 +65,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Rust 桌面程式可打包成資料夾版與壓縮檔，附上授權全文，並可用 `--selftest` 自我檢查。
 - Rust 版不會載入放在專案旁邊的 DLL。
 - 修正使用 FFmpeg 9.1 時，單聲道音樂在靜音後接低音會讓輸出永遠不結束的問題。
+- Rust 版缺少的元件可以一鍵安裝：啟動時詢問要不要安裝 FFmpeg，yt-dlp 與 Deno 在第一次從 YouTube 下載時一起裝好，
+  等著它們的工作不必重新開啟程式就會繼續。
+- 從 YouTube 下載失敗、而且是 yt-dlp 太舊時，自動更新並再試一次。
 - Rust 命令 `install-tools` 可以從官方發行頁安裝 FFmpeg、yt-dlp 與 Deno，核對 SHA-256 之後才解開與執行。
 
 ## [1.1.0] - 2026-12-24

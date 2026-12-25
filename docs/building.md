@@ -94,7 +94,8 @@ python build_rust.py
 - [Rust](https://www.rust-lang.org/tools/install) 1.95 以上與 [Python](https://www.python.org/downloads/) 3.11 以上。
 - C 編譯器。有 [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) 的「使用 C++ 的桌面開發」時用 MSVC，
   否則用 Rust 的 GNU 工具鏈與 `PATH` 裡的 MinGW-w64，例如 [w64devkit](https://github.com/skeeto/w64devkit)。
-- `PATH` 裡有 [FFmpeg](https://ffmpeg.org/download.html)，自檢時使用，不會包進發行檔。
+- [FFmpeg](https://ffmpeg.org/download.html)，自檢時使用，不會包進發行檔。放在 `PATH` 裡的，
+  或用 [`mirrorbeat install-tools ffmpeg`](../README.md#rust-專案工具) 裝好的都可以。
 
 | 檔案 | 說明 |
 |---|---|
@@ -144,6 +145,20 @@ CI 用 `--check` 檢查清單有沒有過期。
 
 `MirrorBeat.exe --version` 會印出版本。
 
+### 影音元件的下載位置
+
+[一鍵安裝](../README.md#影音元件一鍵安裝)從哪裡下載，寫在 [`src/tools.rs`](../src/tools.rs) 的 `Tool::source`。
+yt-dlp 與 Deno 永遠下載最新版；FFmpeg 固定在測試過的版本，要換新版時一起改網址、SHA-256、大小與 `Tool::page`，
+再更新 README 與[第三方元件](../THIRD_PARTY_NOTICES.md#downloaded-on-request--使用者要求時才下載)的說明。
+
+自動測試用本機的伺服器和假的程式，不連網路。發行前可以指定一支有權使用的影片，真的走一遍第一次使用的流程：
+從官方網站安裝三個元件、檢查顯示卡編碼、更新，再匯入這支影片。不開視窗，只使用暫存資料夾，會下載約 165 MB：
+
+```powershell
+$env:MIRRORBEAT_LINK = 'https://www.youtube.com/watch?v=<影片代號>'
+cargo test --release --locked -p mirrorbeat-desktop -- --ignored --nocapture official_sites
+```
+
 ### 下載 CI 打包的版本
 
 [Tests 流程](../.github/workflows/tests.yml)的 Windows 工作通過所有測試後，會用 MSVC 打包、自檢，
@@ -160,13 +175,17 @@ CI 用 `--check` 檢查清單有沒有過期。
 
 1. 核對雜湊值，要和 `.sha256` 檔案裡的一樣：`(Get-FileHash .\MirrorBeat-rust-<版本>-windows-x64.zip).Hash`
 2. 解壓縮到名稱含中文與空白的資料夾。執行檔的圖示要正確，「內容 → 詳細資料」裡要有版本。
-3. 把 `ffmpeg.exe` 放在 `MirrorBeat.exe` 旁邊，或安裝後重開終端機。
-4. 執行上面的自檢，結束碼要是 0。沙箱與虛擬機器可能改用軟體繪圖，實際用到的顯示卡寫在報告的 `adapter`。
-5. 從檔案總管雙擊開啟。視窗與文字要清楚，移到不同縮放比例的螢幕時也一樣。
+3. 從檔案總管雙擊開啟。視窗與文字要清楚，移到不同縮放比例的螢幕時也一樣。
+4. 一開始就要詢問要不要安裝 FFmpeg。按「一鍵安裝」，裝好之後不必重新開啟就能匯入音樂；
+   過程中不能出現系統管理員的提示或其他視窗。先中斷網路再按一次的話，要說明連不上，恢復連線後按「再試一次」就能完成。
+5. 執行上面的自檢，結束碼要是 0。沙箱與虛擬機器可能改用軟體繪圖，實際用到的顯示卡寫在報告的 `adapter`。
 6. 匯入 JPEG、PNG、HEIC 照片與一首音樂，確認偵測、播放、選段、文字與效果。
-7. 輸出影片並播放檢查。再輸出一次並中途取消，不能留下檔案。
-8. 存檔後關閉程式，把整個專案資料夾搬到別處，再把專案檔拖到 `MirrorBeat.exe` 上，內容要完整。
-   先前匯入的音樂也要留在音樂素材庫，可以直接再用。
-9. 記下 Windows 版本、顯示卡、commit SHA 與自檢報告。
+7. 複製一支有權使用的 YouTube 影片的連結，按「從 YouTube…」。視窗要列出還缺少的 yt-dlp 與 Deno，
+   按「安裝並下載」後一次完成，接著可以選取片段。再開啟一次，按鈕要變成「下載」。
+8. 「設定」的「影音元件」要看得到三個元件的版本與大小，按「更新」要說不需要更新。
+9. 輸出影片並播放檢查。再輸出一次並中途取消，不能留下檔案。
+10. 存檔後關閉程式，把整個專案資料夾搬到別處，再把專案檔拖到 `MirrorBeat.exe` 上，內容要完整。
+    先前匯入的音樂也要留在音樂素材庫，可以直接再用。
+11. 記下 Windows 版本、顯示卡、commit SHA 與自檢報告。
 
 沒有簽章的版本可能出現 SmartScreen 提示，請一併記錄，不要為了測試關閉防毒軟體。

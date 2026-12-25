@@ -231,6 +231,10 @@ impl App {
 
     /// 匯入音樂：一首就接著選取片段，很多首就先整首收進素材庫。
     pub(super) fn import_music(&mut self, files: Vec<PathBuf>) {
+        if !files.is_empty() && self.need_ffmpeg().is_none() {
+            self.shelf.waiting = files; // 裝好 FFmpeg 之後接著匯入。
+            return;
+        }
         match &files[..] {
             [] => {}
             [file] => {

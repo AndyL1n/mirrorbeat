@@ -20,7 +20,8 @@
 | 音樂素材庫 | [library](../src/library.rs) 保存完整的歌曲與剪好的片段，資料夾、索引與鎖都和 Python 版相同，兩版可以同時使用。 | [素材庫對照](../_test/test_rust_library.py)會輪流並同時讀寫。選段視窗把整首歌解碼到記憶體，每小時約 1 GB。 |
 | 當機復原 | [housekeeping](../src/housekeeping.rs) 每分鐘備份還沒存的變動，下次啟動詢問是否還原，並清掉殘留的暫存。 | [對照測試](../_test/test_rust_recovery.py)會強制結束兩個版本；Windows 登出、關機與磁碟滿時待人工驗收。 |
 | 打包 | [build_rust.py](../build_rust.py) 產生資料夾版、壓縮檔與授權全文，壓縮檔會先解開並通過 `--selftest` 才交付。[CI](../.github/workflows/tests.yml) 用 MSVC 打包並保留產物 14 天。 | 乾淨 Windows 11 的[驗收步驟](building.md#在乾淨的-windows-11-驗收)待人工執行，沒有數位簽章。 |
-| YouTube | [youtube](../src/youtube.rs) 透過使用者安裝的 yt-dlp 下載單一影片的聲音，可取消並回報進度。 | [測試](../tests/youtube.rs)使用假的 yt-dlp。官方執行檔、WinGet 安裝與實際連線待人工驗收。 |
+| YouTube | [youtube](../src/youtube.rs) 透過 yt-dlp 下載單一影片的聲音，可取消並回報進度。由我們安裝的 yt-dlp 太舊時會更新並再試一次。 | [測試](../tests/youtube.rs)使用假的 yt-dlp。官方的 yt-dlp、Deno 與 FFmpeg 已在實機安裝並連上 YouTube，真的匯入一支影片待人工驗收，[方法見打包文件](building.md#影音元件的下載位置)。 |
+| 影音元件 | [tools](../src/tools.rs) 從官方發行頁安裝 FFmpeg、yt-dlp 與 Deno，核對 SHA-256，失敗時保留舊版。[桌面版](../desktop/src/app/setup.rs)在缺少時一鍵安裝，命令列用 `install-tools`。 | [核心](../tests/tools.rs)與[桌面](../desktop/src/tests/setup.rs)的測試都用本機的伺服器。只支援 Windows；需要代理伺服器的網路與乾淨的電腦待人工驗收。 |
 
 [Windows CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51709983043) 執行全部 Rust 測試與九組 Python 對照，再用 MSVC 打包、解開並通過自檢。runner 沒有顯示卡編碼器，也不出聲。
 
