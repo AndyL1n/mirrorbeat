@@ -1,8 +1,10 @@
 //! 播放聲音，並回報目前聽到哪裡，畫面才能跟著走。[`Monitor`] 播放整部作品混好的聲音，[`Player`] 試聽
 //! 一首歌的其中一段，底下是同一套。
 //!
-//! 位置以聽得到的為準：聲音交給系統之後還要排隊，Windows 上約 43 毫秒，畫面不能搶在前面。這部分算得準，
-//! 誤差在 1 毫秒內；再往後的驅動程式與耳機要花多久系統沒有說，一般是 10 到 20 毫秒，藍牙更久。
+//! 位置以聽得到的為準：聲音交給系統之後還要排隊，畫面不能搶在前面。開啟喇叭時會指定排隊的長度，Windows 上
+//! 約 43 毫秒，這部分算得準，誤差在 1 毫秒內。少數裝置不接受指定的長度，系統也沒有說它用多長，就以
+//! [`UNKNOWN`] 計算：寧可畫面慢一點，也不要比聲音早。再往後的驅動程式與耳機要花多久系統沒有說，一般是 10 到
+//! 20 毫秒，藍牙更久。
 
 use mirrorbeat::mix::{Mix, Part, Wave, CHANNELS, RATE};
 use rodio::{cpal::BufferSize, ChannelCount, DeviceSinkBuilder, MixerDeviceSink, SampleRate, Source};
@@ -17,6 +19,9 @@ use std::{
 const BLOCK: usize = 480 * CHANNELS;
 /// 喇叭一次拿 1 毫秒，位置就準到這麼細。
 const STEP: usize = 48 * CHANNELS;
+
+/// 不知道系統排隊多長時，當作這麼多秒。和一般情況下要求的長度相同。
+const UNKNOWN: f64 = 0.05;
 
 /// 接下來要交給喇叭的聲音。介面和喇叭在不同的執行緒，都會用到。
 struct State {
@@ -180,22 +185,37 @@ impl Source for Feed {
     }
 }
 
-/// 開啟的喇叭，與聲音交出去之後要幾秒才聽得到。
-type Speaker = (MixerDeviceSink, f64);
+/// 開啟的喇叭，與聲音交出去之後要幾秒才聽得到。測試不能出聲，沒有 device，只走時間。
+#[derive(Default)]
+struct Speaker {
+    device: Option<MixerDeviceSink>,
+    delay: f64,
+}
 
-/// 測試不能出聲，拿到的是 None，只走時間。
-fn open() -> Result<Option<Speaker>, String> {
-    if cfg!(test) {
-        return Ok(None);
+/// 裝置的緩衝裝得下幾秒的聲音。
+fn queued(buffer: &BufferSize, rate: u32) -> f64 {
+    match buffer {
+        BufferSize::Fixed(frames) => f64::from(*frames) / f64::from(rate),
+        BufferSize::Default => UNKNOWN,
     }
+}
+
+#[cfg(test)]
+thread_local!(static BUFFER: std::cell::Cell<Option<BufferSize>> = const { std::cell::Cell::new(None) });
+
+fn open() -> Result<Speaker, String> {
+    #[cfg(test)]
+    return Ok(Speaker { device: None, delay: BUFFER.get().map_or(0.0, |buffer| queued(&buffer, RATE)) });
+    #[cfg(not(test))]
+    open_device()
+}
+
+#[cfg_attr(test, allow(dead_code))]
+fn open_device() -> Result<Speaker, String> {
     let mut device = DeviceSinkBuilder::open_default_sink().map_err(|error| format!("無法開啟喇叭：{error}"))?;
     device.log_on_drop(false);
-    let rate = device.config().sample_rate().get();
-    let buffer = match device.config().buffer_size() {
-        BufferSize::Fixed(frames) => *frames,
-        BufferSize::Default => rate / 50, // 由系統決定，一般在 20 毫秒上下。
-    };
-    Ok(Some((device, f64::from(buffer) / f64::from(rate))))
+    let delay = queued(device.config().buffer_size(), device.config().sample_rate().get());
+    Ok(Speaker { device: Some(device), delay })
 }
 
 /// 正在播放的這一次。
@@ -227,6 +247,8 @@ pub struct Monitor {
     mix: Option<Mix>,
     /// 沒在播放時停在第幾秒。超過結尾也留著：剪短之後又復原，就回到原本的位置。
     at: f64,
+    /// 沒在播放時最遠可以停在第幾秒。時間軸上的東西可能比影片長。
+    pub reach: f64,
     run: Option<Run>,
     /// 已經說過沒有喇叭可用。
     told: bool,
@@ -255,16 +277,15 @@ impl Monitor {
         self.begin(open())
     }
 
-    fn begin(&mut self, speaker: Result<Option<Speaker>, String>) -> Result<(), String> {
+    fn begin(&mut self, speaker: Result<Speaker, String>) -> Result<(), String> {
         let Some(mix) = self.mix.clone() else { return Ok(()) };
         let silent = mix.is_silent();
         let at = self.position();
         let from = if at < mix.duration() { at } else { 0.0 };
-        let (speaker, problem) = match speaker {
+        let (Speaker { device, delay }, problem) = match speaker {
             Ok(speaker) => (speaker, None),
-            Err(error) => (None, Some(error)),
+            Err(error) => (Speaker::default(), Some(error)),
         };
-        let (device, delay) = speaker.map_or((None, 0.0), |(device, delay)| (Some(device), delay));
         let state = Arc::new(Mutex::new(State::new(mix, from, delay)));
         if let Some(device) = &device {
             device.mixer().add(Feed::new(state.clone()));
@@ -297,10 +318,13 @@ impl Monitor {
         }
     }
 
-    /// 現在聽到第幾秒，介於 0 與影片的長度之間。
+    /// 現在聽到第幾秒，介於 0 與影片的長度之間；沒在播放時可以停到 reach。
     pub fn position(&self) -> f64 {
-        let at = self.run.as_ref().map_or(self.at, |run| lock(&run.state).position());
-        at.min(self.duration())
+        match &self.run {
+            Some(run) => lock(&run.state).position().min(self.duration()),
+            None if self.mix.is_some() => self.at.min(self.duration().max(self.reach)),
+            None => 0.0,
+        }
     }
 
     fn duration(&self) -> f64 {
@@ -378,11 +402,11 @@ impl Player {
 mod tests {
     use super::*;
 
-    const BUFFER: usize = 2048;
-
     /// 假的喇叭。和 Windows 一樣先拿滿整個緩衝，之後每 10 毫秒補上播掉的部分。
     struct Fake {
         feed: Feed,
+        /// 裝置的緩衝裝得下幾格。
+        buffer: usize,
         /// 拿到的聲音，從開始播的那一刻算起。
         taken: Vec<[f32; 2]>,
         /// 開始播之後過了幾毫秒。
@@ -394,11 +418,16 @@ mod tests {
     }
 
     impl Fake {
+        /// 裝置的緩衝就是開啟喇叭時要求的長度。
         fn new(monitor: &Monitor) -> Self {
-            let state = monitor.run.as_ref().unwrap().state.clone();
-            lock(&state).delay = BUFFER as f64 / f64::from(RATE);
-            let mut fake = Self { feed: Feed::new(state), taken: Vec::new(), passed: 0, late: &[0], pace: 0.001 };
-            fake.take(BUFFER);
+            Self::with_buffer(monitor, 2048)
+        }
+
+        /// 裝置真正的緩衝有多長，播放器不會知道，只能由它自己從設定算出來。
+        fn with_buffer(monitor: &Monitor, buffer: usize) -> Self {
+            let feed = Feed::new(monitor.run.as_ref().unwrap().state.clone());
+            let mut fake = Self { feed, buffer, taken: Vec::new(), passed: 0, late: &[0], pace: 0.001 };
+            fake.take(buffer);
             fake
         }
 
@@ -423,7 +452,7 @@ mod tests {
             self.passed += milliseconds;
             let played = self.passed * STEP / CHANNELS;
             self.taken.resize(self.taken.len().max(played), [0.0; 2]);
-            self.take(played + BUFFER - self.taken.len());
+            self.take(played + self.buffer - self.taken.len());
         }
 
         /// 現在聽到的那一格。
@@ -459,6 +488,7 @@ mod tests {
     }
 
     fn monitor(mix: Mix, from: f64) -> Monitor {
+        BUFFER.set(Some(BufferSize::Fixed(2048)));
         let mut monitor = Monitor::default();
         monitor.set(Some(mix));
         monitor.seek(from);
@@ -513,6 +543,38 @@ mod tests {
             fake.pass(2000);
             assert!(error(&fake).abs() < 0.001, "{pace} 差了 {}", error(&fake));
         }
+    }
+
+    #[test]
+    fn the_picture_never_leads_when_the_buffer_is_unknown() {
+        BUFFER.set(Some(BufferSize::Default));
+        // 由系統決定的緩衝，常見的是 22 毫秒，也有和指定的一樣長的。
+        for buffer in [1056, 1440, 2048] {
+            let mut monitor = Monitor::default();
+            monitor.set(Some(mix(&song(9), 0.0, 9.0)));
+            monitor.seek(1.0);
+            monitor.play().unwrap();
+            let mut fake = Fake::with_buffer(&monitor, buffer);
+            for _ in 0..100 {
+                fake.pass(13);
+                let ahead = monitor.position() - time(fake.heard()).unwrap();
+                assert!(ahead < 0.001, "緩衝 {buffer} 格時，畫面比聲音早 {ahead} 秒");
+                assert!(ahead > -0.04, "緩衝 {buffer} 格時，畫面比聲音慢 {ahead} 秒");
+            }
+        }
+    }
+
+    #[test]
+    fn the_playhead_can_rest_after_the_end() {
+        let mut monitor = Monitor::default();
+        monitor.set(Some(mix(&song(9), 0.0, 5.0)));
+        monitor.reach = 8.0;
+        for (wanted, position) in [(7.0, 7.0), (20.0, 8.0)] {
+            monitor.seek(wanted);
+            assert_eq!((monitor.position(), monitor.is_playing(), monitor.settle()), (position, false, false));
+        }
+        monitor.play().unwrap();
+        assert_eq!((monitor.position(), monitor.is_playing()), (0.0, true), "後面沒有東西可以播，從頭開始");
     }
 
     #[test]
@@ -661,6 +723,7 @@ mod tests {
     #[test]
     fn listens_to_a_part_of_one_song() {
         let samples = song(9).samples;
+        BUFFER.set(Some(BufferSize::Fixed(2048)));
         let mut player = Player::default();
         assert!(player.play(0.0, None).unwrap_err().contains("還沒有"));
         assert!(!player.is_playing() && player.position() == 0.0);
@@ -674,6 +737,7 @@ mod tests {
         assert_eq!(fake.heard(), [0.0; 2]);
         assert!(!player.is_playing() && player.settle() && !player.settle() && player.position() == 0.0);
 
+        BUFFER.set(None);
         player.play(8.5, None).unwrap();
         advance(0.25);
         assert!(player.is_playing() && (player.position() - 8.75).abs() < 1e-4);

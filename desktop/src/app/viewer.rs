@@ -1,25 +1,25 @@
 //! 上方的兩個預覽：左邊是原圖，用來調整主體圓；右邊是成品，跟著播放位置走。
 //!
-//! 停著的時候右邊是沒有效果的畫面，方便調整位置；播放或拉動播放頭時和輸出的一模一樣。
+//! 右邊不管停著、播放或拉動播放頭都和輸出的一樣，包含效果與轉場。
 
 use super::{inspector::Tab, layout, wheel, App, Pick};
 use crate::{
     frames::{self, Frames, View, Want},
-    model::{Cover, Item, Media},
+    model::{Cover, Item, Media, Plan},
     reels::{self, Reels},
     tasks, theme,
 };
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, ColorImage, CursorIcon, FontId, Painter, Pos2, Rect, Response, Sense, Shape,
-    Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
+    self, pos2, vec2, Align2, Color32, ColorImage, CursorIcon, FontId, Painter, Pos2, Rect, Response, Role, Sense, Shape,
+    Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo,
 };
 use mirrorbeat::{
     alignment::{Circle, Size},
     detect::{Found, Method},
-    fx::Motion,
+    fx::{Effects, Moment, Motion},
     overlay::{self, Kind},
 };
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 const CYAN: Color32 = Color32::from_rgb(0, 229, 255);
 const RED: Color32 = Color32::from_rgb(255, 77, 77);
@@ -31,6 +31,9 @@ const SNAP: f32 = 9.0;
 const PROXY: u32 = 1280;
 /// 播放時先準備好後面幾張照片。
 const AHEAD: usize = 8;
+
+/// 收起原圖的按鈕。
+const FOLD: Vec2 = vec2(22.0, 24.0);
 
 const WHOLE: Rect = Rect { min: pos2(0.0, 0.0), max: pos2(1.0, 1.0) };
 
@@ -56,11 +59,36 @@ fn is_same(first: &Key, second: &Key) -> bool {
     first.0 == second.0 && first.1.as_ref().map(Arc::as_ptr) == second.1.as_ref().map(Arc::as_ptr)
 }
 
+/// 加在畫面上的效果：這一刻的樣子、設定，以及轉場的前一張。
+type Mix = Option<(Moment, Effects, Option<Key>)>;
+
+fn is_same_mix(first: &Mix, second: &Mix) -> bool {
+    match (first, second) {
+        (Some((moment, effects, before)), Some(second)) => {
+            let same = match (before, &second.2) {
+                (Some(before), Some(second)) => is_same(before, second),
+                (before, second) => before.is_none() && second.is_none(),
+            };
+            same && (moment, effects) == (&second.0, &second.1)
+        }
+        (first, second) => first.is_none() && second.is_none(),
+    }
+}
+
 struct Drawn {
-    path: Arc<PathBuf>,
-    /// None 是帶著效果的畫面，不能當成原本那格重用。
-    key: Option<Key>,
+    key: Key,
+    mix: Mix,
     texture: TextureHandle,
+}
+
+/// 成品預覽要畫的主畫面。
+struct Scene {
+    /// 第幾個片段；None 是這時候主畫面沒有東西。
+    index: Option<usize>,
+    /// 影片裡的這一刻；不會輸出的沒有。
+    moment: Option<Moment>,
+    /// 寫在畫面下緣的說明。
+    note: Option<&'static str>,
 }
 
 /// 主畫面對齊好的一格。
@@ -90,6 +118,8 @@ pub(super) struct Viewer {
     words: Option<Words>,
     grab: Option<Grab>,
     snapped: (bool, bool),
+    /// 節拍效果現在把主體放大幾倍，圓才會和看到的一樣大。
+    zoom: f64,
     /// 兩個預覽的分隔線；None 是依長寬比自動分配。
     split: Option<f32>,
     /// 等使用者點選主體的位置。
@@ -98,6 +128,9 @@ pub(super) struct Viewer {
     center: Pos2,
     #[cfg(test)]
     shown: Rect,
+    /// 成品預覽裡主畫面的像素，BGR24。
+    #[cfg(test)]
+    painted: (Vec<u8>, Size),
 }
 
 pub(super) fn fit(area: Rect, size: Size) -> (Rect, f32) {
@@ -150,6 +183,17 @@ fn hint(ui: &Ui, area: Rect, text: &str) {
     painter.galley(Align2::CENTER_CENTER.anchor_size(area.center(), text.size()).min, text, theme::WEAK);
 }
 
+/// 寫在畫面下緣的一行說明，不會擋住中間。
+fn band(ui: &Ui, area: Rect, text: &str) {
+    let painter = ui.painter_at(area);
+    let words = painter.layout(text.into(), FontId::proportional(13.0), theme::WARN, (area.width() - 20.0).max(40.0));
+    let place = Rect::from_min_max(pos2(area.left(), area.bottom() - words.size().y - 10.0), area.max);
+    painter.rect_filled(place, 0.0, Color32::from_black_alpha(180));
+    painter.galley(Align2::CENTER_CENTER.anchor_size(place.center(), words.size()).min, words, theme::WARN);
+    let label = ui.interact(place, ui.scope_id().with(("band", text)), Sense::hover());
+    label.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+}
+
 /// 縮放的百分比；1.0 是原始像素。
 pub(super) fn percent(scale: f64) -> String {
     let note = if (scale - 1.0).abs() < 1e-3 { "（原始像素）" } else { "" };
@@ -169,15 +213,15 @@ fn cover_area(cover: &Cover, shown: Rect) -> Rect {
     Rect::from_center_size(center, vec2(wide, wide * height as f32 / width as f32))
 }
 
-fn upload(ui: &Ui, drawn: &mut Option<Drawn>, name: &str, image: ColorImage, path: Arc<PathBuf>, key: Option<Key>) {
+fn upload(ui: &Ui, drawn: &mut Option<Drawn>, name: &str, image: ColorImage, key: Key) {
     match drawn {
         Some(drawn) => {
             drawn.texture.set(image, TextureOptions::LINEAR);
-            (drawn.path, drawn.key) = (path, key);
+            (drawn.key, drawn.mix) = (key, None);
         }
         None => {
             let texture = ui.ctx().load_texture(name, image, TextureOptions::LINEAR);
-            *drawn = Some(Drawn { path, key, texture });
+            *drawn = Some(Drawn { key, mix: None, texture });
         }
     }
 }
@@ -196,12 +240,15 @@ impl Viewer {
             words: None,
             grab: None,
             snapped: (false, false),
+            zoom: 1.0,
             split: None,
             picking: false,
             #[cfg(test)]
             center: Pos2::ZERO,
             #[cfg(test)]
             shown: Rect::NOTHING,
+            #[cfg(test)]
+            painted: (Vec::new(), Size { width: 0, height: 0 }),
         }
     }
 
@@ -244,8 +291,8 @@ impl Viewer {
             Err(error) => return Some(Err(error)),
         };
         let key = (want, Some(raw));
-        if let Some(known) = self.aligned.iter().find(|known| is_same(&known.key, &key)) {
-            return Some(Ok(known.clone()));
+        if let Some(known) = self.known(|known| is_same(known, &key)) {
+            return Some(Ok(known));
         }
         let raw = key.1.as_ref().expect("剛剛放進去的");
         let pixels = key.0.view.draw(raw, from, media.size, key.0.size);
@@ -257,6 +304,20 @@ impl Viewer {
             self.aligned.push(aligned.clone());
             aligned
         }))
+    }
+
+    /// 最近對齊好、符合條件的影片畫格。用過的排到最後，還在用的才不會先被丟掉。
+    fn known(&mut self, wanted: impl Fn(&Key) -> bool) -> Option<Aligned> {
+        let place = self.aligned.iter().rposition(|known| wanted(&known.key))?;
+        let known = self.aligned.remove(place);
+        self.aligned.push(known.clone());
+        Some(known)
+    }
+
+    /// 同一張照片最近算好的成品，位置可能還是舊的。
+    fn latest(&self, media: &Media) -> Option<Aligned> {
+        let (want, pixels) = self.frames.latest(&media.path)?;
+        Some(Aligned { key: (want, None), pixels })
     }
 }
 
@@ -292,16 +353,27 @@ impl App {
                 self.start_page(ui, left, frame);
             } else {
                 self.source_side(ui, left);
+                self.fold_source(ui, Align2::RIGHT_TOP.anchor_size(left.right_top(), FOLD));
             }
-        }
-        if self.is_moving() {
-            self.live_side(ui, right);
         } else {
-            self.output_side(ui, right);
+            self.fold_source(ui, Rect::from_min_size(area.min, FOLD));
+            right.min.x += FOLD.x + 4.0;
         }
+        self.output_side(ui, right);
         let viewer = &mut self.viewer;
         viewer.frames.want(std::mem::take(&mut viewer.photos));
         viewer.reels.want(self.ffmpeg.as_deref(), std::mem::take(&mut viewer.clips));
+    }
+
+    /// 收起或展開原圖的小按鈕。
+    fn fold_source(&mut self, ui: &mut Ui, place: Rect) {
+        let (arrow, name) = if self.settings.source_open { ("«", "收起原圖預覽") } else { ("»", "展開原圖預覽") };
+        let button = ui.put(place, egui::Button::new(arrow)).accessible_name(name);
+        if button.on_hover_text(name).clicked() {
+            self.settings.source_open = !self.settings.source_open;
+            self.viewer.picking = false;
+            self.save_settings();
+        }
     }
 
     /// 分隔線的位置（左邊佔的比例）；拖過就以使用者的為準，否則成品先放到最大，剩下的給原圖。
@@ -333,9 +405,12 @@ impl App {
         });
     }
 
-    /// 正在播放或拉動播放頭，要看的是加上效果的畫面。
-    pub(super) fn is_moving(&mut self) -> bool {
-        (self.player.is_playing() || self.timeline.is_scrubbing()) && !self.plan().score.spans.is_empty()
+    /// 原圖要顯示第幾個片段：播放中跟著畫面換，除非使用者挑了別的來看。
+    fn source_index(&mut self) -> usize {
+        let follows = self.player.is_playing() && !self.timeline.looking;
+        let position = self.player.position();
+        let index = if follows { self.plan().item_at(position) } else { None };
+        index.unwrap_or(self.current)
     }
 
     /// 播放頭在第 index 個片段裡的第幾秒；照片用不到。不在這個片段上就是它的開頭。
@@ -353,13 +428,14 @@ impl App {
 
     fn source_side(&mut self, ui: &mut Ui, area: Rect) {
         ui.painter().rect_filled(area, 4.0, theme::BASE);
-        let Some(item) = self.document.items.get(self.current).cloned() else {
+        let index = self.source_index();
+        let Some(item) = self.document.items.get(index).cloned() else {
             hint(ui, area, "選一個片段以預覽主體偵測結果");
             return;
         };
         let media = &item.media;
         let (shown, scale) = fit(area.shrink(4.0), media.size);
-        let time = self.moment_of(self.current);
+        let time = self.moment_of(index);
         let playing = self.player.is_playing();
         let rate = self.document.setup.fps;
         let size = screen_size(media.size, scale, ui.pixels_per_point());
@@ -378,10 +454,9 @@ impl App {
         match picture {
             Some(Ok((pixels, raw))) => {
                 let key = (want.clone(), raw);
-                let known = viewer.source.as_ref().and_then(|drawn| drawn.key.as_ref());
-                if !known.is_some_and(|known| is_same(known, &key)) {
+                if !viewer.source.as_ref().is_some_and(|drawn| is_same(&drawn.key, &key)) {
                     let image = frames::image(&pixels, want.size);
-                    upload(ui, &mut viewer.source, "source", image, want.path, Some(key));
+                    upload(ui, &mut viewer.source, "source", image, key);
                 }
             }
             Some(Err(error)) => hint(ui, area, &error),
@@ -389,12 +464,12 @@ impl App {
         }
         // 原圖還沒算好時先放縮圖，換照片才不會閃黑。
         let texture = match &viewer.source {
-            Some(drawn) if drawn.path == media.path => drawn.texture.id(),
+            Some(drawn) if drawn.key.0.path == media.path => drawn.texture.id(),
             _ => media.thumbnail.id(),
         };
         ui.painter().image(texture, shown, WHOLE, Color32::WHITE);
         let response = ui.interact(area, ui.scope_id().with("source"), Sense::click_and_drag());
-        self.edit_subject(ui, area, &response, &item, (shown, scale), time);
+        self.edit_subject(ui, area, &response, index, (shown, scale), time);
     }
 
     /// 在原圖上調整主體圓。
@@ -403,18 +478,25 @@ impl App {
         ui: &Ui,
         area: Rect,
         response: &Response,
-        item: &Item,
+        index: usize,
         (shown, scale): (Rect, f32),
         time: f64,
     ) {
+        let Some(item) = self.document.items.get(index).cloned() else {
+            return;
+        };
+        self.viewer.picking &= !item.shot.whole; // 整張放進畫面的不需要主體。
         let to_photo = |pointer: Pos2| (pointer - shown.min) / scale;
         let picking = self.viewer.picking;
         if picking {
-            if response.hovered() {
+            // 照片以外的黑邊不能點。
+            if response.hover_pos().is_some_and(|pointer| shown.contains(pointer)) {
                 ui.set_cursor_icon(CursorIcon::Crosshair);
             }
-            caption(&ui.painter_at(area), shown.min, "點一下主體中心（自動吸附）", Color32::from_white_alpha(215));
-            if let Some(pointer) = response.interact_pointer_pos().filter(|_| response.clicked()) {
+            let text = "點一下主體中心（自動吸附），按 Esc 取消";
+            caption(&ui.painter_at(area), shown.min, text, Color32::from_white_alpha(215));
+            let clicked = response.interact_pointer_pos().filter(|_| response.clicked());
+            if let Some(pointer) = clicked.filter(|pointer| shown.contains(*pointer)) {
                 let point = to_photo(pointer);
                 self.viewer.picking = false;
                 self.status = "依點選位置定位中…".into();
@@ -429,7 +511,9 @@ impl App {
             return;
         }
         let Some(found) = item.shot.found else {
-            hint(ui, area, "找不到主體。請按右邊的「點選主體位置」指定，或勾選「整張放進畫面」");
+            if !picking {
+                band(ui, area, "找不到主體。請按右邊的「點選主體位置」指定，或勾選「整張放進畫面」");
+            }
             return;
         };
         let mut circle = found.circle;
@@ -474,7 +558,10 @@ impl App {
         }
         circle.radius = circle.radius.max(4.0);
         if circle != found.circle {
-            self.document.items[self.current].shot.found = Some(Found {
+            if self.player.is_playing() && index != self.current {
+                self.show_item(index); // 播放中動手調整這張，就留在這張，不再跟著換。
+            }
+            self.document.items[index].shot.found = Some(Found {
                 circle,
                 method: Method::Manual,
                 confidence: 1.0,
@@ -501,119 +588,71 @@ impl App {
         }
     }
 
-    /// 停著時的成品：目前這個片段，沒有效果，可以直接在上面調整。
+    /// 成品預覽現在該畫哪個片段、哪一刻。
+    fn scene(&mut self, plan: &Plan) -> Scene {
+        const SKIPPED: &str = "這個片段設為不輸出";
+        const LEFT_OVER: &str = "音樂不夠長，這一段不會輸出";
+        const ENDED: &str = "影片到這裡已經結束，後面的不會輸出";
+        let (time, total) = (self.player.position(), plan.total());
+        let span = plan.span(self.current);
+        let here = matches!(&span, Some((span, true)) if (span.start - 1e-6..span.end).contains(&time));
+        // 選了其他軌道的東西或正在播放時跟著播放頭；不然就是選取的片段。
+        let follows = self.pick.is_some() || self.player.is_playing() || self.timeline.is_scrubbing();
+        if total > 0.0 && time < total + 1e-6 && !self.timeline.parked && (follows || here) {
+            let effects = self.document.setup.effects;
+            if let Ok(motion) = Motion::new(&plan.score.spans, &plan.score.beats, effects) {
+                let moment = motion.at(time.min(total - 1e-3));
+                return Scene { index: plan.item(moment.photo), moment: Some(moment), note: None };
+            }
+        }
+        if follows || self.timeline.parked || self.document.items.is_empty() {
+            let index = plan.left_over_at(time);
+            let note = if index.is_some() { Some(LEFT_OVER) } else { (total > 0.0).then_some(ENDED) };
+            return Scene { index, moment: None, note };
+        }
+        let note = match span {
+            Some((_, true)) => None,
+            Some(_) => Some(LEFT_OVER),
+            None => Some(SKIPPED),
+        };
+        Scene { index: Some(self.current), moment: None, note }
+    }
+
+    /// 成品預覽：播放頭那一刻的畫面，效果、轉場、子畫面與文字都和輸出的一樣。沒有在播放就可以直接在上面調整。
     fn output_side(&mut self, ui: &mut Ui, area: Rect) {
         ui.painter().rect_filled(area, 4.0, theme::BASE);
+        let plan = self.plan();
         let canvas = self.document.setup.canvas;
         let (shown, scale) = fit(area.shrink(4.0), canvas);
         ui.painter().rect_filled(shown, 0.0, Color32::BLACK);
         #[cfg(test)]
         (self.viewer.shown = shown);
         let size = screen_size(canvas, scale, ui.pixels_per_point());
-        let item = self.document.items.get(self.current).cloned();
-        if let Some(item) = &item {
-            let time = self.moment_of(self.current);
-            let want = self.output_want(item, size);
-            let viewer = &mut self.viewer;
-            let picture = match viewer.aligned(&item.media, time, want, (false, self.document.setup.fps)) {
-                Some(Err(error)) => {
-                    hint(ui, area, &error);
-                    None
-                }
-                Some(Ok(aligned)) => Some(aligned),
-                // 拖曳中先放最近算好的，才跟得上滑鼠。
+        let Scene { index, moment, mut note } = self.scene(&plan);
+        let item = index.and_then(|index| self.document.items.get(index)).cloned();
+        self.viewer.zoom = moment.map_or(1.0, |moment| moment.zoom);
+        let time = self.player.position();
+        let (playing, scrubbing) = (self.player.is_playing(), self.timeline.is_scrubbing());
+        if let (Some(index), Some(item)) = (index, &item) {
+            let complete = match moment {
+                Some(moment) => self.paint_moment(ui, (area, shown), size, &plan, moment, item),
                 None => {
-                    let latest = viewer.frames.latest(&item.media.path);
-                    latest.map(|(want, pixels)| Aligned { key: (want, None), pixels })
+                    let want = self.output_want(item, size);
+                    let time = self.moment_of(index);
+                    self.paint_main(ui, (area, shown), item, time, want, None);
+                    true
                 }
             };
-            if let Some(Aligned { key, pixels }) = picture {
-                let known = viewer.output.as_ref().and_then(|drawn| drawn.key.as_ref());
-                if !known.is_some_and(|known| is_same(known, &key)) {
-                    let image = frames::image(&pixels, key.0.size);
-                    upload(ui, &mut viewer.output, "output", image, key.0.path.clone(), Some(key));
-                }
-            }
-            if let Some(drawn) = viewer.output.as_ref().filter(|drawn| drawn.path == item.media.path) {
-                ui.painter().image(drawn.texture.id(), shown, WHOLE, Color32::WHITE);
+            // 播放中只差一下子，閃一行字反而看不清楚。
+            if !complete && !playing {
+                note = Some("前一段影片的畫面還沒準備好，先不顯示轉場");
             }
         }
-        let time = self.player.position();
-        let covers = self.paint_covers(ui, shown, time, false);
+        // 不輸出的片段沒有自己的時間，不疊上播放頭那時候的東西；正在調整的除外。
+        let layered = moment.is_some() || note.is_none() || matches!(self.pick, Some(Pick::Layer(_) | Pick::Title(_)));
+        let covers = if layered { self.paint_covers(ui, shown, time, playing) } else { Vec::new() };
         let date = item.as_ref().map_or(String::new(), |item| self.document.date_text(item));
-        let texts = self.document.setup.texts.visible(&date, time);
-        self.paint_texts(ui, shown, size, &texts);
-        ui.painter().rect_stroke(shown, 0.0, Stroke::new(1.0, Color32::from_white_alpha(50)), StrokeKind::Inside);
-        match item {
-            None if covers.is_empty() && texts.is_empty() => {
-                hint(ui, shown, "加入照片或影片後，在這裡拖曳調整主體的位置與大小");
-            }
-            item => self.edit_output(ui, area, (shown, scale), item.as_ref(), &covers, &texts),
-        }
-    }
-
-    /// 播放或拉動播放頭時的畫面，和輸出的一模一樣。
-    fn live_side(&mut self, ui: &mut Ui, area: Rect) {
-        ui.painter().rect_filled(area, 4.0, theme::BASE);
-        let plan = self.plan();
-        let setup = self.document.setup.clone();
-        let (shown, scale) = fit(area.shrink(4.0), setup.canvas);
-        ui.painter().rect_filled(shown, 0.0, Color32::BLACK);
-        let size = screen_size(setup.canvas, scale, ui.pixels_per_point());
-        let spans = &plan.score.spans;
-        let Ok(motion) = Motion::new(spans, &plan.score.beats, setup.effects) else {
-            return;
-        };
-        let time = self.player.position();
-        let moment = motion.at(time.min(motion.duration() - 1e-3));
-        let playing = self.player.is_playing();
-        let clip = |place: usize| plan.item(place).and_then(|index| self.document.items.get(index)).cloned();
-        let Some(item) = clip(moment.photo) else {
-            return;
-        };
-        let begin = |item: &Item| item.shot.footage.map_or(0.0, |footage| footage.start);
-        let inside = begin(&item) + time - spans[moment.photo].start;
-        let want = self.output_want(&item, size);
-        // 後面的先準備好，換片段時才不會停頓。
-        let ahead: Vec<Item> = (moment.photo + 1..spans.len().min(moment.photo + AHEAD)).filter_map(clip).collect();
-        let next: Vec<Want> =
-            ahead.iter().filter(|item| item.media.video.is_none()).map(|item| self.output_want(item, size)).collect();
-        let before = moment.previous.and_then(|(place, _)| clip(place));
-        let before = before.map(|item| (self.output_want(&item, size), item));
-        let viewer = &mut self.viewer;
-        let current = viewer.aligned(&item.media, inside, want, (playing, setup.fps)).and_then(Result::ok);
-        let previous = before.and_then(|(want, item)| match item.media.video {
-            // 影片停在最後放過的那一格。
-            Some(_) => viewer.aligned.iter().rev().find(|known| known.key.0 == want).cloned(),
-            None => viewer.aligned(&item.media, 0.0, want, (playing, setup.fps)).and_then(Result::ok),
-        });
-        viewer.photos.extend(next);
-        if let Some(item) = ahead.first().filter(|item| playing && item.media.video.is_some()) {
-            viewer.footage(&item.media, begin(item), false, setup.fps);
-        }
-        if let Some(Aligned { key, pixels }) = current {
-            let mut moment = moment;
-            if previous.is_none() {
-                moment.previous = None; // 前一張還沒算好就先不做轉場。
-            }
-            let known = viewer.output.as_ref().and_then(|drawn| drawn.key.as_ref());
-            if !moment.is_plain() {
-                let small = f64::from(size.width) / f64::from(setup.canvas.width);
-                let target = self.document.target_pixels();
-                let previous = previous.as_ref().map(|previous| &previous.pixels[..]);
-                let center = (target.x * small, target.y * small);
-                let frame = motion.compose(&moment, &pixels, previous, size, center);
-                upload(ui, &mut viewer.output, "output", frames::image(&frame, size), key.0.path, None);
-            } else if !known.is_some_and(|known| is_same(known, &key)) {
-                let image = frames::image(&pixels, size);
-                upload(ui, &mut viewer.output, "output", image, key.0.path.clone(), Some(key));
-            }
-        }
-        if let Some(drawn) = &viewer.output {
-            ui.painter().image(drawn.texture.id(), shown, WHOLE, Color32::WHITE);
-        }
-        self.paint_covers(ui, shown, time, playing);
-        let texts = setup.texts.visible(&self.document.date_text(&item), time);
+        let texts = if layered { self.document.setup.texts.visible(&date, time) } else { Vec::new() };
         self.paint_texts(ui, shown, size, &texts);
         if playing {
             let response = ui.interact(area, ui.scope_id().with("live"), Sense::click());
@@ -621,6 +660,125 @@ impl App {
             if response.on_hover_text("點一下暫停").clicked() {
                 self.toggle_play();
             }
+        } else if !scrubbing {
+            ui.painter().rect_stroke(shown, 0.0, Stroke::new(1.0, Color32::from_white_alpha(50)), StrokeKind::Inside);
+            if self.document.items.is_empty() && covers.is_empty() && texts.is_empty() {
+                hint(ui, shown, "加入照片或影片後，在這裡拖曳調整主體的位置與大小");
+            } else {
+                self.edit_output(ui, area, (shown, scale), item.as_ref(), &covers, &texts);
+            }
+        }
+        if let Some(note) = note {
+            band(ui, shown, note);
+        }
+    }
+
+    /// 畫出影片的某一刻，連同效果與轉場。回傳有沒有少了轉場。
+    fn paint_moment(
+        &mut self,
+        ui: &Ui,
+        areas: (Rect, Rect),
+        size: Size,
+        plan: &Plan,
+        mut moment: Moment,
+        item: &Item,
+    ) -> bool {
+        let spans = &plan.score.spans;
+        let (time, setup) = (self.player.position(), &self.document.setup);
+        let (fps, effects) = (setup.fps, setup.effects);
+        let playing = self.player.is_playing();
+        let clip = |place: usize| plan.item(place).and_then(|index| self.document.items.get(index)).cloned();
+        let begin = |item: &Item| item.shot.footage.map_or(0.0, |footage| footage.start);
+        let want = self.output_want(item, size);
+        let before = moment.previous.and_then(|(place, _)| Some((place, clip(place)?)));
+        let before = before.map(|(place, item)| {
+            // 前一段停在切點之前輸出的最後一格。
+            let rate = f64::from(fps.max(1));
+            let last = (((spans[place].end - 1e-6) * rate).ceil() - 1.0) / rate;
+            let last = begin(&item) + (last - spans[place].start).max(0.0);
+            (self.output_want(&item, size), last, item)
+        });
+        // 播放或拉動時先準備好後面的，換片段才不會停頓。
+        let next = if playing || self.timeline.is_scrubbing() { moment.photo + 1 } else { spans.len() };
+        let ahead: Vec<Item> = (next..spans.len().min(moment.photo + AHEAD)).filter_map(clip).collect();
+        let photos: Vec<Want> =
+            ahead.iter().filter(|item| item.media.video.is_none()).map(|item| self.output_want(item, size)).collect();
+        let inside = begin(item) + time - spans[moment.photo].start;
+
+        let viewer = &mut self.viewer;
+        let mut complete = true;
+        let previous = before.and_then(|(want, last, item)| {
+            let is_video = item.media.video.is_some();
+            // 播放中就是剛剛放過的那一格，不必再解一次。
+            let known = if playing && is_video { viewer.known(|key| key.0 == want) } else { None };
+            let picture = known.or_else(|| viewer.aligned(&item.media, last, want, (false, fps)).and_then(Result::ok));
+            let picture = picture.or_else(|| viewer.latest(&item.media)).filter(|picture| picture.key.0.size == size);
+            complete = picture.is_some() || !is_video;
+            picture
+        });
+        if previous.is_none() {
+            moment.previous = None;
+        }
+        self.paint_main(ui, areas, item, inside, want, Some((moment, effects, previous)));
+        let viewer = &mut self.viewer;
+        viewer.photos.extend(photos);
+        if let Some(item) = ahead.first().filter(|item| playing && item.media.video.is_some()) {
+            viewer.footage(&item.media, begin(item), false, fps);
+        }
+        complete
+    }
+
+    /// 畫出主畫面。time 是影片裡的秒數；blend 是要加上的效果、它的設定與轉場的前一張。
+    fn paint_main(
+        &mut self,
+        ui: &Ui,
+        (area, shown): (Rect, Rect),
+        item: &Item,
+        time: f64,
+        want: Want,
+        blend: Option<(Moment, Effects, Option<Aligned>)>,
+    ) {
+        let (playing, scrubbing) = (self.player.is_playing(), self.timeline.is_scrubbing());
+        let (fps, canvas, target) = (self.document.setup.fps, self.document.setup.canvas, self.document.target_pixels());
+        let plan = self.plan();
+        let (viewer, size) = (&mut self.viewer, want.size);
+        let picture = match viewer.aligned(&item.media, time, want, (playing, fps)) {
+            Some(Err(error)) => {
+                viewer.output = None;
+                return hint(ui, area, &error);
+            }
+            Some(Ok(aligned)) => Some(aligned),
+            // 拖曳中先放最近算好的，才跟得上滑鼠。
+            None if !playing => viewer.latest(&item.media),
+            None => None,
+        };
+        if let Some(Aligned { key, pixels }) = picture {
+            let blend = blend.filter(|(moment, ..)| !moment.is_plain() && key.0.size == size);
+            let mix = blend.as_ref().map(|(moment, effects, previous)| {
+                (*moment, *effects, previous.as_ref().map(|previous| previous.key.clone()))
+            });
+            if !viewer.output.as_ref().is_some_and(|drawn| is_same(&drawn.key, &key) && is_same_mix(&drawn.mix, &mix)) {
+                let motion = blend.and_then(|(moment, effects, previous)| {
+                    Some((Motion::new(&plan.score.spans, &plan.score.beats, effects).ok()?, moment, previous))
+                });
+                let blended = motion.map(|(motion, moment, previous)| {
+                    let small = f64::from(size.width) / f64::from(canvas.width);
+                    let previous = previous.as_ref().map(|previous| &previous.pixels[..]);
+                    motion.compose(&moment, &pixels, previous, size, (target.x * small, target.y * small))
+                });
+                let pixels = blended.as_deref().unwrap_or(&pixels);
+                #[cfg(test)]
+                (viewer.painted = (pixels.to_vec(), key.0.size));
+                upload(ui, &mut viewer.output, "output", frames::image(pixels, key.0.size), key);
+                if let Some(drawn) = &mut viewer.output {
+                    drawn.mix = mix;
+                }
+            }
+        }
+        // 播放與拉動時還沒算好就留著前一個畫面，才不會閃黑；停著的時候不能讓人看著別張調整。
+        let moving = playing || scrubbing;
+        if let Some(drawn) = viewer.output.as_ref().filter(|drawn| moving || drawn.key.0.path == item.media.path) {
+            ui.painter().image(drawn.texture.id(), shown, WHOLE, Color32::WHITE);
         }
     }
 
@@ -653,10 +811,9 @@ impl App {
             };
             let mut drawn = viewer.covers.remove(&cover.id);
             if let Some((key, pixels)) = picture {
-                let known = drawn.as_ref().and_then(|drawn| drawn.key.as_ref());
-                if !known.is_some_and(|known| is_same(known, &key)) {
+                if !drawn.as_ref().is_some_and(|drawn| is_same(&drawn.key, &key)) {
                     let image = frames::image(&pixels, key.0.size);
-                    upload(ui, &mut drawn, "cover", image, key.0.path.clone(), Some(key));
+                    upload(ui, &mut drawn, "cover", image, key);
                 }
             }
             let texture = drawn.as_ref().map_or(media.thumbnail.id(), |drawn| drawn.texture.id());
@@ -714,12 +871,13 @@ impl App {
             Some(Pick::Layer(id)) => covers.iter().find(|(known, _)| *known == id).map(|(_, area)| *area),
             _ => None,
         };
-        // 看得到又點得到的東西：選取的子畫面的角、文字、子畫面，最後才是主體。
-        let subject = item.and_then(Item::subject);
-        let ring = subject.filter(|_| !matches!(self.pick, Some(Pick::Layer(_) | Pick::Title(_))));
+        // 看得到又點得到的東西：選取的子畫面的角、文字、子畫面，最後才是主體。選了子畫面或標題時主體的圓
+        // 不畫出來，也就不能動它；點一下空白處取消選取就回來了。
+        let ring = !matches!(self.pick, Some(Pick::Layer(_) | Pick::Title(_)));
+        let subject = item.and_then(Item::subject).filter(|_| ring);
         let target = self.document.target_pixels();
         let center = shown.min + vec2(target.x as f32, target.y as f32) * scale;
-        let radius = target.radius as f32 * scale;
+        let radius = (target.radius * self.viewer.zoom) as f32 * scale;
         let pick = self.pick;
         let find = |pointer: Pos2| -> Option<Grab> {
             if let (Some(area), Some(Pick::Layer(id))) = (chosen, pick) {
@@ -734,7 +892,7 @@ impl App {
                 return Some(Grab::Cover(*id, area.center() - pointer));
             }
             subject.map(|_| {
-                if ring.is_some() && on_ring(pointer, center, radius) { Grab::TargetSize } else { Grab::Target(center - pointer) }
+                if on_ring(pointer, center, radius) { Grab::TargetSize } else { Grab::Target(center - pointer) }
             })
         };
         if let Some(pointer) = response.hover_pos() {
@@ -789,7 +947,7 @@ impl App {
             painter.vline(shown.center().x, shown.y_range(), if snapped.0 { hot } else { faint });
             painter.hline(shown.x_range(), shown.center().y, if snapped.1 { hot } else { faint });
         }
-        self.paint_handles(&painter, shown, scale, subject, &boxes);
+        self.paint_handles(&painter, shown, scale, item.and_then(Item::subject), covers, &boxes);
     }
 
     /// 滾輪縮放游標指著的東西。
@@ -844,14 +1002,15 @@ impl App {
         };
         match self.viewer.grab {
             Some(Grab::Target(offset)) => {
+                let (x, y) = snap(offset);
                 let target = &mut self.document.setup.target;
-                (target.x, target.y) = snap(offset);
+                (target.x, target.y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)); // 拖出畫面就找不回來了。
             }
             Some(Grab::TargetSize) => {
                 let target = self.document.target_pixels();
                 let center = shown.min + vec2(target.x as f32, target.y as f32) * scale;
-                let mut radius = f64::from(pointer.distance(center) / scale).max(8.0);
-                if let Some(native) = subject.map(|subject| subject.radius) {
+                let mut radius = (f64::from(pointer.distance(center) / scale) / self.viewer.zoom).max(8.0);
+                if let Some(native) = subject.map(|subject| subject.radius).filter(|_| !free) {
                     if (radius - native).abs() <= native * 0.015 {
                         radius = native; // 拖到原始大小附近就吸住。
                     }
@@ -897,11 +1056,12 @@ impl App {
         shown: Rect,
         scale: f32,
         subject: Option<Circle>,
+        covers: &[(u64, Rect)],
         boxes: &[(Kind, Rect)],
     ) {
         match self.pick {
             Some(Pick::Layer(id)) => {
-                if let Some(cover) = self.document.cover(id).filter(|_| self.viewer.covers.contains_key(&id)) {
+                if let Some(cover) = self.document.cover(id).filter(|_| covers.iter().any(|(known, _)| *known == id)) {
                     let area = cover_area(cover, shown);
                     painter.rect_stroke(area, 0.0, Stroke::new(2.0, theme::YELLOW), StrokeKind::Middle);
                     for corner in corners(area) {
@@ -925,7 +1085,7 @@ impl App {
         let Some(native) = subject.map(|subject| subject.radius) else {
             return;
         };
-        let radius = target.radius as f32 * scale;
+        let radius = (target.radius * self.viewer.zoom) as f32 * scale;
         painter.extend(ring_shapes(center, radius, CYAN, true, Stroke::new(1.0, CYAN)));
         let Size { width, height } = self.document.setup.canvas;
         let Circle { x, y, radius } = target;
@@ -951,6 +1111,23 @@ impl App {
     /// 成品預覽裡主體圓心的螢幕位置。
     pub fn output_center(&self) -> Pos2 {
         self.viewer.center
+    }
+
+    /// 成品預覽裡主畫面某一處的顏色，藍、綠、紅；位置是佔畫面的比例。
+    pub fn output_color(&self, x: f64, y: f64) -> [u8; 3] {
+        let (pixels, Size { width, height }) = &self.viewer.painted;
+        let place = |share: f64, length: u32| ((share * f64::from(length)) as usize).min(length as usize - 1);
+        let start = (place(y, *height) * *width as usize + place(x, *width)) * 3;
+        [pixels[start], pixels[start + 1], pixels[start + 2]]
+    }
+
+    /// 原圖現在顯示第幾個片段。
+    pub fn source(&mut self) -> usize {
+        self.source_index()
+    }
+
+    pub fn is_picking(&self) -> bool {
+        self.viewer.picking
     }
 
     /// 成品畫面在螢幕上的位置。

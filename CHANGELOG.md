@@ -37,6 +37,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 「固定節奏」 keeps the seconds that were typed for each photo. A button recalculates them from the BPM.
 - The switches for fast output and GPU encoding moved to the settings, because they belong to the computer. 「畫面」 shows their state
   and links to them.
+- Paused, stepping frame by frame and after dragging the playhead, the preview shows the effects and the transition of that
+  moment. If the last picture of the video before is not ready, there is no transition and a note says so.
+- The preview says when a clip is set not to be exported, when the music is too short for it, and when the playhead is after
+  the end of the video. Unrelated titles and picture-in-pictures are no longer drawn over such a clip.
+- A button on the preview folds and unfolds the original picture.
+- With the magnet off, `S` splits a photo or video exactly at the playhead instead of on the nearest beat.
+- Dragging the playhead pauses playback until it is released, snaps to the clips on every track and shows a yellow line. The
+  playhead can also be placed after the end of the video, where music or titles go on.
+- Tracks that do not fit get a scroll bar, and the wheel, the buttons and the slider zoom within the same limits.
+- "No problem", "Do not export" and "Show in Explorer" in the photo menu act on every selected clip.
 
 **Fixed**
 
@@ -120,6 +130,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Typing the start or length of an overlay or a song no longer puts it on top of another one: it moves to a free track, as it does on the timeline. Overlays have separate 「置中 X」 and 「置中 Y」 buttons, and overlay videos show where they start and how long the original is.
 - The number and the switch of a title were both called 「顯示」; they are now 「顯示時間」 and 「顯示這個標題」, and a title cannot be shorter than 0.05 seconds.
 - The panel also switches to the right page when a title, the date or an overlay is clicked on the result, and when photos are selected with the keyboard, F3, F4 or Ctrl+A.
+- With only music and picture-in-picture videos, a click on the preview pauses playback and the videos play smoothly.
+- The circle of the subject can no longer be moved while it is hidden, and its centre stays inside the picture. `Alt` also turns
+  off snapping to the original size.
+- Picking the subject can be cancelled with `Esc`, ignores the black bars, and ends when the clip is fitted whole or others are
+  selected. For videos, picking and detecting again use the frame on screen.
+- The original picture follows playback, and a clip chosen during playback stays chosen after pausing.
+- Dragging a clip to the filtered list of clips to check no longer moves it to a wrong place, "Clear the main track" removes all
+  clips and not only the listed ones, and `F4` on the last clip says that all have been checked.
+- `Ctrl`+dragging a clip that was not selected copies that clip, not the earlier selection.
+- Moving a clip between the main track and the picture-in-picture track keeps its trimming, its circle and whether it is fitted
+  whole, and `Ctrl` keeps both in either direction. The outline shown while dragging is where the clip lands.
+- Trimming can no longer go past the end of a video, and trimming a video during the intro follows the beats.
+- Titles without an end no longer snap to an end that does not exist.
+- Fades are never longer than the music that is left after trimming or splitting, and their handles no longer cover the name.
+- `S` no longer splits a different clip when the selected one is not exported.
+- A click on muted music or a hidden title moves the playhead, and a double click on a title opens its settings.
+- In narrow windows the playback controls no longer cover the zoom buttons.
+- `Space` after `End` starts from the beginning at low frame rates too.
+- When the sound device does not say how much sound it holds back, the picture is no longer ahead of the calculated sound.
+- Exporting before the beats are analysed explains what to wait for.
 
 ### 繁體中文
 
@@ -146,6 +176,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 轉場有自己的開關，不必再打開「節拍動態效果」。專案格式因此升到第 7 版：舊專案打開後，轉場和原本一樣；更早的 MirrorBeat 打不開這個版本存的專案。
 - 切換到「固定節奏」時，自己輸入的每張秒數會留著，另外有按鈕可以照 BPM 重算。
 - 「快速輸出」與「使用顯示卡編碼」移到「設定」，因為它們屬於這台電腦，不屬於專案。「畫面」分頁會顯示目前的狀態並附上連結。
+- 暫停、逐格和放開播放頭之後，預覽也會顯示那一刻的效果與轉場。前一段影片的最後一格還沒準備好時不加轉場，並在預覽上註明。
+- 片段設為不輸出、音樂不夠長，或播放頭在影片結束之後時，預覽會標示出來，也不會再疊上不相干的標題和子畫面。
+- 預覽上有按鈕可以直接收起或展開原圖。
+- 關掉吸附時，按 `S` 會把照片或影片切在播放頭上，不再強制切在最近的拍點。
+- 拉動播放頭時會先暫停，放開後接著播；會吸住每條軌道上的片段，並顯示黃線。音樂或標題比影片長時，播放頭也能移到影片結束之後。
+- 軌道放不下時有捲軸；滾輪、按鈕與滑桿縮放的上下限一致。
+- 照片右鍵選單的「偵測沒問題」、「不輸出」與「在檔案總管中顯示」會套用到選取的每一個片段。
 
 **修正**
 
@@ -210,6 +247,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 在面板輸入子畫面或音樂的開始、長度時，不會再和同一軌的其他片段疊在一起，會像在時間軸上一樣換到空著的軌道。子畫面的「置中」拆成「置中 X」和「置中 Y」，影片子畫面可以調整從影片的第幾秒開始，並顯示整支的長度。
 - 標題的秒數和開關原本都叫「顯示」，現在分別是「顯示時間」和「顯示這個標題」；標題最短 0.05 秒。
 - 在成品預覽上點標題、日期或子畫面，以及用方向鍵、F3、F4 或 Ctrl+A 選取照片時，屬性面板也會換到對應的分頁。
+- 只有音樂和子畫面影片時，點預覽可以暫停，影片也會順暢播放。
+- 主體的圓沒有顯示時不會再被拖動或縮放，圓心也不會跑出畫面。按住 `Alt` 時不再吸住原始大小。
+- 「點選主體位置」可以按 `Esc` 取消，點到黑邊不算，改成整張放進畫面或選取別的片段時會結束。影片的點選和重新偵測都使用目前看到的那一格。
+- 原圖會跟著播放換；播放中挑了別的片段來看，暫停後會留在那裡。
+- 把片段拖到「需檢查」的清單，不會再移到錯的位置；「清空主畫面」會清掉全部，不是只有列出來的；看完最後一個按 `F4` 會說明都看完了。
+- 按住 `Ctrl` 拖曳沒有選取的片段時，複製的是那一段，不是原本選取的。
+- 片段在主畫面和子畫面之間搬動時，會保留裁切、主體的圓和「整張放進畫面」，兩個方向按住 `Ctrl` 都會兩邊保留。拖曳時的外框就是放下的位置。
+- 裁切不會再超過影片的結尾，前奏中的影片也會照拍子裁切。
+- 沒有結束時間的標題，不會再吸到不存在的終點。
+- 修剪或分割音樂之後，淡入淡出不會比剩下的還長，圓點也不會再蓋住名稱。
+- 選取的片段不輸出時，按 `S` 不會再切到別的片段。
+- 點靜音的音樂或隱藏的標題也會移動播放頭；雙擊標題會展開右側的設定。
+- 視窗很窄時，播放的按鈕不會再蓋住縮放按鈕。
+- 每秒格數很低時，按 `End` 再按 `Space` 也會從頭播放。
+- 音效裝置沒有說明會延後多少聲音時，畫面不會再比推算的聲音早。
+- 拍點還沒分析完就輸出時，會說明要等什麼。
 
 ## [2.0.1] - 2026-12-25
 

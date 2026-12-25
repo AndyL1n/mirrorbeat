@@ -2,7 +2,7 @@
 
 use super::{title_rows, Clip, Lane, Part, Row, Scale};
 use crate::{
-    app::{photos::Moving, viewer::fit, App, Pick},
+    app::{inspector::Tab, photos::Moving, viewer::fit, App, Pick},
     icons::Icon,
     model::{Media, Plan},
     theme,
@@ -31,7 +31,14 @@ struct Look<'a> {
     chosen: bool,
     /// 不會輸出，畫淡一點。
     faint: bool,
+    /// 拖曳開頭會怎麼樣；None 是開頭不能拖。
+    start: Option<&'static str>,
 }
+
+/// 開頭的把手會做什麼。主畫面的照片與影片不一樣，游標和說明都要分得出來。
+const TRIM: &str = "拖曳調整開頭";
+const CUT: &str = "拖曳移動和前一段之間的切點，後面的片段不動";
+const SKIP: &str = "拖曳改成從影片的別處開始放，後面的片段跟著往前或往後";
 
 /// 排好的一行字；放不下就截斷並加上「…」。
 fn line(painter: &Painter, text: &str, size: f32, color: Color32, width: f32) -> Arc<Galley> {
@@ -171,6 +178,9 @@ impl App {
         let points = [(-6.0, 0.0), (6.0, 0.0), (6.0, 7.0), (0.0, 13.0), (-6.0, 7.0)];
         let points = points.iter().map(|&(x, y)| top + vec2(x, y)).collect();
         painter.add(Shape::convex_polygon(points, Color32::WHITE, Stroke::NONE));
+        if let Some(time) = self.timeline.line.filter(|_| self.timeline.is_scrubbing()) {
+            painter.vline(scale.x(time), body.y_range(), Stroke::new(1.5, theme::YELLOW));
+        }
         if self.timeline.is_scrubbing() || self.player.is_playing() {
             ui.ctx().request_repaint();
         }
@@ -199,7 +209,7 @@ impl App {
                     self.click_item(index, modifiers);
                 }
             }
-            let plain = !modifiers.command && !modifiers.shift && !look.faint;
+            let plain = !modifiers.command && !modifiers.shift;
             if let Some(time) = time(&response).filter(|_| plain) {
                 self.seek(time);
             }
@@ -208,7 +218,12 @@ impl App {
         let origin = ui.input(|input| input.pointer.press_origin()).map(|pointer| scale.time(pointer.x));
         if start(&response) {
             match (clip, origin) {
-                (Clip::Shot(_), _) => DragAndDrop::set_payload(ui.ctx(), Moving),
+                (Clip::Shot(id), _) => {
+                    if let Some(index) = self.document.items.iter().position(|item| item.id == id) {
+                        self.lift_item(index);
+                    }
+                    DragAndDrop::set_payload(ui.ctx(), Moving);
+                }
                 (_, Some(from)) => self.begin(clip, Part::Body, from),
                 _ => {}
             }
@@ -220,21 +235,25 @@ impl App {
             let out = if narrow { width } else { 0.0 };
             let left = Rect::from_x_y_ranges(area.left() - out..=area.left() - out + width, area.y_range());
             let right = Rect::from_x_y_ranges(area.right() + out - width..=area.right() + out, area.y_range());
-            for (part, grip, name) in [(Part::Start, left, "開頭"), (Part::End, right, "結尾")] {
+            let ends = [(Part::Start, left, "開頭", look.start), (Part::End, right, "結尾", Some("拖曳調整結尾"))];
+            for (part, grip, name, hint) in ends {
                 let grip = grip.intersect(ui.clip_rect());
-                if !grip.is_positive() {
+                let Some(hint) = hint.filter(|_| grip.is_positive()) else {
                     continue;
-                }
+                };
                 let handle = ui.interact(grip, id.with(part), Sense::click_and_drag());
                 handle.widget_info(|| WidgetInfo::labeled(Role::Splitter, true, format!("{}的{name}", look.label)));
                 if handle.hovered() && !dragging {
-                    ui.set_cursor_icon(CursorIcon::ResizeHorizontal);
+                    ui.set_cursor_icon(if hint == CUT { CursorIcon::ResizeColumn } else { CursorIcon::ResizeHorizontal });
                 }
                 if pressed && handle.is_pointer_button_down_on() {
                     self.press_clip(clip, egui::Modifiers::NONE);
                 }
                 if let Some(from) = origin.filter(|_| start(&handle)) {
                     self.begin(clip, part, from);
+                }
+                if !dragging {
+                    handle.on_hover_text(hint);
                 }
             }
         }
@@ -263,7 +282,8 @@ impl App {
         if area.width() < 28.0 {
             return;
         }
-        for (x, sign) in [(area.left(), 1.0), (area.right(), -1.0)] {
+        let ends = [(area.left(), 1.0, look.start.is_some()), (area.right(), -1.0, true)];
+        for (x, sign, _) in ends.into_iter().filter(|(.., can_drag)| *can_drag) {
             let bar = Rect::from_two_pos(pos2(x, area.top()), pos2(x + sign * 7.0, area.bottom()));
             painter.rect_filled(bar, radius, theme::YELLOW);
             let middle = pos2(x + sign * 3.5, area.center().y);
@@ -363,7 +383,9 @@ impl App {
             let chosen = self.pick.is_none() && self.selected.contains(&index);
             let name = format!("{}. {}", index + 1, item.media.name);
             let label = format!("主畫面 {name}");
-            let look = Look { name: &name, label, color: theme::SHOT, chosen, faint: !used };
+            // 第一張照片前面沒有切點可以移。
+            let start = if item.shot.footage.is_some() { Some(SKIP) } else { (place > 0).then_some(CUT) };
+            let look = Look { name: &name, label, color: theme::SHOT, chosen, faint: !used, start };
             let Some(response) = self.clip(ui, Clip::Shot(item.id), area, scale, &look) else {
                 continue;
             };
@@ -413,6 +435,7 @@ impl App {
             color: theme::COVER,
             chosen: self.pick == Some(Pick::Layer(cover.id)),
             faint: false,
+            start: Some(TRIM),
         };
         let Some(response) = self.clip(ui, Clip::Layer(cover.id), area, scale, &look) else {
             return;
@@ -449,6 +472,7 @@ impl App {
             color: theme::TITLE,
             chosen: self.pick == Some(Pick::Title(index)),
             faint: !title.style.on,
+            start: Some(TRIM),
         };
         let Some(response) = self.clip(ui, Clip::Title(index), area, scale, &look) else {
             return;
@@ -458,6 +482,7 @@ impl App {
         painter.galley(pos2(area.left() + 10.0, area.center().y - text.size().y / 2.0), text, Color32::WHITE);
         self.frame_clip(ui, area, &look, response.hovered());
         if response.double_clicked() {
+            (self.tab, self.settings.inspector_open) = (Tab::Text, true);
             self.focus_title = true;
         }
         let about = format!("{name}\n{} → {}", clock(title.at), clock(end));
@@ -472,6 +497,7 @@ impl App {
             color: theme::MUSIC,
             chosen: self.pick == Some(Pick::Sound(id)),
             faint: sound.mute,
+            start: Some(TRIM),
         };
         let Some(response) = self.clip(ui, Clip::Sound(id), area, scale, &look) else {
             return;
@@ -494,10 +520,10 @@ impl App {
         if sound.leads {
             self.paint_beats(&painter, area.bottom() - 6.0..=area.bottom() - 1.0, scale, &sound.beats());
         }
-        // 淡入與淡出的斜邊。
+        // 淡入與淡出的斜邊。加起來比整段長時會等比縮短，和播放、輸出一樣。
+        let fade = mirrorbeat::audio::fade_lengths(sound.fading(), sound.seconds());
         let shade = Color32::from_black_alpha(130);
         let x = |time: f64| scale.x(time).clamp(area.left(), area.right());
-        let fade = sound.fading();
         let (fade_in, fade_out) = (x(sound.at + fade.0), x(sound.end() - fade.1));
         for (edge, inner, seconds) in [(area.left(), fade_in, fade.0), (area.right(), fade_out, fade.1)] {
             if seconds > 0.0 {
@@ -509,10 +535,13 @@ impl App {
         // 名稱跟著捲動，很長的歌捲到中間也看得到是哪一首。
         let left = area.left().max(ui.clip_rect().left());
         let state = if self.studio.is_analysing(&sound.path) { "　分析拍點中…" } else { "" };
-        let name = Rect::from_min_max(pos2(left + if look.chosen { 5.0 } else { 0.0 }, area.top()), area.max);
+        let handles = look.chosen && area.width() > 60.0;
+        // 上緣留給淡入淡出的圓點，才不會蓋住字。
+        let inset = vec2(if look.chosen { 5.0 } else { 0.0 }, if handles { 12.0 } else { 0.0 });
+        let name = Rect::from_min_max(pos2(left, area.top()) + inset, area.max);
         tag(&painter, name, Some(Icon::Music), &format!("{}{state}", sound.title), Color32::WHITE);
         self.frame_clip(ui, area, &look, response.hovered());
-        if look.chosen && area.width() > 60.0 {
+        if handles {
             for (part, x, name) in [(Part::FadeIn, fade_in, "淡入"), (Part::FadeOut, fade_out, "淡出")] {
                 let inside = x.clamp(area.left() + 13.0, area.right() - 13.0);
                 let place = Rect::from_center_size(pos2(inside, area.top() + 6.0), vec2(14.0, 12.0));
