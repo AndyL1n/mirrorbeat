@@ -165,9 +165,13 @@ gh workflow run tests.yml --ref <分支>
    git push origin v<版本>
    ```
 
-6. **確認。** 等 Release 流程結束，下載公開的壓縮檔，核對雜湊值。
+6. **確認。** 等 Release 流程結束，下載公開的檔案，核對雜湊值。發行頁面上應該有：
+   - `MirrorBeat-<版本>-windows-x64.zip` 與它的 `.sha256`
+   - `MirrorBeatCore-<版本>.xcframework.zip` 與它的 `.sha256`
+   - `MirrorBeatCore.swift` 與它的 `.sha256`
 
-推送標籤後會重新跑一次同樣的步驟，全部通過才產生來源證明，並用剛剛測試過的那個壓縮檔建立 GitHub Release。
+推送標籤後會重新跑一次同樣的步驟，全部通過才產生來源證明，並用剛剛測試過的那些檔案建立 GitHub Release。
+Windows 版與行動端核心共用同一個 `v<版本>` 標籤，其中一邊沒有通過，兩邊都不會發行。
 標籤、`Cargo.toml` 與更新紀錄的版本不一致時會停止。已經公開的標籤與檔案不再更動，有問題就發行新的版本。
 
 | 變動 | 版本 | 例子 |
