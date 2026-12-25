@@ -1,4 +1,6 @@
-//! 專案檔（`.mbproj`，內容是 JSON）的讀寫，與 Python 版共用同一種格式。
+//! 專案檔（`.mbproj`，內容是 JSON）的讀寫。
+//!
+//! 第 5 版開始有好幾條軌道。第 1 到 4 版（Python 版存的）照樣打得開：唯一的音樂和標題各變成軌道上的一段。
 //!
 //! 專案檔可能是別人給的，裡面的路徑和數值都檢查過才使用。存檔時把素材原檔逐位元組複製到
 //! 旁邊的 `<專案名>_assets` 資料夾，原始檔案之後搬走或刪掉，專案仍然開得起來。
@@ -9,8 +11,9 @@ use crate::{
     detect::{Found, Method},
     files,
     fx::{Effects, Transition, Trigger},
-    overlay::{Style, Texts},
+    overlay::{Style, Texts, Title},
     photo::{self, has_extension},
+    video,
 };
 use serde_json::{json, Value};
 use std::{
@@ -18,13 +21,16 @@ use std::{
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, SystemTime},
 };
 
 pub const EXTENSION: &str = "mbproj";
 const FORMAT: &str = "mirror-beat-edit";
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// 正常的專案檔不到 1 MB。
 pub(crate) const MAX_FILE: u64 = 64 << 20;
 
@@ -33,7 +39,7 @@ const TRIGGERS: [(&str, Trigger); 2] = [("beat", Trigger::Beat), ("cut", Trigger
 const TRANSITIONS: [(&str, Transition); 3] =
     [("none", Transition::None), ("fade", Transition::Fade), ("slide", Transition::Slide)];
 
-/// 照片和音樂以外的全部設定。
+/// 軌道上的片段以外的全部設定。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setup {
     /// 成品中的主體：圓心佔寬高的比例、半徑佔短邊的比例。
@@ -84,50 +90,183 @@ impl Default for Setup {
     }
 }
 
+/// 影片才有的設定。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footage {
+    /// 從影片的第幾秒開始用。
+    pub start: f64,
+    /// 整支影片的秒數。
+    pub length: f64,
+    /// 原聲的音量倍率；0 是靜音。
+    pub volume: f64,
+}
+
+impl Footage {
+    /// 從起點算起還有幾秒可以用。
+    pub fn rest(&self) -> f64 {
+        (self.length - self.start).max(0.0)
+    }
+}
+
+/// 主畫面上的一張照片或一段影片。一個接著一個，中間沒有空隙。
 #[derive(Clone, Debug, PartialEq)]
-pub struct Photo {
+pub struct Shot {
     pub path: PathBuf,
     /// 顯示用的原始檔名；打包後的檔案前面多了序號。
     pub name: String,
     /// None 是還沒有主體圓，開啟後要重新偵測。
     pub found: Option<Found>,
-    /// 停留拍數；0 是跟著「每張幾拍」。
+    /// 停留拍數；0 是跟著「每張幾拍」，影片則是播完為止。
     pub hold: u32,
+    /// 直接指定的秒數，不對拍；有指定就不看拍數。
+    pub seconds: Option<f64>,
+    /// 不對齊主體，把整張放進畫面。
+    pub whole: bool,
     pub skip: bool,
+    pub footage: Option<Footage>,
 }
 
-impl Photo {
+impl Shot {
     pub fn new(path: PathBuf) -> Self {
         Self {
             name: file_name(&path),
             path,
             found: None,
             hold: 0,
+            seconds: None,
+            whole: false,
             skip: false,
+            footage: None,
         }
     }
 }
 
+/// 疊在主畫面上面的照片或影片，可以放在任何時間。
 #[derive(Clone, Debug, PartialEq)]
-pub struct Audio {
-    /// 實際使用的片段。
+pub struct Layer {
     pub path: PathBuf,
-    /// 完整的原始音源，用來重新選取片段；有些舊專案沒有。
-    pub source: Option<PathBuf>,
+    pub name: String,
+    pub footage: Option<Footage>,
+    /// 0 是緊接在主畫面上面那一軌，數字大的疊在上面。
+    pub track: u32,
+    /// 從影片的第幾秒開始。
+    pub at: f64,
+    pub length: f64,
+    /// 中心的位置與寬度，都是佔畫面寬高的比例；高度依原圖的長寬比。
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+}
+
+/// 一首歌的拍點。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pulse {
+    pub bpm: f64,
+    /// 在原始音源中的秒數。
+    pub beats: Arc<Vec<f64>>,
+    /// 分析過的範圍；外面有沒有拍點還不知道。
+    pub covers: (f64, f64),
+}
+
+impl Pulse {
+    /// 這一段是不是都分析過了。各種格式算出來的長度會差一點點，不能計較。
+    pub fn is_known(&self, (start, end): (f64, f64)) -> bool {
+        self.covers.0 <= start + 0.1 && end <= self.covers.1 + 0.1
+    }
+
+    pub(crate) fn read(value: &Value) -> Option<Self> {
+        Some(Self {
+            bpm: number(&value["bpm"], 1.0, 1000.0)?,
+            beats: Arc::new(beats(&value["beats"])?),
+            covers: range(&value["covers"])?,
+        })
+    }
+
+    /// 寫進 value；還沒分析就留空。
+    pub(crate) fn describe(pulse: Option<&Self>, value: &mut Value) {
+        value["bpm"] = json!(pulse.map(|pulse| pulse.bpm));
+        value["beats"] = json!(pulse.map_or(&[][..], |pulse| &pulse.beats));
+        value["covers"] = json!(pulse.map(|pulse| [pulse.covers.0, pulse.covers.1]));
+    }
+}
+
+/// 音樂軌上的一段。用的是完整的原始音源，之後要拉長或換一段都可以。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sound {
     pub title: String,
-    /// 片段在原始音源中的起訖秒數。
-    pub range: Option<(f64, f64)>,
+    pub path: PathBuf,
+    /// 使用的段落，在原始音源中的起訖秒數。起訖相同代表還不知道多長（舊專案），要讀過檔案才能使用。
+    pub range: (f64, f64),
+    /// 整首的秒數；None 是還沒讀過。
+    pub length: Option<f64>,
+    /// 從影片的第幾秒開始。
+    pub at: f64,
+    pub track: u32,
+    /// 音量倍率。
+    pub volume: f64,
+    /// 暫時不出聲，音量留著。照片仍然可以跟著它的拍子換。
+    pub mute: bool,
+    /// 淡入與淡出的秒數。
+    pub fade: (f64, f64),
+    /// 照片要不要跟著它的拍子換。
+    pub leads: bool,
     /// 指定的 BPM；0 是自動。
     pub bpm_hint: f64,
-    /// None 是沒有存到可用的拍點，要重新分析。
-    pub analysis: Option<Analysis>,
+    /// None 是還沒分析。
+    pub pulse: Option<Pulse>,
+}
+
+impl Sound {
+    /// 放在影片開頭的一段。
+    pub fn new(title: String, path: PathBuf, range: (f64, f64)) -> Self {
+        Self {
+            title,
+            path,
+            range,
+            length: None,
+            at: 0.0,
+            track: 0,
+            volume: 1.0,
+            mute: false,
+            fade: (0.0, 0.0),
+            leads: true,
+            bpm_hint: 0.0,
+            pulse: None,
+        }
+    }
+
+    /// 長度，也就是在軌道上佔的秒數。
+    pub fn seconds(&self) -> f64 {
+        self.range.1 - self.range.0
+    }
+
+    /// 在影片中結束的時刻。
+    pub fn end(&self) -> f64 {
+        self.at + self.seconds()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Project {
     pub setup: Setup,
-    pub photos: Vec<Photo>,
-    pub audio: Option<Audio>,
+    pub shots: Vec<Shot>,
+    pub layers: Vec<Layer>,
+    pub sounds: Vec<Sound>,
+}
+
+impl Project {
+    /// 用到的檔案；同一個檔案用了好幾次就會出現好幾次。
+    pub fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        let shots = self.shots.iter().map(|shot| &shot.path);
+        let layers = self.layers.iter().map(|layer| &layer.path);
+        shots.chain(layers).chain(self.sounds.iter().map(|sound| &sound.path))
+    }
+
+    pub fn files_mut(&mut self) -> impl Iterator<Item = &mut PathBuf> {
+        let shots = self.shots.iter_mut().map(|shot| &mut shot.path);
+        let layers = self.layers.iter_mut().map(|layer| &mut layer.path);
+        shots.chain(layers).chain(self.sounds.iter_mut().map(|sound| &mut sound.path))
+    }
 }
 
 /// 開啟的結果。
@@ -175,6 +314,29 @@ pub(crate) fn second(value: &Value) -> Option<f64> {
     number(value, 0.0, 86400.0)
 }
 
+/// 起訖秒數；順序不對就是 None。
+fn range(value: &Value) -> Option<(f64, f64)> {
+    match value.as_array().map(Vec::as_slice) {
+        Some([start, end]) => second(start).zip(second(end)).filter(|(start, end)| start < end),
+        _ => None,
+    }
+}
+
+/// 音量倍率，最多放大到兩倍。
+fn volume(value: &Value, standard: f64) -> f64 {
+    number(value, 0.0, 2.0).unwrap_or(standard)
+}
+
+fn named(value: &Value, path: &Path) -> String {
+    text(value, 255).filter(|name| !name.is_empty()).unwrap_or_else(|| file_name(path))
+}
+
+/// 遞增的拍點；空的或順序不對就是 None。
+fn beats(value: &Value) -> Option<Vec<f64>> {
+    let beats: Vec<f64> = value.as_array()?.iter().take(200_000).map(second).collect::<Option<_>>()?;
+    (!beats.is_empty() && beats.is_sorted()).then_some(beats)
+}
+
 /// 指定的 BPM；0 是自動。
 pub(crate) fn bpm_hint(value: &Value) -> f64 {
     number(&value["bpm_hint"], 0.0, 400.0).unwrap_or(0.0)
@@ -182,10 +344,11 @@ pub(crate) fn bpm_hint(value: &Value) -> f64 {
 
 /// 存下來的拍點。缺了任何一項或順序不對就不採用，之後重新分析。
 pub(crate) fn analysis(value: &Value) -> Option<Analysis> {
-    let beats: Vec<f64> = value["beats"].as_array()?.iter().take(200_000).map(second).collect::<Option<_>>()?;
-    let duration = second(&value["duration"]).filter(|&duration| duration > 0.0)?;
-    let bpm = number(&value["bpm"], 1.0, 1000.0)?;
-    (!beats.is_empty() && beats.is_sorted()).then_some(Analysis { bpm, duration, beats })
+    Some(Analysis {
+        beats: beats(&value["beats"])?,
+        duration: second(&value["duration"]).filter(|&duration| duration > 0.0)?,
+        bpm: number(&value["bpm"], 1.0, 1000.0)?,
+    })
 }
 
 fn pick<T: Copy>(value: &Value, options: &[(&str, T)], standard: T) -> T {
@@ -207,13 +370,30 @@ fn color(value: &Value) -> Option<[u8; 3]> {
 
 fn style(value: &Value, standard: Style) -> Style {
     Style {
-        on: flag(&value["on"], false),
+        on: flag(&value["on"], standard.on),
         font: text(&value["font"], 100).unwrap_or_default(),
         size: number(&value["size"], 1.0, 40.0).unwrap_or(standard.size),
         color: color(&value["color"]).unwrap_or(standard.color),
         bold: flag(&value["bold"], standard.bold),
         x: number(&value["x"], 0.0, 1.0).unwrap_or(standard.x),
         y: number(&value["y"], 0.0, 1.0).unwrap_or(standard.y),
+    }
+}
+
+/// 第 4 版以前只有一個標題，固定從頭開始顯示；沒有打字就當作沒有。
+fn titles(value: &Value) -> Vec<Title> {
+    let read = |value: &Value, on| {
+        let standard = Title::default();
+        Title {
+            style: style(value, Style { on, ..standard.style }),
+            text: text(&value["text"], 500).unwrap_or_default(),
+            at: second(&value["at"]).unwrap_or(0.0),
+            seconds: number(&value["secs"], 0.0, 86400.0).unwrap_or(standard.seconds),
+        }
+    };
+    match value["titles"].as_array() {
+        Some(titles) => titles.iter().filter(|title| title.is_object()).map(|title| read(title, true)).collect(),
+        None => Some(read(&value["title"], false)).filter(|title| !title.text.trim().is_empty()).into_iter().collect(),
     }
 }
 
@@ -232,7 +412,7 @@ impl Setup {
         };
         // 編碼器只接受偶數的寬高。
         let side = |value: &Value, standard| whole(value, 64, 7680).map_or(standard, |side| side & !1);
-        let (title, date) = (&output["texts"]["title"], &output["texts"]["date"]);
+        let date = &output["texts"]["date"];
         let (effects, fade) = (&plan["fx"], &plan["fade"]);
         Self {
             target,
@@ -264,9 +444,7 @@ impl Setup {
                 number(&fade["out"], 0.0, 20.0).unwrap_or(standard.fade.1),
             ),
             texts: Texts {
-                title: style(title, standard.texts.title),
-                title_text: text(&title["text"], 500).unwrap_or_default(),
-                title_seconds: number(&title["secs"], 0.0, 600.0).unwrap_or(standard.texts.title_seconds),
+                titles: titles(&output["texts"]),
                 date: style(date, standard.texts.date),
                 date_format: text(&date["format"], 100).unwrap_or(standard.texts.date_format),
             },
@@ -286,9 +464,14 @@ impl Setup {
                 "y": style.y,
             })
         };
-        let mut title = style(&self.texts.title);
-        title["text"] = json!(self.texts.title_text);
-        title["secs"] = json!(self.texts.title_seconds);
+        let title = |title: &Title| {
+            let mut value = style(&title.style);
+            value["text"] = json!(title.text);
+            value["at"] = json!(title.at);
+            value["secs"] = json!(title.seconds);
+            value
+        };
+        let titles: Vec<_> = self.texts.titles.iter().map(title).collect();
         let mut date = style(&self.texts.date);
         date["format"] = json!(self.texts.date_format);
         json!({
@@ -298,7 +481,7 @@ impl Setup {
             "fps": self.fps,
             "crf": self.crf,
             "target_frac": [self.target.x, self.target.y, self.target.radius],
-            "texts": { "title": title, "date": date },
+            "texts": { "titles": titles, "date": date },
         })
     }
 
@@ -323,7 +506,22 @@ impl Setup {
     }
 }
 
-impl Photo {
+impl Footage {
+    fn read(value: &Value) -> Self {
+        let length = second(&value["length"]).unwrap_or(0.0);
+        Self {
+            start: second(&value["start"]).unwrap_or(0.0).min(length),
+            length,
+            volume: volume(&value["volume"], 0.0),
+        }
+    }
+
+    fn describe(&self) -> Value {
+        json!({ "start": self.start, "length": self.length, "volume": self.volume })
+    }
+}
+
+impl Shot {
     fn read(value: &Value, path: PathBuf) -> Self {
         let part = |key: &str| number(&value[key], -1e6, 1e6);
         let circle = match (part("cx"), part("cy"), part("r")) {
@@ -332,7 +530,8 @@ impl Photo {
             _ => None,
         };
         Self {
-            name: text(&value["name"], 255).filter(|name| !name.is_empty()).unwrap_or_else(|| file_name(&path)),
+            name: named(&value["name"], &path),
+            footage: video::is_video(&path).then(|| Footage::read(&value["video"])),
             path,
             found: circle.map(|circle| Found {
                 circle,
@@ -343,6 +542,8 @@ impl Photo {
                 confidence: number(&value["conf"], 0.0, 1.0).unwrap_or(0.0),
             }),
             hold: whole(&value["beats"], 0, 64).unwrap_or(0),
+            seconds: number(&value["secs"], 0.05, 86400.0),
+            whole: flag(&value["whole"], false),
             skip: flag(&value["skip"], false),
         }
     }
@@ -358,50 +559,110 @@ impl Photo {
             "method": self.found.map_or("", |found| found.method.name()),
             "conf": self.found.map_or(0.0, |found| found.confidence),
             "beats": (self.hold > 0).then_some(self.hold),
+            "secs": self.seconds,
+            "whole": self.whole,
             "skip": self.skip,
+            "video": self.footage.as_ref().map(Footage::describe),
         })
     }
 }
 
-impl Audio {
-    fn read(value: &Value, path: PathBuf, source: Option<PathBuf>) -> Self {
-        let label = text(&value["label"], 500).unwrap_or_default();
-        // 舊專案的名稱後面接著「  [起點 → 終點]」。
-        let title = label.rsplit_once("  [").map_or(label.as_str(), |(title, _)| title).trim();
-        let range = match value["sel"].as_array().map(Vec::as_slice) {
-            Some([start, end]) => second(start).zip(second(end)).filter(|(start, end)| start < end),
-            _ => None,
-        };
+impl Layer {
+    fn read(value: &Value, path: PathBuf) -> Self {
+        let place = |key: &str| number(&value[key], -2.0, 3.0).unwrap_or(0.5);
         Self {
-            title: if title.is_empty() {
-                path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
-            } else {
-                title.to_owned()
-            },
+            name: named(&value["name"], &path),
+            footage: video::is_video(&path).then(|| Footage::read(&value["video"])),
             path,
-            source,
-            range,
-            bpm_hint: bpm_hint(value),
-            analysis: analysis(value),
+            track: whole(&value["track"], 0, 99).unwrap_or(0),
+            at: second(&value["at"]).unwrap_or(0.0),
+            length: number(&value["length"], 0.05, 86400.0).unwrap_or(2.0),
+            x: place("x"),
+            y: place("y"),
+            width: number(&value["w"], 0.01, 10.0).unwrap_or(0.6),
         }
     }
 
     fn describe(&self) -> Value {
-        let label = match self.range {
-            Some((start, end)) => format!("{}  [{start:.2}s → {end:.2}s]", self.title),
-            None => self.title.clone(),
-        };
-        let analysis = self.analysis.as_ref();
         json!({
             "path": self.path.to_string_lossy(),
-            "source": self.source.as_ref().map(|source| source.to_string_lossy()),
-            "label": label,
-            "sel": self.range.map(|(start, end)| [start, end]),
-            "bpm": analysis.map(|analysis| analysis.bpm),
-            "duration": analysis.map_or(0.0, |analysis| analysis.duration),
-            "bpm_hint": self.bpm_hint,
-            "beats": analysis.map_or(&[][..], |analysis| &analysis.beats),
+            "name": self.name,
+            "video": self.footage.as_ref().map(Footage::describe),
+            "track": self.track,
+            "at": self.at,
+            "length": self.length,
+            "x": self.x,
+            "y": self.y,
+            "w": self.width,
         })
+    }
+}
+
+impl Sound {
+    fn read(value: &Value, path: PathBuf) -> Self {
+        let title = text(&value["title"], 500).filter(|title| !title.is_empty()).unwrap_or_else(|| file_name(&path));
+        let fade = |index: usize| number(&value["fade"][index], 0.0, 60.0).unwrap_or(0.0);
+        Self {
+            length: second(&value["length"]).filter(|&length| length > 0.0),
+            at: second(&value["at"]).unwrap_or(0.0),
+            track: whole(&value["track"], 0, 99).unwrap_or(0),
+            volume: volume(&value["volume"], 1.0),
+            mute: flag(&value["mute"], false),
+            fade: (fade(0), fade(1)),
+            leads: flag(&value["leads"], true),
+            bpm_hint: bpm_hint(value),
+            pulse: Pulse::read(value),
+            ..Self::new(title, path, range(&value["sel"]).unwrap_or_default())
+        }
+    }
+
+    /// 第 4 版以前唯一的音樂：剪好的片段 clip 與它的完整音源 source，拍點以片段計時。
+    /// 有完整的音源就改用它；兩個都找不到是 None。
+    fn read_clip(value: &Value, clip: Option<PathBuf>, source: Option<PathBuf>) -> Option<Self> {
+        let analysis = analysis(value);
+        let (path, range, length) = match source.zip(range(&value["sel"])) {
+            Some((source, range)) => (source, range, None),
+            None => {
+                let length = analysis.as_ref().map(|analysis| analysis.duration);
+                (clip?, (0.0, length.unwrap_or(0.0)), length)
+            }
+        };
+        let label = text(&value["label"], 500).unwrap_or_default();
+        // 名稱後面可能接著「  [起點 → 終點]」。
+        let title = label.rsplit_once("  [").map_or(label.as_str(), |(title, _)| title).trim();
+        let title = if title.is_empty() {
+            path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+        } else {
+            title.to_owned()
+        };
+        Some(Self {
+            length,
+            bpm_hint: bpm_hint(value),
+            pulse: analysis.map(|analysis| Pulse {
+                bpm: analysis.bpm,
+                beats: Arc::new(analysis.beats.iter().map(|beat| beat + range.0).collect()),
+                covers: range,
+            }),
+            ..Self::new(title, path, range)
+        })
+    }
+
+    fn describe(&self) -> Value {
+        let mut value = json!({
+            "path": self.path.to_string_lossy(),
+            "title": self.title,
+            "sel": [self.range.0, self.range.1],
+            "length": self.length,
+            "at": self.at,
+            "track": self.track,
+            "volume": self.volume,
+            "mute": self.mute,
+            "fade": [self.fade.0, self.fade.1],
+            "leads": self.leads,
+            "bpm_hint": self.bpm_hint,
+        });
+        Pulse::describe(self.pulse.as_ref(), &mut value);
+        value
     }
 }
 
@@ -411,8 +672,9 @@ impl Project {
         json!({
             "output": self.setup.output(),
             "plan": self.setup.plan(),
-            "photos": self.photos.iter().map(Photo::describe).collect::<Vec<_>>(),
-            "audio": self.audio.as_ref().map(Audio::describe),
+            "photos": self.shots.iter().map(Shot::describe).collect::<Vec<_>>(),
+            "layers": self.layers.iter().map(Layer::describe).collect::<Vec<_>>(),
+            "music": self.sounds.iter().map(Sound::describe).collect::<Vec<_>>(),
         })
     }
 }
@@ -494,40 +756,51 @@ fn open(path: &Path, own: bool) -> Result<Opened, String> {
     let base = &Base { folder, own };
     let data = read(&path)?;
     let mut missing = Vec::new();
-    let mut lost = |entry: &Value| {
-        let name = text(&entry["path"], 500).or_else(|| text(&entry["rel"], 500));
-        missing.push(name.filter(|name| !name.is_empty()).unwrap_or_else(|| "?".into()));
+    // 找出一種素材；不見的記下來，其他照常開啟。
+    let mut entries = |key: &str, allowed: &[&str]| -> Vec<(&Value, PathBuf)> {
+        let entries = data[key].as_array().into_iter().flatten().filter(|entry| entry.is_object());
+        entries
+            .filter_map(|entry| {
+                let found = resolve(&entry["rel"], &entry["path"], base, allowed);
+                if found.is_none() {
+                    missing.push(described(entry));
+                }
+                Some((entry, found?))
+            })
+            .collect()
     };
-    let mut photos = Vec::new();
-    for entry in data["photos"].as_array().into_iter().flatten().filter(|entry| entry.is_object()) {
-        match resolve(&entry["rel"], &entry["path"], base, &photo::EXTENSIONS) {
-            Some(path) => photos.push(Photo::read(entry, path)),
-            None => lost(entry),
+    let pictures = [&photo::EXTENSIONS[..], &video::EXTENSIONS].concat();
+    let shots = entries("photos", &pictures).into_iter().map(|(entry, path)| Shot::read(entry, path)).collect();
+    let layers = entries("layers", &pictures).into_iter().map(|(entry, path)| Layer::read(entry, path)).collect();
+    let sounds = entries("music", &audio::EXTENSIONS).into_iter().map(|(entry, path)| Sound::read(entry, path));
+    let mut sounds: Vec<Sound> = sounds.collect();
+    let clip = &data["audio"];
+    if clip.is_object() && data["music"].is_null() {
+        let find = |relative, path| resolve(&clip[relative], &clip[path], base, &audio::EXTENSIONS);
+        match Sound::read_clip(clip, find("rel", "path"), find("source_rel", "source")) {
+            Some(sound) => sounds.push(sound),
+            None => missing.push(described(clip)),
         }
     }
-    let entry = &data["audio"];
-    let mut audio = None;
-    if entry.is_object() {
-        match resolve(&entry["rel"], &entry["path"], base, &audio::EXTENSIONS) {
-            Some(path) => {
-                let source = resolve(&entry["source_rel"], &entry["source"], base, &audio::EXTENSIONS);
-                audio = Some(Audio::read(entry, path, source));
-            }
-            None => lost(entry),
-        }
-    }
+    let project = Project {
+        setup: Setup::read(&data["output"], &data["plan"]),
+        shots,
+        layers,
+        sounds,
+    };
     let folder = assets_folder(&path);
-    let sounds = audio.iter().flat_map(|audio| [Some(&audio.path), audio.source.as_ref()]).flatten();
-    let outside = photos.iter().map(|photo| &photo.path).chain(sounds).filter(|path| !path.starts_with(&folder)).count();
+    let outside: HashSet<_> = project.files().filter(|path| !path.starts_with(&folder)).collect();
     Ok(Opened {
-        project: Project {
-            setup: Setup::read(&data["output"], &data["plan"]),
-            photos,
-            audio,
-        },
+        outside: outside.len(),
+        project,
         missing,
-        outside,
     })
+}
+
+/// 找不到素材時給使用者看的位置。
+fn described(entry: &Value) -> String {
+    let name = text(&entry["path"], 500).or_else(|| text(&entry["rel"], 500));
+    name.filter(|name| !name.is_empty()).unwrap_or_else(|| "?".into())
 }
 
 // ---------------------------------------------------------------- 存檔
@@ -583,6 +856,8 @@ struct Packer<'a> {
     existing: Vec<Existing>,
     /// 這次用到的檔名，一律小寫。
     used: HashSet<String>,
+    /// 這次放好的素材。同一個檔案可以在軌道上出現好幾次，只存一份。
+    placed: HashMap<PathBuf, Value>,
     made: Vec<PathBuf>,
     total: usize,
     done: usize,
@@ -608,6 +883,7 @@ impl<'a> Packer<'a> {
             folder,
             options,
             used: HashSet::new(),
+            placed: HashMap::new(),
             made: Vec::new(),
             total,
             done: 0,
@@ -619,8 +895,17 @@ impl<'a> Packer<'a> {
         }
     }
 
-    /// 放好一個素材，回傳要寫進專案檔的相對路徑。index 是新檔名的序號。
-    fn place(&mut self, source: &Path, index: Option<usize>, stem: Option<&str>) -> Result<Value, String> {
+    /// 放好一個素材，回傳要寫進專案檔的相對路徑。index 是新檔名的序號，stem 是序號後面的名稱。
+    fn place(&mut self, source: &Path, index: usize, stem: &str) -> Result<Value, String> {
+        if let Some(place) = self.placed.get(source) {
+            return Ok(place.clone());
+        }
+        let place = self.copy(source, index, stem)?;
+        self.placed.insert(source.to_owned(), place.clone());
+        Ok(place)
+    }
+
+    fn copy(&mut self, source: &Path, index: usize, stem: &str) -> Result<Value, String> {
         if self.options.cancel.load(Ordering::Relaxed) {
             return Err(crate::CANCELLED.into());
         }
@@ -638,8 +923,7 @@ impl<'a> Packer<'a> {
             return Ok(self.relative(source));
         }
         let extension = source.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-        let stem = stem.map_or_else(|| plain_stem(source), str::to_owned);
-        let plain = format!("{stem}.{extension}");
+        let plain = format!("{}.{extension}", plain_stem(stem));
         let name = match self.find_copy(source, &plain, &metadata) {
             Some(name) => name,
             None => self.add(source, &plain, index)?,
@@ -697,15 +981,12 @@ impl<'a> Packer<'a> {
             .map(|file| file.name.clone())
     }
 
-    fn add(&mut self, source: &Path, plain: &str, index: Option<usize>) -> Result<String, String> {
+    fn add(&mut self, source: &Path, plain: &str, index: usize) -> Result<String, String> {
         fs::create_dir_all(&self.folder).map_err(|error| format!("無法建立素材資料夾：{error}"))?;
-        let start = index.unwrap_or(1).min(9999);
-        let numbered = (start..10_000).chain(1..start).map(|number| format!("{number:04}_{plain}"));
-        let name = index
-            .is_none()
-            .then(|| plain.to_owned())
-            .into_iter()
-            .chain(numbered)
+        let start = index.min(9999);
+        let name = (start..10_000)
+            .chain(1..start)
+            .map(|number| format!("{number:04}_{plain}"))
             .find(|name| {
                 !self.used.contains(&name.to_lowercase()) && fs::symlink_metadata(self.folder.join(name)).is_err()
             })
@@ -721,16 +1002,20 @@ impl<'a> Packer<'a> {
         data["format"] = json!(FORMAT);
         data["version"] = json!(VERSION);
         data["saved"] = json!(chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string());
-        for (index, photo) in project.photos.iter().enumerate() {
-            data["photos"][index]["rel"] = self.place(&photo.path, Some(index + 1), None)?;
-        }
-        if let Some(audio) = &project.audio {
-            data["audio"]["rel"] = self.place(&audio.path, None, Some("audio"))?;
-            // 整首原始音源也要帶著，之後才能重新選取片段。
-            data["audio"]["source_rel"] = match &audio.source {
-                Some(source) => self.place(source, None, Some("source"))?,
-                None => Value::Null,
-            };
+        let stem = |path: &Path| path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let shots = project.shots.iter().map(|shot| (&shot.path, stem(&shot.path)));
+        let layers = project.layers.iter().map(|layer| (&layer.path, stem(&layer.path)));
+        let sounds = project.sounds.iter().map(|sound| (&sound.path, sound.title.clone()));
+        let mut number = 1;
+        for (key, files) in [
+            ("photos", shots.collect::<Vec<_>>()),
+            ("layers", layers.collect()),
+            ("music", sounds.collect()),
+        ] {
+            for (index, (path, stem)) in files.into_iter().enumerate() {
+                data[key][index]["rel"] = self.place(path, number, &stem)?;
+                number += 1;
+            }
         }
         data["bundled"] = json!(self.saved.missing.is_empty() && self.used.len() >= self.total);
         Ok(data)
@@ -758,10 +1043,10 @@ impl<'a> Packer<'a> {
     }
 }
 
-fn plain_stem(source: &Path) -> String {
-    let stem = source.file_stem().unwrap_or_default().to_string_lossy();
-    let stem: String =
-        stem.chars().filter(|letter| !letter.is_control() && !r#"<>:"/\|?*"#.contains(*letter)).collect();
+/// 可以當檔名的部分。曲名可能很長，也可能有檔名不能用的符號。
+fn plain_stem(name: &str) -> String {
+    let allowed = |letter: &char| !letter.is_control() && !r#"<>:"/\|?*"#.contains(*letter);
+    let stem: String = name.chars().filter(allowed).take(100).collect();
     let stem = unnumbered(&stem).unwrap_or(&stem).trim();
     if stem.is_empty() { "file".into() } else { stem.into() }
 }
@@ -769,10 +1054,10 @@ fn plain_stem(source: &Path) -> String {
 /// 存檔並把素材複製到旁邊。失敗或取消時，原本的專案檔和素材都維持原樣。
 pub fn save(project: &Project, path: &Path, options: &Saving) -> Result<Saved, String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
-    let sounds = project.audio.as_ref().map_or(0, |audio| 1 + usize::from(audio.source.is_some()));
+    let files: HashSet<_> = project.files().collect();
     // 位置上原本就是專案檔，旁邊的資料夾才確定是它的；否則可能只是剛好同名。
     let replacing = read(&path).is_ok();
-    let mut packer = Packer::new(&path, project.photos.len() + sounds, options);
+    let mut packer = Packer::new(&path, files.len(), options);
     let result = packer.pack(project).and_then(|data| {
         files::replace(&path, format!("{data:#}").as_bytes()).map_err(|error| format!("無法寫入專案檔：{error}"))
     });
@@ -847,7 +1132,7 @@ mod tests {
 
     fn project(photos: &[&PathBuf]) -> Project {
         Project {
-            photos: photos.iter().map(|path| Photo::new(path.to_path_buf())).collect(),
+            shots: photos.iter().map(|path| Shot::new(path.to_path_buf())).collect(),
             ..Default::default()
         }
     }
@@ -855,7 +1140,7 @@ mod tests {
     fn contents(path: &Path) -> Vec<String> {
         let opened = load(path).unwrap();
         assert!(opened.missing.is_empty(), "{:?}", opened.missing);
-        opened.project.photos.iter().map(|photo| fs::read_to_string(&photo.path).unwrap()).collect()
+        opened.project.shots.iter().map(|shot| fs::read_to_string(&shot.path).unwrap()).collect()
     }
 
     #[test]
@@ -871,7 +1156,7 @@ mod tests {
         fs::remove_file(first).unwrap();
         fs::remove_file(second).unwrap();
         let mut opened = load(&path).unwrap().project;
-        opened.photos.reverse();
+        opened.shots.reverse();
         let saved = session.save(&opened, &path).unwrap();
         assert_eq!((contents(&path), saved.copied), (vec!["bbb".into(), "aaa".into()], 0));
     }
@@ -904,8 +1189,8 @@ mod tests {
         folder.file("x_assets/audio.old.wav", "x");
 
         let mut opened = load(&path).unwrap().project;
-        session.keep.insert(opened.photos[1].path.clone());
-        opened.photos.truncate(1);
+        session.keep.insert(opened.shots[1].path.clone());
+        opened.shots.truncate(1);
         session.save(&opened, &path).unwrap();
         assert_eq!(folder.assets(), ["0001_1.jpg", "0002_2.jpg", "audio.old.wav", "我的筆記.txt"]);
         session.keep.clear();
@@ -925,40 +1210,102 @@ mod tests {
     }
 
     #[test]
-    fn a_new_clip_does_not_overwrite_the_old_one() {
-        let folder = Folder::new("audio");
-        let song = folder.file("歌.mp3", "whole song");
-        let audio = |clip: PathBuf, source: PathBuf| Audio {
-            path: clip,
-            source: Some(source),
-            title: "歌".into(),
-            range: Some((1.0, 2.5)),
-            bpm_hint: 0.0,
-            analysis: Some(Analysis {
-                bpm: 120.0,
-                duration: 1.5,
-                beats: vec![0.1, 0.6, 1.1],
-            }),
+    fn every_track_is_saved_and_each_file_only_once() {
+        let folder = Folder::new("tracks");
+        let [photo, video, song] = ["a.jpg", "旅行.mp4", "source.mp3"].map(|name| folder.file(name, name));
+        let footage = |start| Some(Footage { start, length: 9.5, volume: 0.25 });
+        let shot = |path: &PathBuf| Shot::new(path.clone());
+        let sound = |at, range| Sound {
+            at,
+            length: Some(200.0),
+            pulse: Some(Pulse { bpm: 121.5, beats: Arc::new(vec![0.1, 0.6, 1.1]), covers: (0.0, 200.0) }),
+            ..Sound::new("歌：1/2".into(), song.clone(), range)
         };
-        let path = folder.0.join("x.mbproj");
         let mut project = Project {
-            audio: Some(audio(folder.file("clip_1.wav", "first"), song)),
+            shots: vec![
+                Shot { hold: 3, whole: true, ..shot(&photo) },
+                Shot { footage: footage(0.0), seconds: Some(1.25), ..shot(&video) },
+                Shot { footage: footage(4.0), skip: true, ..shot(&video) },
+            ],
+            layers: vec![Layer {
+                path: photo.clone(),
+                name: "a.jpg".into(),
+                footage: None,
+                track: 2,
+                at: 1.5,
+                length: 2.0,
+                x: 0.25,
+                y: 0.75,
+                width: 0.4,
+            }],
+            sounds: vec![
+                Sound { volume: 0.5, fade: (1.0, 2.0), ..sound(0.0, (0.0, 30.0)) },
+                Sound { track: 1, mute: true, leads: false, bpm_hint: 60.0, pulse: None, ..sound(28.5, (60.0, 65.0)) },
+            ],
             ..Default::default()
         };
-        let mut session = Session::default();
-        session.save(&project, &path).unwrap();
-        assert_eq!(folder.assets(), ["audio.wav", "source.mp3"]);
+        project.setup.texts.titles = vec![
+            Title { text: "片頭".into(), ..Title::default() },
+            Title { text: "片尾".into(), at: 12.5, seconds: 0.0, ..Title::default() },
+        ];
+        let path = folder.0.join("x.mbproj");
+        let saved = Session::default().save(&project, &path).unwrap();
+        assert_eq!(folder.assets(), ["0001_a.jpg", "0002_旅行.mp4", "0005_歌：12.mp3"]);
+        assert_eq!((saved.copies.len(), read(&path).unwrap()["bundled"].as_bool()), (3, Some(true)));
 
-        let opened = load(&path).unwrap().project.audio.unwrap();
-        assert_eq!((&opened.title[..], opened.range), ("歌", Some((1.0, 2.5))));
-        assert_eq!(opened.analysis, project.audio.as_ref().unwrap().analysis);
-        session.keep.insert(opened.path.clone());
-        project.audio = Some(audio(folder.file("clip_2.wav", "second"), opened.source.unwrap()));
-        session.save(&project, &path).unwrap();
-        assert_eq!(folder.assets(), ["0001_audio.wav", "audio.wav", "source.mp3"]);
-        assert_eq!(fs::read_to_string(opened.path).unwrap(), "first");
-        let clip = load(&path).unwrap().project.audio.unwrap().path;
-        assert_eq!(fs::read_to_string(clip).unwrap(), "second");
+        // 除了檔案換到素材資料夾，其他都一樣。
+        let opened = load(&path).unwrap();
+        assert!(opened.missing.is_empty() && opened.outside == 0);
+        project.files_mut().for_each(|file| *file = saved.copies[file].clone());
+        assert_eq!(opened.project, project);
+        for lost in [&saved.copies[&video], &video] {
+            fs::remove_file(lost).unwrap();
+        }
+        let broken = load(&path).unwrap();
+        assert_eq!((broken.project.shots.len(), broken.missing.len()), (1, 2));
+    }
+
+    #[test]
+    fn the_music_and_title_of_an_old_project_become_clips() {
+        let folder = Folder::new("old");
+        let [clip, song] = ["片段.wav", "整首.mp3"].map(|name| folder.file(name, name));
+        let path = folder.0.join("x.mbproj");
+        let open = |audio: Value, title: Value| {
+            let data = json!({ "format": FORMAT, "version": 4, "audio": audio, "output": { "texts": { "title": title } } });
+            fs::write(&path, data.to_string()).unwrap();
+            load(&path).unwrap()
+        };
+        let mut audio = json!({
+            "path": clip, "source": song, "label": "歌  [10.00s → 14.00s]", "sel": [10.0, 14.0],
+            "bpm": 120.0, "duration": 4.0, "beats": [0.25, 0.75], "bpm_hint": 60.0,
+        });
+        let project = open(audio.clone(), json!({ "text": "旅行", "secs": 2.5, "x": 0.25 })).project;
+        let expected = Sound {
+            bpm_hint: 60.0,
+            pulse: Some(Pulse { bpm: 120.0, beats: Arc::new(vec![10.25, 10.75]), covers: (10.0, 14.0) }),
+            ..Sound::new("歌".into(), song.clone(), (10.0, 14.0))
+        };
+        assert_eq!(project.sounds, [expected]);
+        let [title] = &project.setup.texts.titles[..] else { panic!("{:?}", project.setup.texts) };
+        assert_eq!((&title.text[..], title.at, title.seconds, title.style.x), ("旅行", 0.0, 2.5, 0.25));
+        assert!(!title.style.on, "原本沒有打開就先不顯示");
+
+        // 片段檔不見了，但完整的音源還在。
+        audio["path"] = json!(folder.0.join("不見了.wav"));
+        let opened = open(audio.clone(), Value::Null);
+        assert_eq!((&opened.project.sounds[0].path, opened.missing.len(), opened.outside), (&song, 0, 1));
+        assert!(opened.project.setup.texts.titles.is_empty());
+        // 沒有完整的音源就用片段；沒有拍點時還不知道多長。
+        audio["path"] = json!(clip);
+        audio["source"] = Value::Null;
+        let sound = open(audio.clone(), Value::Null).project.sounds.remove(0);
+        assert_eq!((&sound.path, sound.range, sound.length), (&clip, (0.0, 4.0), Some(4.0)));
+        assert_eq!(*sound.pulse.unwrap().beats, [0.25, 0.75]);
+        audio["beats"] = json!([]);
+        let sound = open(audio.clone(), Value::Null).project.sounds.remove(0);
+        assert_eq!((sound.range, sound.length, sound.pulse), ((0.0, 0.0), None, None));
+        audio["path"] = json!("不見了.wav");
+        assert_eq!(open(audio, Value::Null).missing, ["不見了.wav"]);
     }
 
     #[test]
@@ -993,7 +1340,7 @@ mod tests {
         let saved = Session::default().save(&project(&photos.each_ref()), &path).unwrap();
         let opened = load(&path).unwrap();
         assert_eq!(saved.missing, [photos[1].display().to_string()]);
-        assert_eq!((opened.project.photos.len(), opened.missing), (1, saved.missing));
+        assert_eq!((opened.project.shots.len(), opened.missing), (1, saved.missing));
     }
 
     #[test]

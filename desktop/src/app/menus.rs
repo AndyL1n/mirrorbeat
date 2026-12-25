@@ -18,11 +18,22 @@ impl App {
             if item(redo.is_some(), named("重做", redo), "Ctrl+Y") {
                 self.undo(true);
             }
-            if item(some, "選取全部照片".into(), "Ctrl+A") {
+            if item(self.can_split(), "從播放位置分割".into(), "S") {
+                self.split();
+            }
+            if item(self.pick.is_some() || (some && !self.selected.is_empty()), "移除選取的片段".into(), "Delete") {
+                self.remove_picked();
+            }
+            if item(some, "選取主畫面全部片段".into(), "Ctrl+A") {
                 self.select_all();
             }
-            if item(some && !self.selected.is_empty(), "移除選取的照片".into(), "Delete") {
+            if item(some, "清空主畫面".into(), "") {
+                self.pick = None;
+                self.select_all();
                 self.remove_selected();
+            }
+            if item(true, "加入標題".into(), "T") {
+                self.add_title();
             }
             if item(some, "下一張需檢查的照片".into(), "F3") {
                 self.next_review();
@@ -43,6 +54,15 @@ impl App {
             if ui.add(music).clicked() {
                 self.show_library(!self.is_library_visible());
             }
+            let inspector = Button::selectable(self.settings.inspector_open, "顯示屬性面板").shortcut_text("Ctrl+I");
+            if ui.add(inspector).clicked() {
+                self.toggle_inspector();
+            }
+            let source = Button::selectable(self.settings.source_open, "顯示原圖預覽");
+            if ui.add(source).clicked() {
+                self.settings.source_open = !self.settings.source_open;
+                self.save_settings();
+            }
             ui.separator();
             let chosen = self.view();
             for (index, view) in VIEWS.iter().enumerate() {
@@ -61,6 +81,9 @@ impl App {
             }
             if ui.button("設定 FFmpeg 路徑…").clicked() {
                 self.pick_ffmpeg(frame);
+            }
+            if ui.button("工作紀錄…").clicked() {
+                self.show_log = true;
             }
         });
     }

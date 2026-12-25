@@ -22,8 +22,13 @@ pub struct Settings {
     /// 左側的素材庫面板有沒有展開。
     pub library_open: bool,
     pub library_width: f32,
-    /// 雙預覽的高度；0 是自動。
-    pub preview_height: f32,
+    /// 右側的屬性面板。
+    pub inspector_open: bool,
+    pub inspector_width: f32,
+    /// 下面時間軸的高度。
+    pub timeline_height: f32,
+    /// 成品旁邊要不要一起顯示原圖。
+    pub source_open: bool,
 }
 
 pub const DEFAULT_NAME: &str = "yyyy_MM_dd_HH_mm";
@@ -58,8 +63,11 @@ impl Settings {
             bundle: flag("bundle_assets", true),
             photo_view: text("library_view").unwrap_or("list").into(),
             library_open: flag("library_open", true),
-            library_width: length("library_w", 380.0),
-            preview_height: length("preview_h", 0.0),
+            library_width: length("library_w", 300.0),
+            inspector_open: flag("inspector_open", true),
+            inspector_width: length("inspector_w", 330.0),
+            timeline_height: length("timeline_h", 330.0),
+            source_open: flag("source_open", true),
             temporary: housekeeping::temporary(),
             folder,
         }
@@ -79,7 +87,10 @@ impl Settings {
             "library_view": self.photo_view,
             "library_open": self.library_open,
             "library_w": self.library_width,
-            "preview_h": self.preview_height,
+            "inspector_open": self.inspector_open,
+            "inspector_w": self.inspector_width,
+            "timeline_h": self.timeline_height,
+            "source_open": self.source_open,
         });
         fs::create_dir_all(folder)
             .and_then(|()| files::replace(&folder.join(FILE), format!("{data:#}").as_bytes()))

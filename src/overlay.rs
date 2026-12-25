@@ -1,4 +1,4 @@
-//! 疊加文字：片頭標題與拍攝日期。
+//! 疊加文字：標題與拍攝日期。
 //!
 //! 大小以畫面短邊的百分比、位置以畫面比例儲存，換解析度時構圖不變。
 //! 編輯預覽、即時預覽和輸出都用同一份排版，看到的就是輸出的樣子。
@@ -23,32 +23,64 @@ pub struct Style {
     pub y: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Texts {
-    pub title: Style,
-    pub title_text: String,
-    /// 標題顯示的秒數；0 代表整支影片。
-    pub title_seconds: f64,
-    pub date: Style,
-    pub date_format: String,
-}
-
-impl Default for Texts {
-    fn default() -> Self {
-        let style = |size, y| Style {
-            on: false,
+impl Style {
+    fn new(on: bool, size: f64, y: f64) -> Self {
+        Self {
+            on,
             font: String::new(),
             size,
             color: [255; 3],
             bold: true,
             x: 0.5,
             y,
-        };
+        }
+    }
+}
+
+/// 文字軌上的一段標題。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Title {
+    pub style: Style,
+    pub text: String,
+    /// 從影片的第幾秒開始顯示。
+    pub at: f64,
+    /// 顯示的秒數；0 是一直到影片結束。
+    pub seconds: f64,
+}
+
+impl Default for Title {
+    fn default() -> Self {
         Self {
-            title: style(8.0, 0.16),
-            title_text: String::new(),
-            title_seconds: 3.0,
-            date: style(4.0, 0.93),
+            style: Style::new(true, 8.0, 0.16),
+            text: String::new(),
+            at: 0.0,
+            seconds: 3.0,
+        }
+    }
+}
+
+impl Title {
+    pub fn end(&self) -> f64 {
+        if self.seconds > 0.0 { self.at + self.seconds } else { f64::INFINITY }
+    }
+
+    fn shows_at(&self, time: f64) -> bool {
+        self.style.on && !self.text.trim().is_empty() && (self.at..self.end()).contains(&time)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Texts {
+    pub titles: Vec<Title>,
+    pub date: Style,
+    pub date_format: String,
+}
+
+impl Default for Texts {
+    fn default() -> Self {
+        Self {
+            titles: Vec::new(),
+            date: Style::new(false, 4.0, 0.93),
             date_format: "yyyy.MM.dd".into(),
         }
     }
@@ -56,7 +88,8 @@ impl Default for Texts {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Title,
+    /// 第幾段標題。
+    Title(usize),
     Date,
 }
 
@@ -68,26 +101,16 @@ pub struct Item {
 }
 
 impl Texts {
-    pub fn is_active(&self) -> bool {
-        self.date.on || (self.title.on && !self.title_text.trim().is_empty())
-    }
-
-    pub fn shows_title_at(&self, time: Option<f64>) -> bool {
-        self.title.on
-            && !self.title_text.trim().is_empty()
-            && (self.title_seconds <= 0.0 || time.is_none_or(|time| time < self.title_seconds))
-    }
-
-    /// 時間 time 要畫的文字。None 表示編輯中，標題一律顯示。
-    pub fn visible(&self, date: &str, time: Option<f64>) -> Vec<Item> {
-        let mut items = Vec::new();
-        if self.shows_title_at(time) {
-            items.push(Item {
-                kind: Kind::Title,
-                text: self.title_text.trim().into(),
-                style: self.title.clone(),
-            });
-        }
+    /// 時間 time 要畫的文字，後面的疊在上面。
+    pub fn visible(&self, date: &str, time: f64) -> Vec<Item> {
+        let titles = self.titles.iter().enumerate().filter(|(_, title)| title.shows_at(time));
+        let mut items: Vec<Item> = titles
+            .map(|(index, title)| Item {
+                kind: Kind::Title(index),
+                text: title.text.trim().into(),
+                style: title.style.clone(),
+            })
+            .collect();
         if self.date.on && !date.is_empty() {
             items.push(Item {
                 kind: Kind::Date,
@@ -231,6 +254,11 @@ pub fn render(items: &[Item], canvas: Size, frame: Size) -> Option<Layer> {
 }
 
 impl Layer {
+    /// 左上角、寬高，以及預乘 alpha 的 RGBA，給自己會疊圖的介面用。
+    pub fn picture(&self) -> ([usize; 2], [usize; 2], &[u8]) {
+        ([self.x, self.y], [self.width, self.pixels.len() / 4 / self.width], &self.pixels)
+    }
+
     /// 疊到同樣大小的 BGR24 畫格上。
     pub fn blend(&self, frame: &mut [u8], size: Size) {
         let stride = size.width as usize * 3;
@@ -299,24 +327,26 @@ mod tests {
     }
 
     #[test]
-    fn hides_the_title_after_its_time() {
-        let mut texts = Texts::default();
-        texts.title.on = true;
-        texts.title_text = " 標題 ".into();
-        texts.title_seconds = 1.0;
-        assert_eq!(texts.visible("", Some(0.5))[0].text, "標題");
-        assert!(texts.visible("", Some(1.0)).is_empty() && !texts.visible("", None).is_empty());
+    fn shows_every_title_at_its_time() {
+        let title = |text: &str, at, seconds| Title { text: text.into(), at, seconds, ..Title::default() };
+        let mut texts = Texts {
+            titles: vec![title(" 片頭 ", 0.0, 1.0), title("一直到最後", 0.5, 0.0), title(" ", 0.0, 9.0)],
+            ..Texts::default()
+        };
+        let kinds = |texts: &Texts, time| texts.visible("2026.01.02", time).iter().map(|item| item.kind).collect::<Vec<_>>();
+        assert_eq!(texts.visible("", 0.0)[0].text, "片頭");
+        assert_eq!(kinds(&texts, 0.5), [Kind::Title(0), Kind::Title(1)]);
+        assert_eq!(kinds(&texts, 1.0), [Kind::Title(1)]);
+        texts.titles[1].style.on = false;
         texts.date.on = true;
-        assert_eq!(texts.visible("2026.01.02", Some(2.0))[0].kind, Kind::Date);
+        assert_eq!(kinds(&texts, 100.0), [Kind::Date]);
     }
 
     #[test]
     fn draws_at_the_same_place_in_preview_and_output() {
-        let mut texts = Texts::default();
-        texts.title.on = true;
-        texts.title_text = "Title Ab".into();
-        (texts.title.x, texts.title.y) = (0.3, 0.7);
-        let items = texts.visible("", None);
+        let mut title = Title { text: "Title Ab".into(), ..Title::default() };
+        (title.style.x, title.style.y) = (0.3, 0.7);
+        let items = Texts { titles: vec![title], ..Texts::default() }.visible("", 0.0);
         let canvas = Size { width: 600, height: 800 };
         let centre = |frame: Size| {
             let mut data = vec![90; (frame.width * frame.height * 3) as usize];

@@ -1,9 +1,11 @@
-//! 左側的照片面板：四種檢視方式、選取、拖曳排序，與選取照片各自的設定。
+//! 左側的素材清單，也就是主畫面片段的順序：四種檢視方式、選取、拖曳排序與檢查偵測結果。
 
-use super::{fit, open_with_system, App, CYAN};
+use super::{open_with_system, timeline::Dragged, viewer::fit, App};
 use crate::{
-    model::{Item, Photo},
-    tasks,
+    model::{Item, Media},
+    tasks::{self, Search},
+    theme::{WARN, YELLOW},
+    trim::clock,
 };
 use eframe::egui::{
     self, pos2, style::ScrollAnimation, vec2, Align2, Color32, DragAndDrop, FontId, Galley, Id, Key, LayerId,
@@ -13,7 +15,6 @@ use mirrorbeat::{detect::Found, photo};
 use std::{
     collections::{BTreeSet, HashMap},
     ops::Range,
-    path::PathBuf,
     sync::Arc,
 };
 
@@ -30,9 +31,9 @@ pub(super) struct View {
 
 /// 依序對應 Ctrl+1 到 Ctrl+4。
 pub(super) static VIEWS: [View; 4] = [
-    View { code: "list", name: "詳細清單", side: 110.0, grid: false },
+    View { code: "list", name: "詳細清單", side: 84.0, grid: false },
     View { code: "compact", name: "精簡清單", side: 34.0, grid: false },
-    View { code: "grid_s", name: "小縮圖", side: 84.0, grid: true },
+    View { code: "grid_s", name: "小縮圖", side: 76.0, grid: true },
     View { code: "grid_l", name: "大縮圖", side: 150.0, grid: true },
 ];
 
@@ -48,8 +49,8 @@ pub(super) struct List {
     rows: usize,
 }
 
-/// 拖曳中的是照片清單選取的照片。
-struct Moving;
+/// 拖曳中的是主畫面選取的片段，從清單或時間軸拖起來都一樣。
+pub(super) struct Moving;
 
 /// 各張照片排在哪裡。座標從內容的左上角算起。
 struct Grid {
@@ -112,8 +113,8 @@ impl Grid {
     }
 }
 
-fn taken(photo: &Photo) -> String {
-    let Some((time, source)) = photo.taken else {
+fn taken(media: &Media) -> String {
+    let Some((time, source)) = media.taken else {
         return "時間未知".into();
     };
     let time = time.format("%Y-%m-%d %H:%M:%S");
@@ -123,13 +124,18 @@ fn taken(photo: &Photo) -> String {
     }
 }
 
-/// 停幾拍與不輸出；都沒有設定就是空的。
+/// 影片長度、停多久與不輸出；都沒有就是空的。
 fn extra(item: &Item) -> String {
     let mut text = String::new();
-    if item.hold > 0 {
-        text += &format!("　停 {} 拍", item.hold);
+    if let Some(video) = &item.media.video {
+        text += &format!("　影片 {}", clock(video.seconds));
     }
-    if item.skip {
+    if let Some(seconds) = item.shot.seconds {
+        text += &format!("　停 {seconds:.2} 秒");
+    } else if item.shot.hold > 0 {
+        text += &format!("　停 {} 拍", item.shot.hold);
+    }
+    if item.shot.skip {
         text += "　不輸出";
     }
     text
@@ -137,7 +143,8 @@ fn extra(item: &Item) -> String {
 
 /// 偵測結果：短記號與完整的說明。
 fn state(item: &Item) -> (&'static str, String) {
-    match item.found {
+    match item.shot.found {
+        _ if item.shot.whole => ("✓", "✓ 整張放進畫面".into()),
         None => ("⚠", "⚠ 找不到主體，請手動指定".into()),
         Some(_) if !item.is_sure() => ("⚠", "⚠ 請檢查".into()),
         Some(found) => ("✓", format!("✓ 半徑 {:.0}px", found.circle.radius)),
@@ -152,32 +159,33 @@ fn line(ui: &Ui, text: String, size: f32, color: Color32, width: f32) -> Arc<Gal
 }
 
 fn paint_picture(painter: &egui::Painter, area: Rect, item: &Item, tint: Color32) {
-    let (shown, _) = fit(area, item.photo.size);
+    let (shown, _) = fit(area, item.media.size);
     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    painter.image(item.photo.thumbnail.id(), shown, whole, tint);
+    painter.image(item.media.thumbnail.id(), shown, whole, tint);
 }
 
 fn paint_item(ui: &Ui, area: Rect, number: usize, item: &Item, view: &View) {
     let visuals = ui.visuals();
     let faint = visuals.weak_text_color();
-    let color = if item.skip { faint } else { visuals.text_color() };
+    let skip = item.shot.skip;
+    let color = if skip { faint } else { visuals.text_color() };
     let (sign, status) = state(item);
-    let hue = match item.found {
-        _ if item.skip || item.is_sure() => faint,
+    let hue = match item.shot.found {
+        _ if skip || item.is_sure() => faint,
         None => visuals.error_fg_color,
-        Some(_) => visuals.warn_fg_color,
+        Some(_) => WARN,
     };
     let picture = if view.grid {
         Rect::from_center_size(pos2(area.center().x, area.top() + 4.0 + view.side / 2.0), Vec2::splat(view.side))
     } else {
         Rect::from_center_size(pos2(area.left() + 4.0 + view.side / 2.0, area.center().y), Vec2::splat(view.side))
     };
-    paint_picture(ui.painter(), picture, item, if item.skip { Color32::from_gray(90) } else { Color32::WHITE });
+    paint_picture(ui.painter(), picture, item, if skip { Color32::from_gray(90) } else { Color32::WHITE });
 
     let put = |text: &Arc<Galley>, x: f32, y: f32| {
         ui.painter().galley(pos2(x, y - text.size().y / 2.0), text.clone(), color);
     };
-    let name = format!("{number}. {}", item.photo.name);
+    let name = format!("{number}. {}", item.media.name);
     let gap = 6.0;
     if view.grid {
         // 名稱太長時先截斷名稱，記號一定看得到。
@@ -192,31 +200,39 @@ fn paint_item(ui: &Ui, area: Rect, number: usize, item: &Item, view: &View) {
     }
     let (left, right) = (picture.right() + 10.0, area.right() - 6.0);
     let middle = area.center().y;
-    if view.side < 100.0 {
+    if view.side < 60.0 {
         let mark = line(ui, format!("{sign}{}", extra(item)), 12.0, hue, right - left);
         let name = line(ui, name, 13.0, color, right - left - gap - mark.size().x);
         put(&name, left, middle);
         put(&mark, right - mark.size().x, middle);
     } else {
-        put(&line(ui, name, 13.5, color, right - left), left, middle - 22.0);
-        put(&line(ui, taken(&item.photo), 12.0, faint, right - left), left, middle);
-        put(&line(ui, status + &extra(item), 12.0, hue, right - left), left, middle + 22.0);
+        put(&line(ui, name, 13.5, color, right - left), left, middle - 21.0);
+        put(&line(ui, taken(&item.media), 12.0, faint, right - left), left, middle);
+        put(&line(ui, status + &extra(item), 12.0, hue, right - left), left, middle + 21.0);
     }
 }
 
 impl App {
     // ------------------------------------------------------------ 選取
 
+    /// 選取主畫面的這個片段；播放頭會跟過去。
     pub(super) fn select(&mut self, index: usize) {
+        self.pick = None;
+        self.show_item(index);
+    }
+
+    /// 播放頭來到這個片段。其他軌道上選取的東西不變。
+    pub(super) fn show_item(&mut self, index: usize) {
         self.current = index;
         self.selected = BTreeSet::from([index]);
-        self.picking = false;
+        self.viewer.picking = false;
         self.list.anchor = index;
         self.list.reveal = true;
     }
 
     /// 從起點選到這張。add 是保留原本已經選取的照片。
     fn select_to(&mut self, index: usize, add: bool) {
+        self.pick = None;
         let ends = (self.list.anchor.min(index), self.list.anchor.max(index));
         if !add {
             self.selected.clear();
@@ -227,7 +243,37 @@ impl App {
     }
 
     pub(super) fn select_all(&mut self) {
+        self.pick = None;
         self.selected = self.listed().into_iter().collect();
+    }
+
+    /// 在片段上按下滑鼠。按住 Shift 是連續選取；Ctrl 等放開才切換。
+    pub(super) fn press_item(&mut self, index: usize, modifiers: Modifiers) {
+        if modifiers.shift {
+            self.select_to(index, modifiers.command);
+        } else if !modifiers.command {
+            if self.pick.is_none() && self.selected.contains(&index) {
+                self.current = index; // 其他選到的等放開再說，才能一次拖好幾張。
+            } else {
+                self.select(index);
+            }
+        }
+    }
+
+    /// 在片段上按一下，沒有拖曳。
+    pub(super) fn click_item(&mut self, index: usize, modifiers: Modifiers) {
+        if modifiers.shift {
+            return;
+        }
+        if !modifiers.command {
+            return self.select(index);
+        }
+        self.pick = None;
+        if !self.selected.remove(&index) {
+            self.selected.insert(index);
+        }
+        self.current = index;
+        self.list.anchor = index;
     }
 
     pub(super) fn after_change_of_items(&mut self) {
@@ -240,15 +286,15 @@ impl App {
         self.list.reveal = true;
     }
 
-    /// 照片增減或換了順序之後，目前這張和選取的照片仍然是同樣那幾張。
+    /// 片段增減或換了順序之後，目前這張和選取的仍然是同樣那幾個。
     pub(super) fn keep_selection<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> T {
-        let photos = |app: &Self| -> Vec<Arc<Photo>> { app.document.items.iter().map(|item| item.photo.clone()).collect() };
-        let before = photos(self);
+        let ids = |app: &Self| -> Vec<u64> { app.document.items.iter().map(|item| item.id).collect() };
+        let before = ids(self);
         let result = change(self);
-        let after = photos(self);
-        if !before.iter().map(Arc::as_ptr).eq(after.iter().map(Arc::as_ptr)) {
-            let places: HashMap<_, _> = after.iter().map(Arc::as_ptr).zip(0..).collect();
-            let place = |index: usize| places.get(&Arc::as_ptr(before.get(index)?)).copied();
+        let after = ids(self);
+        if before != after {
+            let places: HashMap<u64, usize> = after.into_iter().zip(0..).collect();
+            let place = |index: usize| places.get(before.get(index)?).copied();
             self.selected = self.selected.iter().filter_map(|&index| place(index)).collect();
             self.current = place(self.current).unwrap_or(self.current);
             self.after_change_of_items();
@@ -256,12 +302,12 @@ impl App {
         result
     }
 
-    /// 只有一張照片變了或是回來了就跳到那張，才看得到復原了什麼。
+    /// 只有一個片段變了或是回來了就跳到那裡，才看得到復原了什麼。
     pub(super) fn show_change(&mut self, before: &[Item]) {
-        let old: HashMap<*const Photo, &Item> = before.iter().map(|item| (Arc::as_ptr(&item.photo), item)).collect();
+        let old: HashMap<u64, &Item> = before.iter().map(|item| (item.id, item)).collect();
         let mut changed = (0..self.document.items.len()).filter(|&index| {
             let item = &self.document.items[index];
-            old.get(&Arc::as_ptr(&item.photo)).is_none_or(|&old| old != item)
+            old.get(&item.id).is_none_or(|&old| old != item)
         });
         if let (Some(index), None) = (changed.next(), changed.next()) {
             self.select(index);
@@ -295,42 +341,42 @@ impl App {
 
     /// 目前這張需要檢查，而且已經有圓可以確認。
     pub(super) fn can_mark_ok(&self) -> bool {
-        self.document.items.get(self.current).is_some_and(|item| item.needs_review() && item.found.is_some())
+        self.document.items.get(self.current).is_some_and(|item| item.needs_review() && item.shot.found.is_some())
     }
 
     pub(super) fn mark_ok(&mut self) {
         if !self.can_mark_ok() {
             return;
         }
-        if let Some(found) = &mut self.document.items[self.current].found {
+        if let Some(found) = &mut self.document.items[self.current].shot.found {
             found.confidence = 1.0;
         }
         self.next_review();
     }
 
-    fn pick_photos(&mut self, frame: &eframe::Frame) {
-        let files = rfd::FileDialog::new().set_parent(frame).add_filter("照片", &photo::EXTENSIONS).pick_files();
-        self.open_files(files.unwrap_or_default());
-    }
-
     /// 重新偵測這些照片，以它們共同的半徑互相校正。
     pub(super) fn detect_again(&mut self, indexes: &BTreeSet<usize>) {
-        let photos = indexes.iter().filter_map(|&index| self.document.items.get(index));
-        let paths: Vec<_> = photos.map(|item| (item.photo.path.clone(), item.photo.name.clone())).collect();
-        if !paths.is_empty() {
+        let items = indexes.iter().filter_map(|&index| self.document.items.get(index));
+        let search = |item: &Item| Search {
+            id: item.id,
+            path: item.media.path.clone(),
+            name: item.media.name.clone(),
+            time: item.shot.footage.map_or(0.0, |footage| footage.start),
+        };
+        let searches: Vec<Search> = items.map(search).collect();
+        if !searches.is_empty() {
             let cancel = self.start("重新偵測主體");
-            tasks::detect_again(self.outbox.clone(), paths, cancel);
+            tasks::detect_again(self.outbox.clone(), self.ffmpeg.clone(), searches, cancel);
         }
     }
 
-    pub(super) fn use_detected(&mut self, results: Vec<(Arc<PathBuf>, Option<Found>)>) {
+    pub(super) fn use_detected(&mut self, results: Vec<(u64, Option<Found>)>) {
         self.busy = None;
         let (mut done, mut missed) = (0, 0);
-        for (path, found) in results {
-            let mut items = self.document.items.iter_mut();
-            match (items.find(|item| Arc::ptr_eq(&item.photo.path, &path)), found) {
+        for (id, found) in results {
+            match (self.document.item_mut(id), found) {
                 (Some(item), Some(found)) => {
-                    item.found = Some(found);
+                    item.shot.found = Some(found);
                     done += 1;
                 }
                 (Some(_), None) => missed += 1, // 找不到就留著原本的圓。
@@ -407,22 +453,25 @@ impl App {
     pub(super) fn photo_panel(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
         let count = self.document.items.len();
         let skipped = count - self.document.active().count();
-        let mut title = format!("照片　{count} 張");
+        let mut title = format!("主畫面　{count} 個");
         if skipped > 0 {
-            title += &format!("（{skipped} 張不輸出）");
+            title += &format!("（{skipped} 個不輸出）");
         }
+        let hint = "主畫面依序播放的照片與影片。\n拖曳可以調整順序，拖到時間軸的「子畫面」就會疊在主畫面上";
         egui::Sides::new().shrink_left().truncate().show(
             ui,
-            |ui| ui.label(RichText::new(title).strong()).on_hover_text("在清單裡拖曳照片可以調整順序"),
-            |ui| self.view_choice(ui),
+            |ui| ui.label(RichText::new(title).strong()).on_hover_text(hint),
+            |ui| {
+                self.view_choice(ui);
+                self.sort_menu(ui);
+            },
         );
         self.review_row(ui);
-        egui::Panel::bottom("photo-actions").show_separator_line(false).show(ui, |ui| {
-            self.photo_actions(ui, frame);
-        });
+        let actions = egui::Panel::bottom("photo-actions").show_separator_line(false).frame(egui::Frame::NONE);
+        actions.show(ui, |ui| self.photo_actions(ui, frame));
         egui::CentralPanel::no_frame().show(ui, |ui| {
             if self.document.items.is_empty() {
-                ui.centered_and_justified(|ui| ui.weak("把照片或音樂拖進視窗，\n或按「加入照片…」"));
+                ui.centered_and_justified(|ui| ui.weak("把照片、影片或音樂拖進視窗，\n或按「加入照片與影片…」"));
             } else {
                 self.photo_list(ui);
             }
@@ -439,6 +488,18 @@ impl App {
         });
         menu.response.accessible_name("檢視方式").on_hover_text("素材庫的檢視方式（Ctrl+1～Ctrl+4）");
         self.set_view(chosen);
+    }
+
+    fn sort_menu(&mut self, ui: &mut Ui) {
+        ui.menu_button("排序", |ui| {
+            let some = !self.document.items.is_empty();
+            let sort = ui.add_enabled(some, egui::Button::new("依拍照時間排序"));
+            if sort.on_hover_text("檔名沒有照順序時，依相機記錄的時間重排").clicked() {
+                self.keep_selection(|app| app.document.sort_by_time());
+                self.say("已依拍攝時間排序");
+            }
+            ui.checkbox(&mut self.autosort, "加入時自動排序").on_hover_text("加入照片時依拍照時間排好");
+        });
     }
 
     /// 有信心偏低的照片時才出現。
@@ -497,29 +558,15 @@ impl App {
     }
 
     fn photo_cell(&mut self, ui: &Ui, rect: Rect, index: usize, view: &View, moving: bool) {
-        let photo = self.document.items[index].photo.clone();
-        let id = ui.scope_id().with(Arc::as_ptr(&photo) as usize);
+        let id = ui.scope_id().with(self.document.items[index].id);
         let response = ui.interact(rect, id, Sense::click_and_drag());
         let (modifiers, pressed) = ui.input(|input| (input.modifiers, input.pointer.any_pressed()));
         if pressed && response.is_pointer_button_down_on() {
-            if modifiers.shift {
-                self.select_to(index, modifiers.command);
-            } else if !modifiers.command {
-                if self.selected.contains(&index) {
-                    self.current = index; // 其他選到的等放開再說，才能一次拖好幾張。
-                } else {
-                    self.select(index);
-                }
-            }
+            self.press_item(index, modifiers);
+            self.follow_pick();
         }
-        if response.clicked() && modifiers.command && !modifiers.shift {
-            if !self.selected.remove(&index) {
-                self.selected.insert(index);
-            }
-            self.current = index;
-            self.list.anchor = index;
-        } else if response.clicked() && !modifiers.shift {
-            self.select(index);
+        if response.clicked() {
+            self.click_item(index, modifiers);
         }
         // 只列出一部分時看不出真正的前後順序，不給拖。
         if response.drag_started_by(PointerButton::Primary) && !self.review_only {
@@ -529,7 +576,7 @@ impl App {
 
         let (chosen, item) = (self.selected.contains(&index), &self.document.items[index]);
         response.widget_info(|| {
-            WidgetInfo::selected(Role::ListBoxOption, true, chosen, format!("{}. {}", index + 1, item.photo.name))
+            WidgetInfo::selected(Role::ListBoxOption, true, chosen, format!("{}. {}", index + 1, item.media.name))
         });
         let area = rect.shrink(1.0);
         let visuals = ui.visuals();
@@ -539,13 +586,13 @@ impl App {
             ui.painter().rect_filled(area, 4.0, visuals.widgets.hovered.weak_bg_fill);
         }
         if index == self.current {
-            ui.painter().rect_stroke(area, 4.0, Stroke::new(1.0, CYAN.gamma_multiply(0.6)), StrokeKind::Inside);
+            ui.painter().rect_stroke(area, 4.0, Stroke::new(1.0, YELLOW.gamma_multiply(0.7)), StrokeKind::Inside);
         }
         paint_item(ui, area, index + 1, item, view);
         if moving {
             return;
         }
-        let about = format!("{}. {}\n{}\n{}{}", index + 1, item.photo.name, taken(&item.photo), state(item).1, extra(item));
+        let about = format!("{}. {}\n{}\n{}{}", index + 1, item.media.name, taken(&item.media), state(item).1, extra(item));
         response.on_hover_text_at_pointer(about).context_menu(|ui| self.photo_menu(ui));
     }
 
@@ -568,7 +615,6 @@ impl App {
             ui.scroll_with_delta_animation(vec2(0.0, -pace), ScrollAnimation::none());
             ui.ctx().request_repaint();
         }
-        self.paint_moving(ui, pointer);
         if !near || !window.y_range().expand(EDGE).contains(pointer.y) {
             return;
         }
@@ -582,13 +628,19 @@ impl App {
             let end = end + origin;
             pos2(end.x.clamp(window.left() + 1.5, window.right() - 1.5), end.y)
         });
-        ui.painter().line_segment(ends, Stroke::new(3.0, CYAN));
+        ui.painter().line_segment(ends, Stroke::new(3.0, YELLOW));
         if ui.input(|input| input.pointer.any_released()) {
-            self.keep_selection(|app| app.move_selected(place));
+            self.drop_selected(slot);
         }
     }
 
-    /// 把選取的照片搬到一起，放在其他照片的第 place 張之前。
+    /// 把選取的片段搬到第 slot 個片段前面。
+    pub(super) fn drop_selected(&mut self, slot: usize) {
+        let place = slot - self.selected.range(..slot).count();
+        self.keep_selection(|app| app.move_selected(place));
+    }
+
+    /// 把選取的片段搬到一起，放在其他片段的第 place 個之前。
     fn move_selected(&mut self, place: usize) {
         let mut index = 0;
         let (moved, mut rest): (Vec<_>, Vec<_>) =
@@ -600,42 +652,51 @@ impl App {
         self.document.items = rest;
     }
 
-    /// 跟著滑鼠的縮圖，讓人知道正在搬哪一張、一共幾張。
-    fn paint_moving(&self, ui: &Ui, pointer: Pos2) {
-        let Some(item) = self.document.items.get(self.current) else {
+    /// 跟著滑鼠的縮圖或歌名，讓人知道正在搬什麼、一共幾個。
+    pub(super) fn paint_dragged(&self, ui: &Ui) {
+        let Some(pointer) = ui.input(|input| input.pointer.latest_pos()) else {
             return;
         };
-        let painter = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, Id::unique("moving-photos")));
-        let area = Rect::from_min_size(pointer + vec2(14.0, 10.0), Vec2::splat(56.0));
-        paint_picture(&painter, area, item, Color32::from_white_alpha(210));
-        if self.selected.len() > 1 {
-            let text = format!("{} 張", self.selected.len());
-            let text = painter.layout_no_wrap(text, FontId::proportional(12.0), Color32::BLACK);
-            let badge = Align2::CENTER_CENTER.anchor_size(area.right_top(), text.size() + vec2(10.0, 4.0));
-            painter.rect_filled(badge, 8.0, CYAN);
-            painter.galley(badge.min + vec2(5.0, 2.0), text, Color32::BLACK);
+        let painter = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, Id::unique("dragged")));
+        let badge = |text: &str, place: &dyn Fn(Vec2) -> Rect| {
+            let text = painter.layout_no_wrap(text.into(), FontId::proportional(12.0), Color32::BLACK);
+            let area = place(text.size() + vec2(12.0, 6.0));
+            painter.rect_filled(area, 8.0, YELLOW);
+            painter.galley(area.min + vec2(6.0, 3.0), text, Color32::BLACK);
+        };
+        if let Some(music) = DragAndDrop::payload::<Dragged>(ui.ctx()) {
+            badge(&format!("♪ {}", music.title), &|size| Rect::from_min_size(pointer + vec2(14.0, 10.0), size));
+        }
+        let moving = DragAndDrop::has_payload_of_type::<Moving>(ui.ctx());
+        if let Some(item) = self.document.items.get(self.current).filter(|_| moving) {
+            let area = Rect::from_min_size(pointer + vec2(14.0, 10.0), Vec2::splat(56.0));
+            paint_picture(&painter, area, item, Color32::from_white_alpha(210));
+            if self.selected.len() > 1 {
+                let text = format!("{} 個", self.selected.len());
+                badge(&text, &|size| Align2::CENTER_CENTER.anchor_size(area.right_top(), size));
+            }
         }
     }
 
-    /// 右鍵選單，對選取的照片有效。
-    fn photo_menu(&mut self, ui: &mut Ui) {
+    /// 右鍵選單，對選取的片段有效。
+    pub(super) fn photo_menu(&mut self, ui: &mut Ui) {
         let count = self.selected.len();
-        let these = if count > 1 { format!("這 {count} 張") } else { "這張".into() };
+        let these = if count > 1 { format!("這 {count} 個") } else { "這個".into() };
         if ui.button(format!("重新偵測{these}")).clicked() {
             self.detect_again(&self.selected.clone());
         }
         if ui.add_enabled(self.can_mark_ok(), egui::Button::new("偵測沒問題").shortcut_text("F4")).clicked() {
             self.mark_ok();
         }
-        let mut skip = self.first_selected().is_some_and(|item| item.skip);
+        let mut skip = self.first_selected().is_some_and(|item| item.shot.skip);
         if ui.checkbox(&mut skip, "不輸出").clicked() {
-            self.edit_selected(|item| item.skip = skip);
+            self.edit_selected(|item| item.shot.skip = skip);
             ui.close();
         }
         ui.separator();
         if ui.button("在檔案總管中顯示").clicked() {
             if let Some(item) = self.document.items.get(self.current) {
-                open_with_system(&item.photo.path, true);
+                open_with_system(&item.media.path, true);
             }
         }
         if ui.add(egui::Button::new("全選").shortcut_text("Ctrl+A")).clicked() {
@@ -647,13 +708,13 @@ impl App {
         }
     }
 
-    // ------------------------------------------------------------ 選取的照片
+    // ------------------------------------------------------------ 選取的片段
 
-    fn first_selected(&self) -> Option<&Item> {
+    pub(super) fn first_selected(&self) -> Option<&Item> {
         self.document.items.get(*self.selected.first()?)
     }
 
-    fn edit_selected(&mut self, change: impl Fn(&mut Item)) {
+    pub(super) fn edit_selected(&mut self, change: impl Fn(&mut Item)) {
         for &index in &self.selected {
             if let Some(item) = self.document.items.get_mut(index) {
                 change(item);
@@ -663,26 +724,6 @@ impl App {
 
     fn photo_actions(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
         ui.add_space(4.0);
-        let first = self.first_selected().map(|item| (item.hold, item.skip));
-        ui.add_enabled_ui(first.is_some(), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let title = ui.label("選取的照片").id;
-                let (mut hold, mut skip) = first.unwrap_or_default();
-                let field = egui::DragValue::new(&mut hold)
-                    .range(0..=64)
-                    .speed(0.05)
-                    .custom_formatter(|value, _| if value < 1.0 { "預設拍數".into() } else { format!("停 {value} 拍") })
-                    .custom_parser(|text| text.trim_matches(|letter: char| !letter.is_ascii_digit()).parse().ok());
-                let hint = "這幾張各停幾拍；調到 0 就是跟著「每張幾拍」。\n勾選「鋪滿整首」時會依比例分配：停 4 拍是停 2 拍的兩倍長";
-                if ui.add(field).labelled_by(title).on_hover_text(hint).changed() {
-                    self.edit_selected(|item| item.hold = hold);
-                }
-                let hint = "暫時排除，不會出現在影片裡，但照片和定位都留著";
-                if ui.checkbox(&mut skip, "不輸出").on_hover_text(hint).changed() {
-                    self.edit_selected(|item| item.skip = skip);
-                }
-            });
-        });
         let some = !self.document.items.is_empty();
         let wide = |ui: &mut Ui, enabled: bool, text: &str, hint: &str| {
             let button = egui::Button::new(text).truncate().min_size(vec2(ui.available_width(), 0.0));
@@ -692,24 +733,12 @@ impl App {
             let [left, right] = columns else {
                 return;
             };
-            if wide(left, true, "加入照片…", "也可以把照片或資料夾拖進視窗") {
+            if wide(left, true, "加入照片與影片…", "也可以把檔案或整個資料夾拖進視窗") {
                 self.pick_photos(frame);
             }
             if wide(right, some, "全部重新偵測", "重新找每張照片的主體；手動調過的也會換成新的結果，可以復原") {
                 self.detect_again(&(0..self.document.items.len()).collect());
             }
-            if wide(left, some && !self.selected.is_empty(), "移除", "移除選取的照片（Delete）") {
-                self.remove_selected();
-            }
-            if wide(right, some, "清空", "移除全部照片，可以復原（Ctrl+Z）") {
-                self.document.items.clear();
-                self.after_change_of_items();
-            }
-            if wide(left, some, "依拍照時間排序", "檔名沒有照順序時，依相機記錄的時間重排") {
-                self.keep_selection(|app| app.document.sort_by_time());
-                self.say("已依拍攝時間排序");
-            }
-            right.checkbox(&mut self.autosort, "加入時排序").on_hover_text("加入照片時自動依拍照時間排序");
         });
         ui.add_space(4.0);
     }

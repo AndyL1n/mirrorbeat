@@ -2,7 +2,7 @@
 
 use eframe::egui;
 use mirrorbeat::{
-    alignment::{placement, render, Circle, Fill, Placement, Sampling, Size},
+    alignment::{placement, render, whole, Circle, Fill, Placement, Sampling, Size},
     photo::{open_photo, Photo},
 };
 use std::{
@@ -18,13 +18,37 @@ const KEEP_FRAMES: usize = 48;
 pub enum View {
     /// 縮到指定大小的原圖。
     Source,
-    /// 對齊後的成品畫格；目標圓是輸出像素。
+    /// 對齊後的成品畫格；目標圓是輸出像素。沒有主體圓就是整張放進畫面。
     Output {
-        subject: Circle,
+        subject: Option<Circle>,
         target: Circle,
         canvas: Size,
         fill: Fill,
     },
+}
+
+impl View {
+    /// 畫成 to 大小。source 的大小是 from，主體圓則是以 full（原圖）的像素記錄。
+    pub fn draw(&self, source: &[u8], from: Size, full: Size, to: Size) -> Result<Vec<u8>, String> {
+        let zoom = |circle: Circle, scale: f64| Circle {
+            x: circle.x * scale,
+            y: circle.y * scale,
+            radius: circle.radius * scale,
+        };
+        let (geometry, fill) = match self {
+            Self::Source => {
+                let sampling = if from == to { Sampling::Original } else { Sampling::Area };
+                (Placement { size: to, x: 0, y: 0, sampling }, Fill::Black)
+            }
+            Self::Output { subject: None, fill, .. } => (whole(from, to)?, *fill),
+            Self::Output { subject: Some(subject), target, canvas, fill } => {
+                let subject = zoom(*subject, f64::from(from.width) / f64::from(full.width));
+                let target = zoom(*target, f64::from(to.width) / f64::from(canvas.width));
+                (placement(from, to, subject, Some(target))?, *fill)
+            }
+        };
+        Ok(render(source, from, to, &geometry, fill)?)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -151,33 +175,7 @@ fn draw(want: &Want, photo: &Loading) -> Picture {
         .unwrap_or_else(|error| error.into_inner())
         .get_or_insert_with(|| open_photo(&want.path).map(Arc::new))
         .clone()?;
-    let (geometry, fill) = match &want.view {
-        View::Source => {
-            let sampling = if photo.size == want.size { Sampling::Original } else { Sampling::Area };
-            let place = Placement {
-                size: want.size,
-                x: 0,
-                y: 0,
-                sampling,
-            };
-            (place, Fill::Black)
-        }
-        View::Output {
-            subject,
-            target,
-            canvas,
-            fill,
-        } => {
-            let scale = f64::from(want.size.width) / f64::from(canvas.width);
-            let target = Circle {
-                x: target.x * scale,
-                y: target.y * scale,
-                radius: target.radius * scale,
-            };
-            (placement(photo.size, want.size, *subject, Some(target))?, *fill)
-        }
-    };
-    Ok(Arc::new(render(&photo.bgr, photo.size, want.size, &geometry, fill)?))
+    Ok(Arc::new(want.view.draw(&photo.bgr, photo.size, photo.size, want.size)?))
 }
 
 pub fn image(bgr: &[u8], size: Size) -> egui::ColorImage {

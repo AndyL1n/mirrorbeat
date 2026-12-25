@@ -325,10 +325,7 @@ impl Monitor {
 #[derive(Default)]
 pub struct Player {
     samples: Option<Arc<Vec<i16>>>,
-    /// 播到歌的第幾秒為止；None 是整首。
-    end: Option<f64>,
     monitor: Monitor,
-    paused: bool,
 }
 
 impl Player {
@@ -338,16 +335,8 @@ impl Player {
         self.samples = samples;
     }
 
-    pub fn is_ready(&self) -> bool {
-        self.samples.is_some()
-    }
-
     pub fn is_playing(&self) -> bool {
         self.monitor.is_playing()
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.is_playing() || self.paused
     }
 
     /// 聽到歌的第幾秒；停止時是 0。
@@ -355,39 +344,24 @@ impl Player {
         self.monitor.position()
     }
 
-    pub fn toggle(&mut self) -> Result<(), String> {
-        if self.is_playing() {
-            self.monitor.pause();
-            self.paused = true;
-            return Ok(());
-        }
-        self.play(if self.paused { self.position() } else { 0.0 }, None)
-    }
-
+    /// 從第 start 秒播到第 end 秒；None 是播到最後。
     pub fn play(&mut self, start: f64, end: Option<f64>) -> Result<(), String> {
-        let sound = self.sound(end, 1.0).ok_or("還沒有可以播放的音樂")?;
-        if !self.paused {
-            self.stop();
-        }
-        let mut monitor = Monitor::default();
-        monitor.set(Some(sound));
-        monitor.seek(start);
-        monitor.play()?; // 沒有喇叭就不播；原本是暫停的話，仍然停在那裡。
-        (self.monitor, self.end, self.paused) = (monitor, end, false);
-        Ok(())
-    }
-
-    /// 排在影片的開頭，影片的第幾秒就是歌的第幾秒。
-    fn sound(&self, end: Option<f64>, volume: f64) -> Option<Mix> {
-        let wave = Wave { samples: self.samples.clone()?, start: 0.0 };
+        let samples = self.samples.clone().ok_or("還沒有可以播放的音樂")?;
+        // 排在影片的開頭，影片的第幾秒就是歌的第幾秒。
+        let wave = Wave { samples, start: 0.0 };
         let length = end.map_or(wave.end(), |end| end.min(wave.end()));
-        let part = Part { wave, from: 0.0, at: 0.0, length, volume, fade: (0.0, 0.0) };
-        Some(Mix::new(vec![part], length, (0.0, 0.0)))
+        let part = Part { wave, from: 0.0, at: 0.0, length, volume: 1.0, fade: (0.0, 0.0) };
+        self.stop();
+        let mut monitor = Monitor::default();
+        monitor.set(Some(Mix::new(vec![part], length, (0.0, 0.0))));
+        monitor.seek(start);
+        monitor.play()?;
+        self.monitor = monitor;
+        Ok(())
     }
 
     pub fn stop(&mut self) {
         self.monitor.stop();
-        self.paused = false;
     }
 
     /// 播完時收掉裝置並回到開頭；回傳是不是剛好播完。
@@ -397,13 +371,6 @@ impl Player {
             self.stop();
         }
         ended
-    }
-
-    /// 只管這一次播放；重新開始就是原本的音量。
-    pub fn set_gain(&mut self, gain: f64) {
-        if self.is_playing() {
-            self.monitor.set(self.sound(self.end, gain));
-        }
     }
 }
 
@@ -696,35 +663,22 @@ mod tests {
         let samples = song(9).samples;
         let mut player = Player::default();
         assert!(player.play(0.0, None).unwrap_err().contains("還沒有"));
-        assert!(!player.is_ready() && !player.is_open() && player.position() == 0.0);
+        assert!(!player.is_playing() && player.position() == 0.0);
         player.load(Some(samples.clone()));
         player.play(2.0, Some(3.0)).unwrap();
-        assert!(player.is_ready() && player.is_playing() && player.is_open());
         let mut fake = Fake::new(&player.monitor);
         fake.pass(500);
-        assert!((player.position() - 2.5).abs() < 0.001);
+        assert!(player.is_playing() && (player.position() - 2.5).abs() < 0.001);
         assert!((time(fake.heard()).unwrap() - 2.5).abs() < 0.001);
-        let [_, before] = fake.heard();
-        player.set_gain(0.5);
-        fake.pass(100);
-        assert_eq!(fake.heard()[1], before * 0.5);
-        fake.pass(500);
+        fake.pass(600);
         assert_eq!(fake.heard(), [0.0; 2]);
-        assert!(!player.is_playing() && !player.is_open());
-        assert!(player.settle() && !player.settle() && player.position() == 0.0);
+        assert!(!player.is_playing() && player.settle() && !player.settle() && player.position() == 0.0);
 
-        player.toggle().unwrap();
-        advance(4.0);
-        player.toggle().unwrap();
-        assert!(player.is_open() && !player.is_playing() && (player.position() - 4.0).abs() < 1e-4);
-        player.toggle().unwrap();
-        advance(1.0);
-        assert!(player.is_playing() && (player.position() - 5.0).abs() < 1e-4);
-        player.stop();
-        assert!(!player.is_open() && player.position() == 0.0);
         player.play(8.5, None).unwrap();
+        advance(0.25);
+        assert!(player.is_playing() && (player.position() - 8.75).abs() < 1e-4);
         player.load(None);
-        assert!(!player.is_open() && !player.is_ready());
+        assert!(!player.is_playing() && player.position() == 0.0);
         assert_eq!(Arc::strong_count(&samples), 1, "換歌之後不能還佔著記憶體");
     }
 }

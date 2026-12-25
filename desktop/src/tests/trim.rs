@@ -105,7 +105,7 @@ fn a_part_of_the_music_is_chosen_on_the_waveform() {
     shot(&mut window, "trim-small");
     let inside = window.get_by_label("使用這段").rect();
     assert!(inside.right() <= 860.0 && inside.bottom() <= 560.0, "{inside:?}");
-    window.set_size(vec2(1280.0, 860.0));
+    window.set_size(vec2(1440.0, 900.0));
     settle(&mut window);
     let selected = range(&window);
     window.event(Event::ModifiersChanged(Modifiers::SHIFT));
@@ -129,7 +129,7 @@ fn a_part_of_the_music_is_chosen_on_the_waveform() {
 
     // Esc 取消，什麼都不改。
     key(&mut window, none, Key::Escape);
-    assert!(!window.state().is_trimming() && window.state().document().music.is_none());
+    assert!(!window.state().is_trimming() && window.state().document().songs.is_empty());
 
     // Enter 等於按「使用這段」。
     window.state_mut().open_files(vec![song(&folder.0, 12)]);
@@ -139,6 +139,6 @@ fn a_part_of_the_music_is_chosen_on_the_waveform() {
     drag(&mut window, from, to);
     key(&mut window, none, Key::Enter);
     wait(&mut window, "拍點", |app| !app.is_busy());
-    let used = window.state().document().music.as_ref().unwrap().range;
+    let used = window.state().document().songs[0].sound.range;
     assert!(close(used.0, 3.0) && close(used.1, 6.0), "{used:?}");
 }

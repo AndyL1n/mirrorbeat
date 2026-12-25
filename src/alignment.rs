@@ -49,9 +49,34 @@ pub fn render(
         Fill::Blur => blurred(source, source_size, canvas)?,
         Fill::Black | Fill::Edge => blank(canvas)?,
     };
-    if source_size == placement.size {
-        draw(&mut output, source, canvas, placement, fill);
-        return Ok(output);
+    let patch = patch(source, source_size, canvas, placement)?;
+    draw(&mut output, &patch.pixels, canvas, &patch.placement, fill);
+    Ok(output)
+}
+
+/// 縮放好的一塊畫面，與它在成品裡的位置。
+#[derive(Debug, PartialEq)]
+pub struct Patch {
+    pixels: Vec<u8>,
+    placement: Placement,
+}
+
+impl Patch {
+    /// 蓋到畫格上，超出畫面的部分不畫。
+    pub fn draw(&self, frame: &mut [u8], canvas: Size) {
+        draw(frame, &self.pixels, canvas, &self.placement, Fill::Black);
+    }
+}
+
+/// 依放置設定縮放來源畫格，只計算畫面裡看得到的部分。
+pub fn patch(
+    source: &[u8],
+    source_size: Size,
+    canvas: Size,
+    placement: &Placement,
+) -> Result<Patch, &'static str> {
+    if row_bytes(source_size)?.checked_mul(source_size.height as usize) != Some(source.len()) {
+        return Err("來源畫格長度與尺寸不符");
     }
     let visible = |offset: i64, scaled: u32, length: u32| {
         let last = i64::from(scaled) - 1;
@@ -71,16 +96,16 @@ pub fn render(
         y: placement.y.saturating_add(rows.start as i64),
         sampling: Sampling::Original,
     };
-    let resized = crate::resample::resize_region(
-        source,
-        source_size,
-        placement.size,
-        &placement.sampling,
-        columns,
-        rows,
-    )?;
-    draw(&mut output, &resized, canvas, &part, fill);
-    Ok(output)
+    let pixels = if source_size == placement.size {
+        let mut pixels = Vec::with_capacity(columns.len() * rows.len() * 3);
+        for row in source.chunks_exact(source_size.width as usize * 3).skip(rows.start).take(rows.len()) {
+            pixels.extend_from_slice(&row[columns.start * 3..columns.end * 3]);
+        }
+        pixels
+    } else {
+        crate::resample::resize_region(source, source_size, placement.size, &placement.sampling, columns, rows)?
+    };
+    Ok(Patch { pixels, placement: part })
 }
 
 /// 用放大到蓋滿畫面並模糊、壓暗的原圖當底，主體不會被重新取樣。
@@ -235,4 +260,31 @@ pub fn placement(
         x: position(target.x, subject.x, source.width, size.width)?,
         y: position(target.y, subject.y, source.height, size.height)?,
     })
+}
+
+/// 整張放進畫面：等比縮放到剛好碰到邊，置中。
+pub fn whole(source: Size, canvas: Size) -> Result<Placement, &'static str> {
+    let circle = |size: Size, radius: f64| Circle {
+        x: f64::from(size.width) / 2.0,
+        y: f64::from(size.height) / 2.0,
+        radius,
+    };
+    let scale = (f64::from(canvas.width) / f64::from(source.width.max(1)))
+        .min(f64::from(canvas.height) / f64::from(source.height.max(1)));
+    placement(source, canvas, circle(source, 1.0), Some(circle(canvas, scale)))
+}
+
+/// 疊在畫面上的一塊：(x, y) 是中心、width 是寬度，都是佔畫面的比例；高度依來源的長寬比。
+pub fn overlaid(source: Size, canvas: Size, (x, y): (f64, f64), width: f64) -> Result<Placement, &'static str> {
+    let subject = Circle {
+        x: f64::from(source.width) / 2.0,
+        y: f64::from(source.height) / 2.0,
+        radius: 1.0,
+    };
+    let target = Circle {
+        x: x * f64::from(canvas.width),
+        y: y * f64::from(canvas.height),
+        radius: width * f64::from(canvas.width) / f64::from(source.width.max(1)),
+    };
+    placement(source, canvas, subject, Some(target))
 }

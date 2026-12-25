@@ -40,7 +40,8 @@ const TRASH: &str = "mirrorbeat_trash_";
 const MARKER: &str = "mirrorbeat.marker";
 /// 寫到一半的輸出檔清單。
 const PARTS: &str = "parts.json";
-const PART: &str = ".part.mp4";
+/// 寫到一半的影片，以及它要用的聲音。
+const PART_TYPES: [&str; 2] = [".part.mp4", ".part.wav"];
 const STAGING: &str = ".mirrorbeat-export-";
 /// Python 版的音樂暫存，它的每個視窗共用。
 const AUDIO: &str = "mirrorbeat_audio";
@@ -157,6 +158,8 @@ impl Drop for Session {
 pub(crate) struct Staging {
     folder: PathBuf,
     pub file: PathBuf,
+    /// 混好的聲音，編碼影片時才讀得到。
+    pub sound: PathBuf,
     /// 記在哪一份清單上。
     list: Option<PathBuf>,
 }
@@ -179,9 +182,11 @@ impl Staging {
                 Err(error) => return Err(format!("無法建立暫存輸出資料夾：{error}")),
             }
         };
+        let part = |name: &str, ending: &str| folder.join(format!("{name}.{}{ending}", process::id()));
         let staging = Self {
             // 檔名的格式和 Python 版寫到一半的影片相同，由它來清理時也認得。
-            file: folder.join(format!("video.{}{PART}", process::id())),
+            file: part("video", PART_TYPES[0]),
+            sound: part("sound", PART_TYPES[1]),
             folder,
             list,
         };
@@ -196,7 +201,7 @@ impl Staging {
         };
         let _only_one = current();
         let mut paths: BTreeSet<String> = read_list(list).into_iter().collect();
-        for path in [&self.folder, &self.file].into_iter().filter_map(|path| path.to_str()) {
+        for path in [&self.folder, &self.file, &self.sound].into_iter().filter_map(|path| path.to_str()) {
             if unfinished {
                 paths.insert(path.into());
             } else {
@@ -234,9 +239,10 @@ fn is_local(path: &Path) -> bool {
     local && path.is_absolute() && !path.components().any(|part| part == Component::ParentDir)
 }
 
-/// 寫到一半的影片，名稱是「某某.行程編號.part.mp4」。
+/// 寫到一半的影片或聲音，名稱是「某某.行程編號.part.mp4」。
 fn is_part(path: &Path) -> bool {
-    let number = name(path).strip_suffix(PART).and_then(|rest| rest.rsplit_once('.'));
+    let stem = PART_TYPES.iter().find_map(|ending| name(path).strip_suffix(ending));
+    let number = stem.and_then(|stem| stem.rsplit_once('.'));
     number.is_some_and(|(_, number)| is_number(number)) && is_file(path)
 }
 
@@ -363,8 +369,10 @@ impl Places {
         let backups = self.backups.iter().flat_map(|folder| children(folder));
         let mut found = Vec::new();
         for path in backups.filter(|path| has_extension(path, &[EXTENSION])) {
-            let audio = &read_json(&path)?["audio"];
-            found.extend(["path", "source"].iter().filter_map(|key| audio[key].as_str()).map(PathBuf::from));
+            let data = read_json(&path)?;
+            let sounds = data["music"].as_array().into_iter().flatten().map(|sound| &sound["path"]);
+            let old = [&data["audio"]["path"], &data["audio"]["source"]]; // Python 版的備份。
+            found.extend(sounds.chain(old).filter_map(|path| path.as_str()).map(PathBuf::from));
         }
         Some(found)
     }
@@ -507,8 +515,8 @@ impl AutoSave {
 
     /// 寫出目前的內容。original 是原本的專案檔；失敗時上一份備份維持原樣。
     ///
-    /// 照片與音源只記下位置。擷取好的片段放在工作資料夾 session 裡，當機後會被清掉（Python 版啟動時
-    /// 也會清），所以複製一份跟備份放在一起。
+    /// 素材只記下位置。工作資料夾 session 裡的檔案（例如沒有存進素材庫的 YouTube 音樂）當機後會被清掉，
+    /// 所以複製一份跟備份放在一起。
     pub fn save(&mut self, project: &Project, original: Option<&Path>, session: &Path) -> Result<(), String> {
         fs::create_dir_all(&self.folder).map_err(|error| format!("無法建立備份資料夾：{error}"))?;
         if self.lock.is_none() {
@@ -583,19 +591,22 @@ impl Backup {
         backup_file(&self.folder, &self.stem, EXTENSION)
     }
 
-    /// 讀出內容，並把跟著備份的音樂複製到這次的工作資料夾，之後就可以捨棄備份。
+    /// 讀出內容，並把跟著備份的檔案複製到這次的工作資料夾，之後就可以捨棄備份。
     pub fn open(&self, places: &Places, cancel: &AtomicBool) -> Result<Opened, String> {
         let mut opened = project::load_backup(&self.path())?;
-        let Project { photos, audio, .. } = &mut opened.project;
-        let sounds = audio.iter_mut().flat_map(|audio| [Some(&mut audio.path), audio.source.as_mut()]).flatten();
-        for (index, path) in photos.iter_mut().map(|photo| &mut photo.path).chain(sounds).enumerate() {
+        let mut copies: HashMap<PathBuf, PathBuf> = HashMap::new();
+        for path in opened.project.files_mut() {
             // Python 版的音樂暫存也算：它的視窗清除快取時，不知道這裡還在用。
-            if path.starts_with(&self.folder) || path.starts_with(&places.temporary) {
-                let extension = path.extension().unwrap_or_default().to_string_lossy();
-                let target = places.session.join(format!("{}_{index}.{extension}", &self.stem[..8]));
-                files::copy(path, &target, cancel)?;
-                *path = target;
+            if !path.starts_with(&self.folder) && !path.starts_with(&places.temporary) {
+                continue;
             }
+            if !copies.contains_key(path) {
+                let extension = path.extension().unwrap_or_default().to_string_lossy();
+                let target = places.session.join(format!("{}_{}.{extension}", &self.stem[..8], copies.len()));
+                files::copy(path, &target, cancel)?;
+                copies.insert(path.clone(), target);
+            }
+            *path = copies[path].clone();
         }
         Ok(opened)
     }
@@ -609,7 +620,7 @@ impl Backup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{audio::Analysis, project::Audio, project::Photo};
+    use crate::project::{Shot, Sound};
 
     struct Folder(PathBuf);
 
@@ -726,11 +737,12 @@ mod tests {
         let staging = Staging::listed(&output, Some(list.clone())).unwrap();
         let second = Staging::listed(&output, Some(list.clone())).unwrap();
         let written: Vec<PathBuf> = read_list(&list).into_iter().map(PathBuf::from).collect();
-        assert_eq!(written.iter().collect::<Vec<_>>(), [&staging.folder, &staging.file, &second.folder, &second.file]);
+        let made = [&staging, &second].map(|staging| [&staging.folder, &staging.sound, &staging.file]);
+        assert_eq!(written.iter().collect::<Vec<_>>(), made.concat());
         fs::write(&staging.file, "video").unwrap();
         let path = second.folder.clone();
         drop(second);
-        assert!(!path.exists() && read_list(&list).len() == 2);
+        assert!(!path.exists() && read_list(&list).len() == 3);
 
         // 還佔著就連同清單留到下次，放開之後才清乾淨。
         let (path, file) = (staging.folder.clone(), staging.file.clone());
@@ -809,27 +821,21 @@ mod tests {
     }
 
     fn work(folder: &Folder, session: &Path) -> Project {
-        let clip = session.join("clip_1.wav");
-        fs::write(&clip, "擷取的片段").unwrap();
+        let song = session.join("youtube_1.m4a");
+        fs::write(&song, "下載的歌").unwrap();
         let mut remote = folder.file("照片/乙.png", "乙");
         if cfg!(windows) {
             // 網路磁碟機上的照片。別人給的專案檔不能用這種開頭的路徑，自己的備份可以；這裡用本機的檔案代替。
             remote = format!(r"\\?\{}", remote.components().collect::<PathBuf>().display()).into();
         }
         Project {
-            photos: vec![Photo::new(folder.file("照片/甲.jpg", "甲")), Photo::new(remote)],
-            audio: Some(Audio {
-                path: clip,
-                source: Some(folder.file("歌.mp3", "整首")),
-                title: "歌".into(),
-                range: Some((1.0, 5.0)),
-                bpm_hint: 0.0,
-                analysis: Some(Analysis {
-                    bpm: 120.0,
-                    duration: 4.0,
-                    beats: vec![0.0, 0.5, 1.0],
-                }),
-            }),
+            shots: vec![Shot::new(folder.file("照片/甲.jpg", "甲")), Shot::new(remote)],
+            // 同一首歌切成兩段，另一首在別的地方。
+            sounds: vec![
+                Sound::new("歌".into(), song.clone(), (1.0, 5.0)),
+                Sound::new("歌".into(), song, (7.0, 9.0)),
+                Sound::new("別首".into(), folder.file("別首.mp3", "整首"), (0.0, 3.0)),
+            ],
             ..Default::default()
         }
     }
@@ -847,24 +853,27 @@ mod tests {
         saver.clear();
         assert!(folder.backups().is_empty());
 
-        // 換過片段之後只留新的；沒換過就不再複製。
+        // 換過音樂之後只留新的；沒換過就不再複製。
+        let change = |project: &mut Project, song: &Path| {
+            project.sounds[..2].iter_mut().for_each(|sound| sound.path = song.into());
+        };
         saver.save(&project, None, session.folder()).unwrap();
-        let clip = session.folder().join("clip_2.wav");
-        fs::write(&clip, "新的片段").unwrap();
-        project.audio.as_mut().unwrap().path = clip.clone();
+        let song = session.folder().join("youtube_2.m4a");
+        fs::write(&song, "新的歌").unwrap();
+        change(&mut project, &song);
         for _ in 0..2 {
             saver.save(&project, Some(&original), session.folder()).unwrap();
             let assets = children(&place.join(format!("{}_assets", saver.stem)));
-            assert!(assets.len() == 1 && fs::read(&assets[0]).unwrap() == "新的片段".as_bytes(), "{assets:?}");
+            assert!(assets.len() == 1 && fs::read(&assets[0]).unwrap() == "新的歌".as_bytes(), "{assets:?}");
         }
-        assert_eq!(folder.backups().len(), 4); // 專案檔、說明、鎖與片段。
+        assert_eq!(folder.backups().len(), 4); // 專案檔、說明、鎖與音樂。
 
         drop(saver);
         crash(session);
         let again = folder.session();
         let places = folder.places(again.folder());
         assert_eq!(clean(&places.leftovers()).0, 1);
-        assert!(!clip.exists());
+        assert!(!song.exists());
         let mut pending = Backup::pending(&place);
         assert!(pending.len() == 1 && Backup::pending(&place).is_empty(), "同時只有一個視窗能還原");
         let backup = pending.remove(0);
@@ -872,12 +881,13 @@ mod tests {
         let cancelled = backup.open(&places, &AtomicBool::new(true)).unwrap_err();
         assert!(cancelled == crate::CANCELLED && backup.path().exists());
         let opened = backup.open(&places, &AtomicBool::new(false)).unwrap();
-        let restored = opened.project.audio.as_ref().unwrap().path.clone();
+        let restored = opened.project.sounds[0].path.clone();
         assert!(restored.starts_with(again.folder()) && opened.missing.is_empty());
-        project.audio.as_mut().unwrap().path = restored.clone();
+        assert_eq!(children(again.folder()).iter().filter(|path| name(path) != LOCK).count(), 1, "同一首只複製一次");
+        change(&mut project, &restored);
         assert_eq!(opened.project, project);
         backup.discard();
-        assert!(folder.backups().is_empty() && fs::read(restored).unwrap() == "新的片段".as_bytes());
+        assert!(folder.backups().is_empty() && fs::read(restored).unwrap() == "新的歌".as_bytes());
     }
 
     #[test]
@@ -927,8 +937,11 @@ mod tests {
         let shared = folder.file("temp/mirrorbeat_audio/舊歌.wav", "");
         let opened = folder.file("temp/mirrorbeat_audio/專案用到.wav", "");
         let backed = folder.file("temp/mirrorbeat_audio/備份用到.wav", "");
+        let recent = folder.file("temp/mirrorbeat_audio/新的備份用到.wav", "");
         let (alive, orphan) = ("a".repeat(32), "b".repeat(32));
-        let backup = json!({ "audio": { "path": backed.to_str(), "source": null } });
+        let backup = json!({
+            "audio": { "path": backed.to_str(), "source": null }, "music": [{ "path": recent.to_str() }, {}, 3],
+        });
         folder.file(&format!("recovery/{alive}.mbproj"), &backup.to_string());
         folder.file(&format!("recovery/{alive}_assets/audio.wav"), "");
         let assets = folder.file(&format!("recovery/{orphan}_assets/audio.wav"), "").parent().unwrap().to_owned();
@@ -954,6 +967,6 @@ mod tests {
         clean(&places.unused(&used));
         clean(&places.leftovers());
         assert!(!shared.exists() && !assets.exists() && free.iter().all(|path| !path.exists()));
-        assert!([kept, song, opened, backed].iter().all(|path| path.exists()));
+        assert!([kept, song, opened, backed, recent].iter().all(|path| path.exists()));
     }
 }

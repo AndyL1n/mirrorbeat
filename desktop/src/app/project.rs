@@ -1,14 +1,14 @@
 //! 專案的開啟與存檔，以及離開目前的作品之前的詢問。
 
-use super::{App, NAME};
+use super::{file_dialog, App, NAME};
 use crate::{
-    model::{Document, History, Music},
+    model::{Cover, Document, History, Item, Song},
     tasks::{self, Opening, SaveJob},
 };
 use eframe::egui::{self, Key, Ui, ViewportCommand};
 use mirrorbeat::{
     photo::has_extension,
-    project::{assets_folder, Saved, EXTENSION},
+    project::{assets_folder, Project, Saved, EXTENSION},
 };
 use std::{
     collections::HashMap,
@@ -132,10 +132,15 @@ impl App {
         }
     }
 
-    pub(super) fn update_title(&mut self) {
+    /// 檔名；有變動還沒存就加上星號。
+    pub(super) fn project_name(&self) -> String {
         let name = self.storage.path.as_deref().and_then(Path::file_name);
         let name = name.map_or("未命名專案".into(), |name| name.to_string_lossy());
-        let title = format!("{NAME} — {name}{}", if self.is_dirty() { "*" } else { "" });
+        format!("{name}{}", if self.is_dirty() { "*" } else { "" })
+    }
+
+    pub(super) fn update_title(&mut self) {
+        let title = format!("{NAME} — {}", self.project_name());
         if title != self.storage.title {
             self.context.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.storage.title = title;
@@ -157,12 +162,15 @@ impl App {
         self.exported = None;
         self.current = 0;
         self.selected.clear();
+        self.pick = None;
+        self.player.stop();
+        self.viewer.clear();
         self.after_change_of_items();
     }
 
     fn new_project(&mut self) {
         let mut setup = self.document.setup.clone();
-        setup.texts.title_text.clear(); // 標題是這支影片的內容，其餘的樣式與設定沿用。
+        setup.texts.titles.clear(); // 標題是這支影片的內容，其餘的樣式與設定沿用。
         self.document = Document {
             setup,
             ..Default::default()
@@ -173,22 +181,20 @@ impl App {
 
     pub(super) fn show_project(&mut self, opening: Opening) {
         self.busy = None;
-        let items = opening.photos.into_iter().map(|photo| self.item(photo)).collect();
-        let whole_song = opening.audio.as_ref().is_none_or(|audio| audio.source.is_some());
+        // 同一個檔案用了好幾次也共用一份。
+        let media: HashMap<PathBuf, _> = opening.media.into_iter().map(|media| (media.path.clone(), self.media(media))).collect();
+        let Project { setup, shots, layers, sounds } = opening.project;
         self.document = Document {
-            items,
-            bpm_hint: opening.audio.as_ref().map_or(0.0, |audio| audio.bpm_hint),
-            music: opening.audio.map(Music::from_project),
-            setup: opening.setup,
+            setup,
+            items: shots.into_iter().filter_map(|shot| Some(Item::new(media.get(&shot.path)?.clone(), shot))).collect(),
+            covers: layers.into_iter().filter_map(|layer| Some(Cover::new(media.get(&layer.path)?.clone(), layer))).collect(),
+            songs: sounds.into_iter().map(|sound| Song::new(sound, None)).collect(),
         };
         let restored = opening.backup;
         if let (Some(path), None) = (&opening.path, &restored) {
-            self.say(format!("已開啟專案：{}（{} 張照片）", path.display(), self.document.items.len()));
+            self.say(format!("已開啟專案：{}（主畫面 {} 個片段）", path.display(), self.document.items.len()));
         }
         self.start_over(opening.path);
-        if !whole_song {
-            self.say("專案裡沒有完整的音源，只能在目前的片段裡面重新選取");
-        }
         if opening.outside > 0 && restored.is_none() {
             self.say(format!("有 {} 個素材不在專案旁邊的資料夾，再存一次就會一起複製進去", opening.outside));
         }
@@ -206,8 +212,7 @@ impl App {
     }
 
     fn pick_project(&mut self, frame: &eframe::Frame) {
-        let file = rfd::FileDialog::new()
-            .set_parent(frame)
+        let file = file_dialog(frame)
             .set_title("開啟專案")
             .add_filter("MirrorBeat 專案", &[EXTENSION])
             .pick_file();
@@ -230,8 +235,7 @@ impl App {
     }
 
     fn save_as(&mut self, frame: &eframe::Frame) -> bool {
-        let mut dialog = rfd::FileDialog::new()
-            .set_parent(frame)
+        let mut dialog = file_dialog(frame)
             .set_title("儲存專案")
             .add_filter("MirrorBeat 專案", &[EXTENSION]);
         dialog = match self.storage.path.as_deref().and_then(|path| Some((path.parent()?, path.file_name()?))) {

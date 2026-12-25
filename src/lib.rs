@@ -19,6 +19,7 @@ pub mod photo;
 pub mod planner;
 pub mod project;
 mod resample;
+pub mod score;
 pub mod tempo;
 pub mod text;
 pub mod timeline;

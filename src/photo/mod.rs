@@ -105,6 +105,11 @@ pub fn capture_time(path: &Path) -> Result<(NaiveDateTime, TimeSource), String> 
             return Ok(found);
         }
     }
+    file_time(path)
+}
+
+/// 檔案最後修改的時間。
+pub fn file_time(path: &Path) -> Result<(NaiveDateTime, TimeSource), String> {
     let modified = std::fs::metadata(path)
         .and_then(|metadata| metadata.modified())
         .map_err(|error| format!("無法讀取檔案時間：{error}"))?;
@@ -116,10 +121,15 @@ pub fn capture_time(path: &Path) -> Result<(NaiveDateTime, TimeSource), String> 
 
 /// 資料夾裡的照片，依檔名排序且不分大小寫。
 pub fn list_photos(folder: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+    list_files(folder, is_photo)
+}
+
+/// 資料夾裡符合條件的檔案，依檔名排序且不分大小寫。
+pub fn list_files(folder: &Path, wanted: impl Fn(&Path) -> bool) -> Result<Vec<std::path::PathBuf>, String> {
     let entries = std::fs::read_dir(folder).map_err(|error| format!("無法讀取資料夾：{error}"))?;
     let mut found: Vec<_> = entries
         .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|path| is_photo(path) && path.is_file())
+        .filter(|path| wanted(path) && path.is_file())
         .collect();
     found.sort_by_key(|path| path.file_name().map(|name| name.to_string_lossy().to_lowercase()));
     Ok(found)

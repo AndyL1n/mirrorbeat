@@ -14,6 +14,8 @@ const LINK: &str = "https://youtu.be/abcdefghijk?si=x";
 
 /// 打開視窗；剪貼簿的內容會在下一個畫面送到。
 fn open(window: &mut Window, clipboard: &str) {
+    window.get_by_role_and_label(Role::Tab, "音樂").click();
+    window.run_steps(2);
     window.get_by_label("從 YouTube…").click();
     window.step();
     assert!(window.output().viewport_output[&ViewportId::ROOT].commands.contains(&ViewportCommand::RequestPaste));
@@ -97,17 +99,18 @@ fn imports_music_from_youtube() {
     settle(&mut window);
     shot(&mut window, "youtube-6-trim");
     press(&mut window, "使用這段");
-    wait(&mut window, "拍點", |app| !app.is_busy() && app.document().music.is_some());
-    let music = window.state().document().music.clone().unwrap();
-    assert_eq!(music.title, "合成的 節拍");
-    assert!((music.bpm - 120.0).abs() < 3.0, "{}", music.bpm);
+    wait(&mut window, "拍點", |app| !app.is_busy() && app.document().bpm().is_some());
+    let music = window.state().document().songs[0].clone();
+    assert_eq!(music.sound.title, "合成的 節拍");
+    let bpm = window.state().document().bpm().unwrap();
+    assert!((bpm - 120.0).abs() < 3.0, "{bpm}");
 
     // 整首連同影片代號存進素材庫，下載用的資料夾不留著。
     let library = window.state().library().clone();
     let track = library.find_youtube("abcdefghijk").unwrap();
     assert_eq!((track.title.as_str(), track.youtube.as_str(), track.clips.len()), ("合成的 節拍", "abcdefghijk", 1));
     assert_eq!(fs::read(library.source(&track)).unwrap(), fs::read(installed.join("節拍.wav")).unwrap());
-    assert_eq!((music.source, music.library.unwrap().0), (library.source(&track), track.id.clone()));
+    assert_eq!((music.sound.path, music.library.unwrap().0), (library.source(&track), track.id.clone()));
     let mut session = fs::read_dir(window.state().session()).unwrap().map(|entry| entry.unwrap().path());
     assert!(!session.any(|path| path.is_dir()));
 
@@ -138,7 +141,7 @@ fn imports_music_from_youtube() {
     assert!(library.find_youtube("abcdefghijk").unwrap().clips.is_empty(), "取消選段也會留下整首");
     press(&mut window, "取消");
 
-    press(&mut window, "⚙ 設定…");
+    press(&mut window, "設定");
     settle(&mut window);
     window.get_by_label_contains("音樂素材庫：1 首、0 個片段，共 ");
     window.get_by_label("指定 yt-dlp 位置…");
@@ -183,10 +186,10 @@ fn youtube_music_works_without_a_library() {
         }
         assert!(window.query_by_label("只存到素材庫").is_none());
         press(&mut window, "使用這段");
-        wait(&mut window, "拍點", |app| !app.is_busy() && app.document().music.is_some());
-        let music = window.state().document().music.clone().unwrap();
-        assert!(music.library.is_none() && music.source.starts_with(window.state().session()));
-        assert_eq!(fs::read(&music.source).unwrap(), fs::read(installed.join("節拍.wav")).unwrap());
+        wait(&mut window, "拍點", |app| !app.is_busy() && app.document().bpm().is_some());
+        let music = window.state().document().songs[0].clone();
+        assert!(music.library.is_none() && music.sound.path.starts_with(window.state().session()));
+        assert_eq!(fs::read(&music.sound.path).unwrap(), fs::read(installed.join("節拍.wav")).unwrap());
         open(&mut window, LINK);
         press(&mut window, "下載");
         wait(&mut window, "再選一次", App::is_trimming);

@@ -1,6 +1,6 @@
 //! 從 YouTube 匯入音樂的視窗。下載交給使用者自己安裝的 yt-dlp。
 
-use super::{open_with_system, App};
+use super::{file_dialog, open_with_system, App};
 use crate::tasks::{self, Source};
 use eframe::egui::{self, Event, Key, RichText, Ui, ViewportCommand};
 use mirrorbeat::youtube::{self, Download};
@@ -182,7 +182,7 @@ impl App {
     }
 
     fn pick_yt_dlp(&mut self, frame: &eframe::Frame) {
-        if let Some(file) = rfd::FileDialog::new().set_parent(frame).add_filter("yt-dlp", &["exe"]).pick_file() {
+        if let Some(file) = file_dialog(frame).add_filter("yt-dlp", &["exe"]).pick_file() {
             self.settings.yt_dlp = Some(file);
             self.save_settings();
             self.find_yt_dlp();

@@ -1,4 +1,6 @@
-use mirrorbeat::alignment::{compose, placement, render, Circle, Fill, Placement, Sampling, Size};
+use mirrorbeat::alignment::{
+    compose, overlaid, patch, placement, render, whole, Circle, Fill, Placement, Sampling, Size,
+};
 
 #[test]
 fn render_averages_area_and_keeps_constant_colors_when_enlarging() {
@@ -128,4 +130,37 @@ fn uses_one_scale_for_both_axes_and_explicit_resampling_modes() {
     );
     target.radius = f64::INFINITY;
     assert!(placement(source, source, subject, Some(target)).is_err());
+}
+
+#[test]
+fn whole_pictures_touch_the_nearest_edges_without_distortion() {
+    let canvas = Size { width: 90, height: 160 };
+    let fitted = |width, height| {
+        let place = whole(Size { width, height }, canvas).unwrap();
+        (place.size, place.x, place.y)
+    };
+    assert_eq!(fitted(300, 200), (Size { width: 90, height: 60 }, 0, 50));
+    assert_eq!(fitted(10, 40), (Size { width: 40, height: 160 }, 25, 0));
+    assert_eq!(whole(canvas, canvas).unwrap().sampling, Sampling::Original);
+}
+
+#[test]
+fn overlaid_pictures_keep_their_shape_and_only_cover_their_own_area() {
+    let (source, canvas) = (Size { width: 4, height: 2 }, Size { width: 8, height: 6 });
+    let place = overlaid(source, canvas, (0.25, 0.5), 0.5).unwrap();
+    assert_eq!((&place.size, place.x, place.y, &place.sampling), (&source, 0, 2, &Sampling::Original));
+    let part = patch(&[9; 24], source, canvas, &place).unwrap();
+    let mut frame = vec![1; 8 * 6 * 3];
+    part.draw(&mut frame, canvas);
+    for (index, pixel) in frame.as_chunks::<3>().0.iter().enumerate() {
+        let inside = index % 8 < 4 && (2..4).contains(&(index / 8));
+        assert_eq!(pixel, &[if inside { 9 } else { 1 }; 3], "{index}");
+    }
+    // 一半在畫面外，或整塊都在外面。
+    for (x, covered) in [(1.0, 4), (-3.0, 0)] {
+        let mut frame = vec![1; 8 * 6 * 3];
+        let place = overlaid(source, canvas, (x, 0.5), 0.5).unwrap();
+        patch(&[9; 24], source, canvas, &place).unwrap().draw(&mut frame, canvas);
+        assert_eq!(frame.as_chunks::<3>().0.iter().filter(|pixel| **pixel == [9; 3]).count(), covered);
+    }
 }

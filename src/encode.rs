@@ -1,4 +1,4 @@
-use crate::{audio::fade_lengths, encoders::Encoder, ffmpeg, housekeeping::Staging};
+use crate::{encoders::Encoder, ffmpeg, housekeeping::Staging, mix::Mix};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -50,15 +50,6 @@ impl Default for Quality {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct Soundtrack<'a> {
-    pub path: &'a Path,
-    /// 影片的影格總數；音樂以它為準裁切或補靜音。
-    pub frames: u64,
-    /// 淡入與淡出的秒數。
-    pub fade: (f64, f64),
-}
-
 pub fn encode_raw(program: &Path, input: &Path, output: &Path, format: &VideoFormat) -> Result<(), String> {
     let frame_bytes = format.frame_bytes()?;
     ffmpeg::check(program)?;
@@ -68,12 +59,13 @@ pub fn encode_raw(program: &Path, input: &Path, output: &Path, format: &VideoFor
         return Err("原始畫格檔必須包含完整的 BGR24 畫格".into());
     }
     publish(output, false, |staged| {
-        let child = start(program, file.into(), staged, format, Quality::default(), None)?;
+        let child = start(program, file.into(), &staged.file, format, Quality::default(), None)?;
         finish(child, &AtomicBool::new(false), None::<fn(&mut dyn Write) -> Result<(), String>>)
     })
 }
 
 /// 由 feed 逐格寫入 BGR24，編碼成功才交付到 output；失敗或取消不會留下檔案，也不會動到舊檔。
+/// sound 的長度要和影片相同。
 #[allow(clippy::too_many_arguments)]
 pub fn encode_frames(
     program: &Path,
@@ -81,28 +73,26 @@ pub fn encode_frames(
     overwrite: bool,
     format: &VideoFormat,
     quality: Quality,
-    audio: Option<Soundtrack>,
+    sound: Option<&Mix>,
     cancel: &AtomicBool,
     feed: impl FnOnce(&mut dyn Write) -> Result<(), String> + Send,
 ) -> Result<(), String> {
     format.frame_bytes()?;
     ffmpeg::check(program)?;
-    if audio.is_some_and(|audio| audio.frames == 0) {
-        return Err("有音訊的影片至少需要一格".into());
-    }
     publish(output, overwrite, |staged| {
-        let child = start(program, Stdio::piped(), staged, format, quality, audio)?;
+        let sound = sound.map(|sound| sound.write_wav(&staged.sound, cancel).map(|()| &*staged.sound)).transpose()?;
+        let child = start(program, Stdio::piped(), &staged.file, format, quality, sound)?;
         finish(child, cancel, Some(feed))
     })
 }
 
-fn publish(output: &Path, overwrite: bool, encode: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+fn publish(output: &Path, overwrite: bool, encode: impl FnOnce(&Staging) -> Result<(), String>) -> Result<(), String> {
     let output = std::path::absolute(output).map_err(|error| error.to_string())?;
     if !overwrite && output.symlink_metadata().is_ok() {
         return Err("輸出檔已存在".into());
     }
     let staging = Staging::beside(&output)?;
-    encode(&staging.file).and_then(|()| deliver(&staging.file, &output, overwrite))
+    encode(&staging).and_then(|()| deliver(&staging.file, &output, overwrite))
 }
 
 fn deliver(staged: &Path, output: &Path, overwrite: bool) -> Result<(), String> {
@@ -139,7 +129,7 @@ fn start(
     output: &Path,
     format: &VideoFormat,
     quality: Quality,
-    audio: Option<Soundtrack>,
+    sound: Option<&Path>,
 ) -> Result<Child, String> {
     let mut file_url = OsString::from("file:");
     file_url.push(output);
@@ -153,21 +143,12 @@ fn start(
         .arg("-framerate")
         .arg(format.fps.to_string())
         .args(["-protocol_whitelist", "pipe", "-i", "pipe:0"]);
-    if let Some(audio) = audio {
-        let seconds = audio.frames as f64 / f64::from(format.fps);
-        let (fade_in, fade_out) = fade_lengths(audio.fade, seconds);
-        let mut filter = format!("apad,atrim=duration={seconds:.9}");
-        if fade_in > 0.0 {
-            filter += &format!(",afade=t=in:st=0:d={fade_in:.3}");
-        }
-        if fade_out > 0.0 {
-            filter += &format!(",afade=t=out:st={:.3}:d={fade_out:.3}", seconds - fade_out);
-        }
+    if let Some(sound) = sound {
         command
-            .args(ffmpeg::media_input(audio.path)?)
+            .args(ffmpeg::media_input(sound)?)
             .args(["-map", "0:v:0", "-map", "1:a:0"])
             // 指定 twoloop：FFmpeg 9.1 的新預設（nmr）遇到某些單聲道內容會無限迴圈。
-            .args(["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k", "-af", &filter]);
+            .args(["-c:a", "aac", "-aac_coder", "twoloop", "-b:a", "192k"]);
     } else {
         command.arg("-an");
     }

@@ -1,4 +1,4 @@
-//! 專案內容怎麼變成輸出工作。桌面版的預覽與輸出、命令列都用這一份，同一個專案才會得到同一支影片。
+//! 專案內容怎麼變成輸出工作。桌面版與命令列都用這一份，同一個專案才會得到同一支影片。
 
 use crate::{
     alignment::Circle,
@@ -6,31 +6,30 @@ use crate::{
     encoders::Encoder,
     export::{Clip, Job},
     overlay,
-    photo::{capture_time, TimeSource},
-    planner::{self, Plan, Schedule},
-    project::{Audio, Photo, Project, Setup},
+    photo::TimeSource,
+    planner::Span,
+    project::{Footage, Project, Setup, Shot},
+    score::{Rhythm, Score},
 };
 use chrono::NaiveDateTime;
 use rayon::prelude::*;
-use std::path::Path;
+use std::path::PathBuf;
 
-/// 一張要輸出的照片。
-pub struct Shot<'a> {
-    pub path: &'a Path,
-    pub name: &'a str,
-    /// None 是還沒有主體圓。
-    pub subject: Option<Circle>,
-    pub taken: Option<(NaiveDateTime, TimeSource)>,
-    /// 停留拍數；0 是跟著「每張幾拍」。
-    pub hold: u32,
-}
+/// 拍攝時間與它的來源。
+pub type Taken = (NaiveDateTime, TimeSource);
 
-/// 要配的音樂片段與它的拍點。
-#[derive(Clone, Copy)]
-pub struct Song<'a> {
-    pub path: &'a Path,
-    pub duration: f64,
-    pub beats: &'a [f64],
+/// 成品裡的一段聲音。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub path: PathBuf,
+    /// 從檔案的第幾秒開始。
+    pub from: f64,
+    /// 從影片的第幾秒開始。
+    pub at: f64,
+    pub length: f64,
+    pub volume: f64,
+    /// 淡入與淡出的秒數。
+    pub fade: (f64, f64),
 }
 
 impl Setup {
@@ -44,8 +43,8 @@ impl Setup {
         }
     }
 
-    /// 疊在畫面上的拍攝日期。只用相機寫進 EXIF 的時間，檔案時間多半不準。
-    pub fn date_text(&self, taken: Option<(NaiveDateTime, TimeSource)>) -> String {
+    /// 疊在畫面上的拍攝日期。只用相機寫進檔案的時間，檔案本身的時間多半不準。
+    pub fn date_text(&self, taken: Option<Taken>) -> String {
         match taken {
             Some((time, TimeSource::Taken)) if self.texts.date.on => {
                 overlay::format_time(&self.texts.date_format, time)
@@ -53,172 +52,201 @@ impl Setup {
             _ => String::new(),
         }
     }
-
-    /// 排出每張照片的時間；holds 是各張的停留拍數。
-    pub fn schedule(&self, song: Song, holds: &[u32]) -> Result<Plan, String> {
-        let schedule = Schedule {
-            duration: song.duration,
-            photos: holds.len(),
-            beats_per_photo: self.beats_per_photo,
-            holds,
-            fill_audio: self.fill_audio,
-        };
-        if self.uniform {
-            planner::uniform(&schedule, None, Some(self.step), 0.0)
-        } else {
-            planner::align_to_beats(&schedule, song.beats, self.offset as isize, self.fit)
-        }
-        .map_err(str::to_owned)
-    }
-
-    /// 節拍效果要踩的拍點。固定節奏時從切點推，才會和換照片的時刻一致。
-    pub fn effect_beats(&self, beats: &[f64], total: f64) -> Vec<f64> {
-        if !self.uniform {
-            return beats.to_vec();
-        }
-        let step = self.step / f64::from(self.beats_per_photo.max(1));
-        (0..=(total / step) as u32).map(|index| f64::from(index) * step).collect()
-    }
-
-    /// 組成輸出工作。shots 不含標了「不輸出」的照片；拍點不夠時，排不進去的照片不會出現。
-    pub fn job(&self, shots: &[Shot], song: Option<Song>, fast: bool) -> Result<Job, String> {
-        if shots.is_empty() {
-            return Err("沒有要輸出的照片".into());
-        }
-        let missing: Vec<&str> = shots.iter().filter(|shot| shot.subject.is_none()).map(|shot| shot.name).collect();
-        if !missing.is_empty() {
-            return Err(format!("這些照片還沒有主體圓：\n{}", missing[..missing.len().min(10)].join("\n")));
-        }
-        let song = song.ok_or("請先匯入音樂")?;
-        let holds: Vec<u32> = shots.iter().map(|shot| shot.hold).collect();
-        let Plan { spans, notice } = self.schedule(song, &holds)?;
-        let total = spans.last().map_or(0.0, |span| span.end);
-        let clips = shots
-            .iter()
-            .zip(&spans)
-            .filter_map(|(shot, _)| {
-                Some(Clip {
-                    path: shot.path.into(),
-                    subject: shot.subject?,
-                    date: self.date_text(shot.taken),
-                })
-            })
-            .collect();
-        Ok(Job {
-            clips,
-            canvas: self.canvas,
-            target: Some(self.target_pixels()),
-            fill: self.fill,
-            fps: self.fps,
-            quality: Quality {
-                encoder: Encoder::X264,
-                crf: self.crf,
-                fast,
-            },
-            audio: Some(song.path.into()),
-            fade: if self.fade_on { self.fade } else { (0.0, 0.0) },
-            effects: self.effects,
-            beats: self.effect_beats(song.beats, total),
-            texts: self.texts.clone(),
-            spans,
-            notice,
-        })
-    }
 }
 
 impl Project {
-    /// 不經過介面，直接由專案檔的內容組成輸出工作。
-    pub fn job(&self, fast: bool) -> Result<Job, String> {
-        let active: Vec<&Photo> = self.photos.iter().filter(|photo| !photo.skip).collect();
-        let shots: Vec<Shot> = active
-            .into_par_iter()
-            .map(|photo| Shot {
-                path: &photo.path,
-                name: &photo.name,
-                subject: photo.found.map(|found| found.circle),
-                // 讀拍攝時間要打開整個檔案，用不到就不讀。
-                taken: self.setup.texts.date.on.then(|| capture_time(&photo.path).ok()).flatten(),
-                hold: photo.hold,
+    /// 主畫面上要輸出的片段，依照順序。
+    pub fn active(&self) -> Vec<&Shot> {
+        self.shots.iter().filter(|shot| !shot.skip).collect()
+    }
+
+    pub fn score(&self) -> Result<Score, String> {
+        self.setup.arrange(&self.active(), Rhythm::new(&self.sounds).as_ref())
+    }
+
+    /// 成品前 total 秒裡的聲音：音樂軌，加上打開原聲的影片。spans 是主畫面的時間。
+    pub fn parts(&self, spans: &[Span], total: f64) -> Vec<Part> {
+        let own = |path: &PathBuf, footage: Option<Footage>, at: f64, length: f64| {
+            let footage = footage?;
+            Some(Part {
+                path: path.clone(),
+                from: footage.start,
+                at,
+                length: length.min(footage.rest()),
+                volume: footage.volume,
+                fade: (0.0, 0.0),
             })
-            .collect();
-        let song = match &self.audio {
-            None => None,
-            Some(Audio { analysis: None, .. }) => {
-                return Err("專案裡沒有存到拍點，請先開啟專案分析拍點，再存檔一次".into());
-            }
-            Some(Audio { path, analysis: Some(analysis), .. }) => Some(Song {
-                path,
-                duration: analysis.duration,
-                beats: &analysis.beats,
-            }),
         };
-        self.setup.job(&shots, song, fast)
+        let music = self.sounds.iter().filter(|sound| !sound.mute).map(|sound| Part {
+            path: sound.path.clone(),
+            from: sound.range.0,
+            at: sound.at,
+            length: sound.seconds(),
+            volume: sound.volume,
+            fade: sound.fade,
+        });
+        let shots = self.active().into_iter().zip(spans);
+        let shots = shots.filter_map(|(shot, span)| own(&shot.path, shot.footage, span.start, span.end - span.start));
+        let layers = self.layers.iter().filter_map(|layer| own(&layer.path, layer.footage, layer.at, layer.length));
+        music.chain(shots).chain(layers).filter(|part| part.volume > 0.0 && part.length > 0.0 && part.at < total).collect()
+    }
+
+    /// 輸出工作。taken 查出拍攝時間，要顯示日期才會用到。音樂不夠長時，排不進去的片段不會出現。
+    pub fn job(&self, fast: bool, taken: &(dyn Fn(&Shot) -> Option<Taken> + Sync)) -> Result<Job, String> {
+        let setup = &self.setup;
+        let shots = self.active();
+        if shots.is_empty() {
+            return Err("主畫面還沒有要輸出的照片或影片".into());
+        }
+        let missing: Vec<&str> =
+            shots.iter().filter(|shot| !shot.whole && shot.found.is_none()).map(|shot| &*shot.name).collect();
+        if !missing.is_empty() {
+            return Err(format!("這些照片還沒有主體圓：\n{}", missing[..missing.len().min(10)].join("\n")));
+        }
+        if self.sounds.iter().any(|sound| sound.seconds() <= 0.0 || (sound.leads && sound.pulse.is_none())) {
+            return Err("專案裡沒有存到拍點，請先開啟專案，等拍點分析完再存檔一次".into());
+        }
+        let score = self.score()?;
+        let used = &shots[..score.spans.len()];
+        let clips = used.par_iter().map(|shot| Clip {
+            path: shot.path.clone(),
+            subject: shot.found.map(|found| found.circle).filter(|_| !shot.whole),
+            // 讀拍攝時間要打開整個檔案，用不到就不讀。
+            date: if setup.texts.date.on { setup.date_text(taken(shot)) } else { String::new() },
+            footage: shot.footage,
+        });
+        let mut layers: Vec<_> = self.layers.iter().collect();
+        layers.sort_by_key(|layer| layer.track);
+        Ok(Job {
+            clips: clips.collect(),
+            layers: layers.into_iter().cloned().collect(),
+            canvas: setup.canvas,
+            target: Some(setup.target_pixels()),
+            fill: setup.fill,
+            fps: setup.fps,
+            quality: Quality {
+                encoder: Encoder::X264,
+                crf: setup.crf,
+                fast,
+            },
+            parts: self.parts(&score.spans, score.total()),
+            fade: if setup.fade_on { setup.fade } else { (0.0, 0.0) },
+            effects: setup.effects,
+            beats: score.beats,
+            texts: setup.texts.clone(),
+            spans: score.spans,
+            notice: score.notice,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{audio::Analysis, planner::Span};
-    use std::path::PathBuf;
+    use crate::{
+        detect::{Found, Method},
+        project::{Layer, Pulse, Sound},
+    };
+    use std::sync::Arc;
 
-    fn project(photos: usize) -> Project {
-        let photo = |index: usize| Photo {
-            found: Some(crate::detect::Found {
+    fn project(shots: usize) -> Project {
+        let shot = |index: usize| Shot {
+            found: Some(Found {
                 circle: Circle { x: 50.0, y: 40.0, radius: 20.0 },
-                method: crate::detect::Method::Clicked,
+                method: Method::Clicked,
                 confidence: 1.0,
             }),
-            ..Photo::new(PathBuf::from(format!("{index}.png")))
+            ..Shot::new(format!("{index}.png").into())
         };
+        let beats = (0..8).map(|beat| f64::from(beat) * 0.5).collect();
         Project {
-            photos: (0..photos).map(photo).collect(),
-            audio: Some(Audio {
-                path: "a.wav".into(),
-                source: None,
-                title: String::new(),
-                range: None,
-                bpm_hint: 0.0,
-                analysis: Some(Analysis {
-                    bpm: 120.0,
-                    duration: 4.0,
-                    beats: (0..8).map(|beat| f64::from(beat) * 0.5).collect(),
-                }),
-            }),
+            shots: (0..shots).map(shot).collect(),
+            sounds: vec![Sound {
+                pulse: Some(Pulse { bpm: 120.0, beats: Arc::new(beats), covers: (0.0, 4.0) }),
+                ..Sound::new("歌".into(), "a.wav".into(), (0.0, 4.0))
+            }],
             ..Project::default()
         }
+    }
+
+    fn job(project: &Project) -> Result<Job, String> {
+        project.job(true, &|_| None)
     }
 
     #[test]
     fn leaves_out_skipped_photos_and_follows_the_beat() {
         let mut project = project(4);
         project.setup.fit = false;
-        project.photos[1].skip = true;
-        project.photos[2].hold = 3;
-        let job = project.job(true).unwrap();
-        let paths: Vec<_> = job.clips.iter().map(|clip| clip.path.to_str().unwrap()).collect();
+        project.shots[1].skip = true;
+        project.shots[2].hold = 3;
+        let made = job(&project).unwrap();
+        let paths: Vec<_> = made.clips.iter().map(|clip| clip.path.to_str().unwrap()).collect();
         assert_eq!(paths, ["0.png", "2.png", "3.png"]);
-        let ends: Vec<f64> = job.spans.iter().map(|span: &Span| span.end).collect();
+        let ends: Vec<f64> = made.spans.iter().map(|span| span.end).collect();
         assert_eq!(ends, [1.0, 2.5, 3.5]);
-        assert!(job.quality.fast && job.fade == (0.0, 0.0) && job.beats.len() == 8);
-        assert_eq!(job.target.unwrap(), Circle { x: 540.0, y: 960.0, radius: 432.0 });
+        assert!(made.quality.fast && made.fade == (0.0, 0.0) && made.beats.len() == 8);
+        assert_eq!(made.target.unwrap(), Circle { x: 540.0, y: 960.0, radius: 432.0 });
         // 固定節奏的效果跟著切點，不跟著偵測到的拍點。
         (project.setup.uniform, project.setup.step) = (true, 0.8);
-        assert_eq!(project.job(false).unwrap().beats[..3], [0.0, 0.4, 0.8]);
+        assert_eq!(job(&project).unwrap().beats[..3], [0.0, 0.4, 0.8]);
     }
 
     #[test]
     fn explains_what_is_missing() {
-        let fails = |project: &Project| project.job(false).map(|_| ()).unwrap_err();
+        let fails = |project: &Project| job(project).map(|_| ()).unwrap_err();
         let mut broken = project(2);
-        broken.photos[1].found = None;
+        broken.shots[1].found = None;
         assert!(fails(&broken).contains("主體圓：\n1.png"));
-        broken.photos.iter_mut().for_each(|photo| photo.skip = true);
-        assert!(fails(&broken).contains("沒有要輸出的照片"));
+        // 不對齊主體的那張不需要圓。
+        broken.shots[1].whole = true;
+        assert!(job(&broken).unwrap().clips[1].subject.is_none());
+        broken.shots.iter_mut().for_each(|shot| shot.skip = true);
+        assert!(fails(&broken).contains("還沒有要輸出的"));
         let mut silent = project(2);
-        silent.audio.as_mut().unwrap().analysis = None;
+        silent.sounds[0].pulse = None;
         assert!(fails(&silent).contains("拍點"));
-        silent.audio = None;
-        assert!(fails(&silent).contains("音樂"));
+        // 沒有音樂也能輸出，每張停固定的秒數。
+        silent.sounds.clear();
+        silent.setup.step = 1.5;
+        let made = job(&silent).unwrap();
+        assert!(made.parts.is_empty() && made.spans[1].end == 3.0);
+    }
+
+    #[test]
+    fn uses_every_sound_that_can_be_heard() {
+        let mut project = project(2);
+        project.setup.fit = false;
+        let footage = |volume| Some(Footage { start: 1.0, length: 1.6, volume });
+        project.shots[1].footage = footage(0.5);
+        project.shots[1].hold = 1;
+        let layer = |volume, at, track| Layer {
+            path: "b.mp4".into(),
+            name: "b.mp4".into(),
+            footage: footage(volume),
+            track,
+            at,
+            length: 5.0,
+            x: 0.5,
+            y: 0.5,
+            width: 0.5,
+        };
+        // 靜音的與影片結束之後才開始的都不算。
+        project.layers = vec![layer(1.0, 0.25, 1), layer(0.0, 0.25, 0), layer(1.0, 1.5, 0)];
+        let mut second = Sound::new("音效".into(), "b.wav".into(), (2.0, 3.0));
+        (second.at, second.volume, second.fade, second.leads) = (1.0, 0.25, (0.1, 0.2), false);
+        project.sounds.push(second);
+        let made = job(&project).unwrap();
+        let part = |path: &str, from, at, length, volume, fade| Part { path: path.into(), from, at, length, volume, fade };
+        let none = (0.0, 0.0);
+        let expected = [
+            part("a.wav", 0.0, 0.0, 4.0, 1.0, none),
+            part("b.wav", 2.0, 1.0, 1.0, 0.25, (0.1, 0.2)),
+            part("1.png", 1.0, 1.0, 0.5, 0.5, none),
+            part("b.mp4", 1.0, 0.25, 0.6, 1.0, none),
+        ];
+        let rounded = |part: &Part| Part { length: (part.length * 1e6).round() / 1e6, ..part.clone() };
+        assert_eq!(made.parts.iter().map(rounded).collect::<Vec<_>>(), expected);
+        // 軌道數字大的疊在上面，所以排在後面。
+        assert_eq!(made.layers.iter().map(|layer| layer.track).collect::<Vec<_>>(), [0, 0, 1]);
     }
 }

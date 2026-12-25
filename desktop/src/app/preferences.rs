@@ -1,6 +1,6 @@
 //! 「設定」視窗：和這台電腦有關、不寫進專案檔的選項。
 
-use super::{open_with_system, section, App};
+use super::{file_dialog, open_with_system, section, App};
 use crate::settings::DEFAULT_NAME;
 use eframe::egui::{self, Button, RichText, TextStyle, Ui};
 use mirrorbeat::encoders::Report;
@@ -16,13 +16,13 @@ impl App {
     }
 
     pub(super) fn pick_ffmpeg(&mut self, frame: &eframe::Frame) {
-        let file = rfd::FileDialog::new().set_parent(frame).add_filter("ffmpeg", &["exe"]).pick_file();
+        let file = file_dialog(frame).add_filter("ffmpeg", &["exe"]).pick_file();
         if let Some(file) = file {
             self.say(format!("FFmpeg：{}", file.display()));
             self.settings.ffmpeg = Some(file.clone());
             self.save_settings();
             self.ffmpeg = Some(file);
-            self.sound = None;
+            self.studio.clear();
             self.encoders = None;
             self.find_encoders();
         }

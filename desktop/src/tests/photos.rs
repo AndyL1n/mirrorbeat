@@ -35,21 +35,28 @@ fn fill(window: &mut Window, folder: &Path, count: usize) {
     wait(window, "照片", |app| !app.is_busy());
     for item in &mut window.state_mut().document_mut().items {
         let circle = Circle { x: 120.0, y: 90.0, radius: 60.0 };
-        item.found = Some(Found { circle, method: Method::Manual, confidence: 1.0 });
+        item.shot.found = Some(Found { circle, method: Method::Manual, confidence: 1.0 });
     }
     settle(window);
     assert_eq!(order(window), (0..count).collect::<Vec<_>>());
 }
 
+/// 高一點的視窗，清單一次看得到好幾張。
+fn tall(folder: &Folder) -> Window {
+    let mut window = window(folder);
+    window.set_size(vec2(1440.0, 1400.0));
+    window
+}
+
 /// 每張照片原本的編號，依目前的順序。
 fn order(window: &Window) -> Vec<usize> {
     let items = &window.state().document().items;
-    items.iter().map(|item| item.photo.name[7..10].parse().unwrap()).collect()
+    items.iter().map(|item| item.media.name[7..10].parse().unwrap()).collect()
 }
 
 /// 清單上第幾張的位置；沒有畫出來就是 None。
 fn seen(window: &Window, place: usize) -> Option<Rect> {
-    let name = &window.state().document().items[place].photo.name;
+    let name = &window.state().document().items[place].media.name;
     window.query_by_label(&format!("{}. {name}", place + 1)).map(|node| node.rect())
 }
 
@@ -72,7 +79,7 @@ fn cell(window: &Window, place: usize) -> Rect {
 #[test]
 fn photos_can_be_dragged_in_every_view() {
     let folder = Folder::new("drag");
-    let mut window = window(&folder);
+    let mut window = tall(&folder);
     fill(&mut window, &folder.0, 6);
     let original = order(&window);
     for (key, code) in VIEWS {
@@ -93,7 +100,7 @@ fn photos_can_be_dragged_in_every_view() {
             expected.insert(place, moved);
             assert_eq!(order(&window), expected, "{code}：第 {from} 張拖到第 {to} 張");
             assert_eq!(window.state().chosen(), (place, vec![place]), "拖過去的照片仍然是選取的");
-            assert_eq!(window.state().undo_name(), Some("調整照片順序"));
+            assert_eq!(window.state().undo_name(), Some("調整順序"));
             press(&mut window, Key::Z);
             assert_eq!(order(&window), original);
         }
@@ -103,7 +110,7 @@ fn photos_can_be_dragged_in_every_view() {
 #[test]
 fn several_photos_move_together() {
     let folder = Folder::new("move");
-    let mut window = window(&folder);
+    let mut window = tall(&folder);
     fill(&mut window, &folder.0, 40);
     let original = order(&window);
     press(&mut window, Key::Num2);
@@ -148,7 +155,7 @@ fn several_photos_move_together() {
     // 拖到下緣停住，清單會自己往下捲，放得到原本看不到的位置。
     assert!(seen(&window, 30).is_none());
     let from = cell(&window, 0).center();
-    let edge = pos2(from.x, window.get_by_label("選取的照片").rect().top() - 12.0);
+    let edge = pos2(from.x, window.get_by_label("加入照片與影片…").rect().top() - 12.0);
     window.drag_at(from);
     window.hover_at(edge);
     for _ in 0..400 {
@@ -232,14 +239,14 @@ fn keys_and_clicks_choose_photos() {
 #[test]
 fn doubtful_photos_are_checked_one_by_one() {
     let folder = Folder::new("review");
-    let mut window = window(&folder);
+    let mut window = tall(&folder);
     fill(&mut window, &folder.0, 12);
     {
         let items = &mut window.state_mut().document_mut().items;
-        items[4].found.as_mut().unwrap().confidence = 0.2;
-        items[7].found = None;
-        items[9].found.as_mut().unwrap().confidence = 0.3;
-        items[9].skip = true; // 不輸出的不必檢查。
+        items[4].shot.found.as_mut().unwrap().confidence = 0.2;
+        items[7].shot.found = None;
+        items[9].shot.found.as_mut().unwrap().confidence = 0.3;
+        items[9].shot.skip = true; // 不輸出的不必檢查。
     }
     settle(&mut window);
     window.get_by_label("⚠ 需檢查 2 張").click();
@@ -262,10 +269,10 @@ fn doubtful_photos_are_checked_one_by_one() {
     assert_eq!(window.state().chosen().0, 7);
     window.key_press(Key::F4);
     window.run_steps(3);
-    assert!(window.state().document().items[7].found.is_none());
-    assert_eq!(window.state().document().items[4].found.unwrap().confidence, 1.0);
-    let found = window.state().document().items[4].found;
-    window.state_mut().document_mut().items[7].found = found;
+    assert!(window.state().document().items[7].shot.found.is_none());
+    assert_eq!(window.state().document().items[4].shot.found.unwrap().confidence, 1.0);
+    let found = window.state().document().items[4].shot.found;
+    window.state_mut().document_mut().items[7].shot.found = found;
     settle(&mut window);
     assert!(shown(&window).len() > 3, "都看完就恢復成整份清單");
 }
@@ -277,7 +284,7 @@ fn panels_collapse_and_keep_their_size() {
     fill(&mut window, &folder.0, 4);
     let stored = || Settings::in_folder(&folder.0);
     let grip = |window: &Window, name: &str| window.get_by_label(name).rect().center();
-    let top = |window: &Window| window.get_by_label("預覽的高度").rect().top();
+    let top = |window: &Window| window.get_by_label("時間軸的高度").rect().center().y;
 
     // 素材庫拖寬拖窄，收起再展開還是一樣寬，也存進設定。
     let from = grip(&window, "素材庫的寬度");
@@ -288,43 +295,46 @@ fn panels_collapse_and_keep_their_size() {
     let split = grip(&window, "兩個預覽的分隔").x;
     press(&mut window, Key::B);
     settle(&mut window);
-    assert!(window.query_by_label("加入照片…").is_none() && !stored().library_open);
-    assert!(grip(&window, "兩個預覽的分隔").x < split - 50.0, "空出來的寬度要給預覽");
+    assert!(window.query_by_label("加入照片與影片…").is_none() && !stored().library_open);
     shot(&mut window, "collapsed");
-    window.get_by_label("»").click();
+    press(&mut window, Key::I);
+    settle(&mut window);
+    assert!(!stored().inspector_open && window.query_by_label("屬性面板的寬度").is_none());
+    assert!(grip(&window, "兩個預覽的分隔").x > split + 100.0, "空出來的寬度要給預覽");
+    shot(&mut window, "collapsed-both");
+    press(&mut window, Key::I);
+    settle(&mut window);
+    window.get_by_label("展開素材庫").click();
     settle(&mut window);
     assert!(stored().library_open && grip(&window, "素材庫的寬度").x == width);
-    window.get_by_label("«").click();
+    window.get_by_label("收起素材庫").click();
     settle(&mut window);
     assert!(!stored().library_open);
     press(&mut window, Key::B);
     settle(&mut window);
 
-    // 預覽拉低拉高，設定區捲動時不動；雙擊恢復自動。
+    // 時間軸拉高，預覽就變矮；屬性面板也能拖寬。
     let automatic = top(&window);
-    let from = grip(&window, "預覽的高度");
-    drag(&mut window, from, from - vec2(0.0, 110.0));
-    let low = top(&window);
-    assert!((low - automatic + 110.0).abs() < 2.0, "{automatic} → {low}");
-    assert!(stored().preview_height > 0.0);
-    let title = window.get_by_label("音樂").rect().top();
-    wheel(&mut window, from + vec2(0.0, 60.0), -3.0);
-    assert!(window.get_by_label("音樂").rect().top() < title - 20.0, "設定區會捲動");
-    assert_eq!(top(&window), low, "預覽釘在上面");
-    let from = grip(&window, "預覽的高度");
-    drag(&mut window, from, from + vec2(0.0, 900.0));
+    let from = grip(&window, "時間軸的高度");
+    drag(&mut window, from, from - vec2(0.0, 80.0));
     let high = top(&window);
-    assert!(high > automatic);
+    assert!((high - automatic + 80.0).abs() < 2.0, "{automatic} → {high}");
+    assert!((stored().timeline_height - 330.0 - 80.0).abs() < 2.0);
+    let from = grip(&window, "屬性面板的寬度");
+    drag(&mut window, from, from - vec2(60.0, 0.0));
+    let inspector = grip(&window, "屬性面板的寬度").x;
+    assert!((inspector - from.x + 60.0).abs() < 2.0, "{from} → {inspector}");
     shot(&mut window, "tallest");
 
     // 視窗縮小時暫時讓出空間，放大就恢復。
-    window.set_size(vec2(900.0, 560.0));
+    window.set_size(vec2(960.0, 600.0));
     settle(&mut window);
-    assert!(top(&window) < high && grip(&window, "素材庫的寬度").x <= 900.0 - 460.0);
+    let (left, right) = (grip(&window, "素材庫的寬度").x, grip(&window, "屬性面板的寬度").x);
+    assert!(right - left >= 270.0 && top(&window) >= 200.0, "{left} {right}");
     shot(&mut window, "small");
-    window.set_size(vec2(1280.0, 860.0));
+    window.set_size(vec2(1440.0, 900.0));
     settle(&mut window);
-    assert_eq!((top(&window), grip(&window, "素材庫的寬度").x), (high, width));
+    assert_eq!((top(&window), grip(&window, "素材庫的寬度").x, grip(&window, "屬性面板的寬度").x), (high, width, inspector));
 
     // 下次開啟還是一樣。
     drop(window);
@@ -332,20 +342,13 @@ fn panels_collapse_and_keep_their_size() {
     settle(&mut window);
     window.get_by_label("捨棄").click(); // 上一個視窗沒有正常關閉，會先問要不要還原。
     settle(&mut window);
-    assert_eq!(grip(&window, "素材庫的寬度").x, width);
-    assert!(stored().preview_height > 0.0);
-    let from = grip(&window, "預覽的高度");
-    window.get_by_label("預覽的高度").click();
-    window.get_by_label("預覽的高度").click();
-    settle(&mut window);
-    assert_eq!(stored().preview_height, 0.0);
-    assert!(top(&window) < from.y);
+    assert_eq!((top(&window), grip(&window, "素材庫的寬度").x, grip(&window, "屬性面板的寬度").x), (high, width, inspector));
 }
 
 #[test]
 fn menus_share_the_same_actions() {
     let folder = Folder::new("menus");
-    let mut window = window(&folder);
+    let mut window = tall(&folder);
     fill(&mut window, &folder.0, 5);
     let choose = |window: &mut Window, menu: &str, item: &str| {
         window.get_by_label(menu).click();
@@ -359,16 +362,16 @@ fn menus_share_the_same_actions() {
     choose(&mut window, "檢視", "顯示素材庫");
     assert!(!window.state().settings().library_open);
     choose(&mut window, "檢視", "顯示素材庫");
-    choose(&mut window, "編輯", "選取全部照片");
+    choose(&mut window, "編輯", "選取主畫面全部片段");
     assert_eq!(window.state().chosen().1.len(), 5);
     window.get_by_label("2. 照片 001.png").click();
     window.run_steps(3);
-    choose(&mut window, "編輯", "移除選取的照片");
+    choose(&mut window, "編輯", "移除選取的片段");
     assert_eq!(order(&window), [0, 2, 3, 4]);
     settle(&mut window);
-    choose(&mut window, "編輯", "復原：移除照片");
+    choose(&mut window, "編輯", "復原：移除片段");
     assert_eq!((order(&window), window.state().chosen().0), ((0..5).collect(), 1));
-    choose(&mut window, "編輯", "重做：移除照片");
+    choose(&mut window, "編輯", "重做：移除片段");
     assert_eq!(order(&window), [0, 2, 3, 4]);
 
     // 右鍵：沒選到的先選起來，選了好幾張就一起處理。
@@ -379,21 +382,21 @@ fn menus_share_the_same_actions() {
     };
     right(&mut window, "3. 照片 003.png");
     assert_eq!(window.state().chosen(), (2, vec![2]));
-    window.get_all_by_label("不輸出").last().unwrap().click(); // 面板下方也有一個，選單的在後面。
+    window.get_all_by_label("不輸出").last().unwrap().click(); // 屬性面板也有一個，選單的在後面。
     window.run_steps(3);
-    assert!(window.state().document().items[2].skip);
+    assert!(window.state().document().items[2].shot.skip);
     window.get_by_label("4. 照片 004.png").click_modifiers(Modifiers::COMMAND);
     window.run_steps(3);
     right(&mut window, "3. 照片 003.png");
     assert_eq!(window.state().chosen(), (2, vec![2, 3]));
-    window.get_by_label_contains("移除這 2 張").click();
+    window.get_by_label_contains("移除這 2 個").click();
     window.run_steps(3);
     assert_eq!(order(&window), [0, 2]);
 
     // 重新偵測會換成新的結果，也可以復原。
-    let method = |window: &Window| window.state().document().items[0].found.unwrap().method;
+    let method = |window: &Window| window.state().document().items[0].shot.found.unwrap().method;
     right(&mut window, "1. 照片 000.png");
-    window.get_all_by_label("重新偵測這張").last().unwrap().click();
+    window.get_by_label("重新偵測這個").click();
     wait(&mut window, "偵測", |app| !app.is_busy());
     settle(&mut window);
     assert_ne!(method(&window), Method::Manual);
@@ -422,6 +425,8 @@ fn undo_works_while_typing_in_a_field() {
     let folder = Folder::new("typing");
     let mut window = window(&folder);
     fill(&mut window, &folder.0, 2);
+    window.get_by_role_and_label(Role::Tab, "音樂").click();
+    window.run_steps(2);
     window.get_by_role_and_label(Role::SpinButton, "每張幾拍").click();
     window.run_steps(3);
     window.key_press_modifiers(Modifiers::COMMAND, Key::A);
@@ -453,7 +458,7 @@ fn hundreds_of_photos_stay_smooth() {
         window.key_press(Key::End);
         settle(&mut window);
         let shown = (0..400).filter(|&place| seen(&window, place).is_some()).count();
-        assert!((3..80).contains(&shown), "{code} 只畫看得到的：{shown}");
+        assert!((2..80).contains(&shown), "{code} 只畫看得到的：{shown}");
         shot(&mut window, &format!("many-{code}"));
         let started = Instant::now();
         for _ in 0..60 {
@@ -471,7 +476,7 @@ fn subjects_are_edited_on_the_previews() {
     let folder = Folder::new("previews");
     let mut window = window(&folder);
     fill(&mut window, &folder.0, 2);
-    let circle = |window: &Window| window.state().document().items[0].found.unwrap().circle;
+    let circle = |window: &Window| window.state().document().items[0].shot.found.unwrap().circle;
     let target = |window: &Window| window.state().document().setup.target;
 
     // 原圖：主體在照片正中央，也就是左邊預覽的中央。
@@ -512,7 +517,7 @@ fn subjects_are_edited_on_the_previews() {
     shot(&mut window, "picking");
     window.drag_at(source);
     window.drop_at(source);
-    wait(&mut window, "點選定位", |app| app.document().items[0].found.unwrap().method != Method::Manual);
+    wait(&mut window, "點選定位", |app| app.document().items[0].shot.found.unwrap().method != Method::Manual);
     assert!((circle(&window).x - 120.0).abs() < 6.0, "{:?}", circle(&window));
     settle(&mut window);
     press(&mut window, Key::Z);
@@ -523,20 +528,20 @@ fn subjects_are_edited_on_the_previews() {
 fn escape_cancels_work_and_closes_messages() {
     let folder = Folder::new("escape");
     let mut window = window(&folder);
+    press(&mut window, Key::E);
+    assert!(window.query_by_label("知道了").is_some(), "還沒有照片，不能輸出");
+    window.key_press(Key::Escape);
+    window.run_steps(3);
+    assert!(window.query_by_label("知道了").is_none());
+
     fill(&mut window, &folder.0, 60);
-    let before = window.state().document().to_project().photos;
+    let before = window.state().document().to_project().shots;
     window.get_by_label("全部重新偵測").click();
     window.run_steps(2);
     assert!(window.state().is_busy());
     window.key_press(Key::Escape);
     wait(&mut window, "取消", |app| !app.is_busy());
-    assert!(window.state().document().to_project().photos == before, "取消就不留下半套結果");
-
-    press(&mut window, Key::E);
-    assert!(window.query_by_label("知道了").is_some(), "還沒有音樂，不能輸出");
-    window.key_press(Key::Escape);
-    window.run_steps(3);
-    assert!(window.query_by_label("知道了").is_none());
+    assert!(window.state().document().to_project().shots == before, "取消就不留下半套結果");
 }
 
 #[test]
@@ -544,15 +549,22 @@ fn text_positions_can_be_typed() {
     let folder = Folder::new("texts");
     let mut window = window(&folder);
     fill(&mut window, &folder.0, 2);
-    {
-        let texts = &mut window.state_mut().document_mut().setup.texts;
-        (texts.title.on, texts.date.on) = (true, true);
-        texts.title_text = "標題".into();
-    }
-    window.set_size(vec2(1280.0, 1500.0));
+    window.state_mut().document_mut().setup.texts.date.on = true;
     settle(&mut window);
+
+    // 用快捷鍵加入標題：游標直接在文字欄位裡，打的字不會是那個快捷鍵。
+    let empty = window.state().spot("新的子畫面", 0.5);
+    drag(&mut window, empty, empty);
+    window.key_press(Key::T);
+    window.event(Event::Text("t".into()));
+    window.run_steps(3);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.event(Event::Text("第一行".into()));
+    settle(&mut window);
+    let titles = |window: &Window| window.state().document().setup.texts.titles.clone();
+    assert_eq!(titles(&window)[0].text, "第一行");
     shot(&mut window, "texts");
-    assert!(window.query_by_label_contains("有 2 張沒有相機寫入的拍攝時間").is_some());
+    assert!(window.query_by_label_contains("有 2 段沒有相機寫入的拍攝時間").is_some());
     for (name, text) in [("X", "25"), ("顯示", "7.5 秒")] {
         let at = window.get_all_by_role_and_label(Role::SpinButton, name).next().unwrap().rect().center();
         window.hover_at(at);
@@ -565,6 +577,6 @@ fn text_positions_can_be_typed() {
         window.key_press(Key::Enter);
         settle(&mut window);
     }
-    let texts = &window.state().document().setup.texts;
-    assert_eq!((texts.title.x, texts.title.y, texts.title_seconds), (0.25, 0.16, 7.5));
+    let title = titles(&window).remove(0);
+    assert_eq!((title.style.x, title.style.y, title.seconds), (0.25, 0.16, 7.5));
 }

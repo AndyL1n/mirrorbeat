@@ -1,19 +1,19 @@
-//! 音樂素材庫的介面：歌曲在上層，剪好的片段在下層，可以試聽、使用、編輯、改名與刪除。
+//! 音樂素材庫的介面：歌曲在上層，剪好的片段在下層，可以試聽、拖到時間軸、編輯、改名與刪除。
 
-use super::{open_with_system, App};
+use super::{file_dialog, open_with_system, timeline::Dragged, App};
 use crate::{
-    model::Music,
+    model::Song,
     player::Player,
-    tasks::{self, Cut, Editing, Message, Outbox, Sound, Source},
+    tasks::{self, Cut, Editing, Message, Outbox, Source, Stereo},
+    theme,
     trim::{clock, Trim},
 };
 use eframe::egui::{
-    self, pos2, text::CCursorRange, vec2, Align, Align2, Color32, FontId, Key, Modifiers, Rect, RichText, Role, Sense,
-    TextWrapMode, Ui, WidgetInfo, WidgetText,
+    self, pos2, text::CCursorRange, vec2, Align, Align2, DragAndDrop, FontId, Key, Modifiers, Order, PointerButton,
+    Pos2, Rect, RichText, Role, Sense, TextWrapMode, Ui, WidgetInfo, WidgetText,
 };
 use mirrorbeat::{
-    audio::{self, Analysis},
-    files,
+    audio, files,
     library::{Clip, Library, Track},
 };
 use std::{
@@ -27,8 +27,6 @@ use std::{
     time::Duration,
 };
 
-/// 專案正在使用的片段；深淺色介面都看得清楚。
-const ACCENT: Color32 = Color32::from_rgb(0, 165, 186);
 const ROW: f32 = 26.0;
 
 /// 素材庫裡的一首歌，或它底下的一個片段。
@@ -48,18 +46,26 @@ pub enum Event {
     Added(usize, Option<String>, Vec<String>),
     /// 一段存好了，專案的音樂不變。
     Stored(String, Clip),
-    /// 專案的音樂（以片段檔辨認）收進來了。
-    Kept(Arc<PathBuf>, String, String),
+    /// 時間軸上的這些音樂收進來了。
+    Kept(Vec<Kept>),
     /// 要刪除的歌裡專案還在用的原始音源，已經另外複製一份：原本的位置 → 新的位置。
     Moved(HashMap<PathBuf, PathBuf>),
     /// 音樂可以用，但沒有存進素材庫。
     NotStored(String),
     /// 試聽的聲音，以取消旗標辨認是哪一次。
-    Sound(Arc<AtomicBool>, Result<Sound, String>),
+    Sound(Arc<AtomicBool>, Result<Stereo, String>),
+}
+
+/// 時間軸上的一段音樂，在素材庫裡對應哪一首的哪個片段。
+pub struct Kept {
+    song: u64,
+    range: (f64, f64),
+    place: (String, String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
+    Add,
     Use,
     Listen,
     NewClip,
@@ -69,13 +75,16 @@ enum Act {
     OpenFolder,
 }
 
-const BUTTONS: [(Act, &str, &str); 6] = [
-    (Act::Use, "使用這段", "把選取的片段用在目前的專案（也可以雙擊片段）"),
+/// 前三個直接放在清單下面，其他的收在「更多」與右鍵選單。
+const BUTTONS: [(Act, &str, &str); 8] = [
+    (Act::Add, "加到時間軸", "從播放位置開始放上音樂軌；也可以直接拖到時間軸"),
+    (Act::Use, "使用這段", "把主要的音樂換成選取的片段（也可以雙擊片段）"),
     (Act::Listen, "▶ 試聽", "試聽選取的歌曲或片段（空白鍵）"),
     (Act::NewClip, "新增片段…", "從這首歌再剪一個片段（也可以雙擊歌名）"),
     (Act::EditClip, "編輯片段…", "調整這個片段的起訖點或名稱，也可以另存一份"),
     (Act::Rename, "重新命名", "修改曲名或片段名稱（F2）"),
     (Act::Remove, "刪除…", "從素材庫刪除（Delete）"),
+    (Act::OpenFolder, "開啟檔案所在資料夾", "整首音樂存放的地方"),
 ];
 
 struct Renaming {
@@ -112,8 +121,6 @@ pub(super) struct Shelf {
     /// 視窗上一格是不是在前景。
     focused: bool,
     area: Option<Rect>,
-    /// 最後一次點在素材庫裡；空白鍵才知道要播哪一邊。
-    active: bool,
 }
 
 /// 列表用的時間，四捨五入到秒。
@@ -206,6 +213,20 @@ impl Shelf {
         lines
     }
 
+    /// 時間軸上的這一段已經在素材庫裡。
+    fn has(&self, song: &Song) -> bool {
+        let stored = |place: &(String, String)| {
+            self.tracks().iter().any(|track| track.id == place.0 && track.clip(&place.1).is_some())
+        };
+        song.library.as_ref().is_some_and(stored) || self.track_of(song).is_some()
+    }
+
+    /// 這一段直接用了素材庫裡的哪一首。
+    fn track_of(&self, song: &Song) -> Option<&Track> {
+        let library = self.library.as_ref()?;
+        self.tracks().iter().find(|track| library.source(track) == song.sound.path)
+    }
+
     /// 選取往下（或往上）移動。
     fn step(&mut self, step: isize) {
         let tracks = self.tracks();
@@ -262,25 +283,28 @@ impl App {
         }
     }
 
-    /// 用同一個音源重新框選專案的音樂。
-    pub(super) fn trim_again(&mut self, music: &Music) {
-        let clip = music.library.as_ref().and_then(|(track, clip)| {
-            let track = self.shelf.library.as_ref()?.track(track)?;
-            track.clip(clip).cloned()
+    /// 在整首的波形上重新框選時間軸的這一段。
+    pub(super) fn trim_again(&mut self, song: u64) {
+        let Some(Song { sound, library, .. }) = self.document.song(song).cloned() else {
+            return;
+        };
+        let clip = library.and_then(|(track, clip)| {
+            let track = self.shelf.library.as_ref()?.track(&track)?;
+            track.clip(&clip).cloned()
         });
         let source = Source {
-            title: music.title.clone(),
-            path: music.source.clone(),
+            title: sound.title,
+            path: sound.path,
             track: None,
-            range: Some(music.range),
+            range: Some(sound.range),
             editing: clip.map(|clip| Editing {
                 clip: clip.id,
                 name: clip.name,
                 replace: false,
             }),
+            target: Some(song),
         };
-        // 有些舊專案只剩下片段；那不是完整的音樂，不能當成整首收進素材庫。
-        self.open_track(source, music.source != *music.clip);
+        self.open_track(source, true);
     }
 
     /// 為選取的歌曲新增片段，或編輯選取的片段。
@@ -299,11 +323,12 @@ impl App {
                 name: clip.name.clone(),
                 replace: true,
             }),
+            target: None,
         };
         self.open_track(source, true);
     }
 
-    /// 專案自己的一份片段要放的位置。
+    /// 剪片段時暫時用的檔案。
     fn new_clip(&mut self) -> Option<PathBuf> {
         if let Err(error) = std::fs::create_dir_all(&self.session) {
             self.warn("無法建立暫存資料夾", error.to_string());
@@ -318,6 +343,7 @@ impl App {
             return;
         };
         let cut = Cut {
+            length: trim.duration(),
             source: trim.source,
             range: trim.range,
             name: trim.name,
@@ -328,7 +354,21 @@ impl App {
         tasks::cut_clip(self.outbox.clone(), program, self.shelf.library.clone(), cut, path, cancel);
     }
 
-    /// 把選取的片段用在目前的專案。
+    /// 把選取的歌曲或片段放上時間軸，從播放位置開始。
+    fn add_chosen(&mut self) {
+        let (Some(Entry { track, clip }), Some(library)) = (self.shelf.chosen.clone(), self.shelf.library.clone()) else {
+            return;
+        };
+        match tasks::stored_sound(&library, &track, clip.as_deref()) {
+            Ok(sound) => {
+                let at = self.player.position();
+                self.add_song(sound, clip.map(|clip| (track, clip)), at, 0);
+            }
+            Err(error) => self.warn("加入音樂", error),
+        }
+    }
+
+    /// 主要的音樂換成選取的片段。
     fn use_chosen(&mut self) {
         let Some(Entry { track, clip: Some(clip) }) = self.shelf.chosen.clone() else {
             return;
@@ -336,9 +376,9 @@ impl App {
         let (Some(library), false) = (self.shelf.library.clone(), self.busy.is_some()) else {
             return;
         };
-        if let (Some(program), Some(path)) = (self.need_ffmpeg(), self.new_clip()) {
+        if let Some(program) = self.need_ffmpeg() {
             let cancel = self.start("使用片段");
-            tasks::reuse_clip(self.outbox.clone(), program, library, (track, clip), path, cancel);
+            tasks::reuse_clip(self.outbox.clone(), program, library, (track, clip), cancel);
         }
     }
 
@@ -353,7 +393,7 @@ impl App {
         let (Some(library), false) = (self.shelf.library.clone(), self.busy.is_some()) else {
             return;
         };
-        let cancel = self.begin(title);
+        let cancel = self.begin_work(title);
         tasks::spawn(self.outbox.clone(), move |outbox| {
             let result = work(&library, outbox, &cancel);
             tasks::list_tracks(outbox, &library);
@@ -389,25 +429,26 @@ impl App {
         });
     }
 
-    /// 把目前專案的音樂（例如從舊專案開啟的）收進素材庫。
+    /// 把時間軸上還沒收藏的音樂（例如從舊專案開啟的）收進素材庫。
     fn keep_music(&mut self) {
-        let (Some(music), Some(program)) = (self.document.music.clone(), self.need_ffmpeg()) else {
+        let (Some(program), Some(piece)) = (self.need_ffmpeg(), self.new_clip()) else {
             return;
         };
-        let bpm_hint = self.document.bpm_hint;
+        let songs: Vec<Song> = self.document.songs.iter().filter(|song| !self.shelf.has(song)).cloned().collect();
         self.change_library("收藏音樂", move |library, outbox, cancel| {
             let report = |text: &str| outbox.send(Message::Stage(text.into()));
-            let track = library.add(&music.source, &program, Some(&music.title), None, cancel, &report)?;
-            let clip = library.save_clip(&track.id, music.range, &music.clip, "", None)?;
-            if !music.beats.is_empty() {
-                let analysis = Analysis {
-                    bpm: music.bpm,
-                    duration: music.duration,
-                    beats: music.beats.to_vec(),
-                };
-                library.set_analysis(&track.id, &clip.id, music.range, bpm_hint, &analysis)?;
+            let mut kept = Vec::new();
+            for Song { id, sound, .. } in songs {
+                let track = library.add(&sound.path, &program, Some(&sound.title), None, cancel, &report)?;
+                audio::extract(&program, &sound.path, sound.range, &piece, cancel)?;
+                let clip = library.save_clip(&track.id, sound.range, &piece, "", None);
+                let _ = std::fs::remove_file(&piece);
+                if let (Some(pulse), None) = (&sound.pulse, &track.pulse) {
+                    library.set_pulse(&track.id, sound.bpm_hint, pulse)?;
+                }
+                kept.push(Kept { song: id, range: sound.range, place: (track.id, clip?.id) });
             }
-            Ok(Event::Kept(music.clip, track.id, clip.id))
+            Ok(Event::Kept(kept))
         });
     }
 
@@ -458,13 +499,6 @@ impl App {
         });
     }
 
-    /// 更新目前內容、復原紀錄與上次存檔裡的音樂。這些不是編輯：不能多出一步復原，也不能變成還沒存檔。
-    fn update_music(&mut self, change: impl Fn(&mut Music)) {
-        let current = std::iter::once(&mut self.document);
-        let documents = current.chain(self.history.documents_mut()).chain(self.storage.documents_mut());
-        documents.filter_map(|document| document.music.as_mut()).for_each(change);
-    }
-
     pub(super) fn library_event(&mut self, event: Event) {
         if !matches!(event, Event::Listed(_) | Event::Moved(_) | Event::NotStored(_) | Event::Sound(..)) {
             self.busy = None;
@@ -493,22 +527,29 @@ impl App {
                 let (start, end) = clip.range;
                 self.say(format!("已存到音樂素材庫：{}　[{} → {}]", clip.name, clock(start), clock(end)));
             }
-            Event::Kept(file, track, clip) => {
-                self.shelf.select(Some(&track), Some(&clip));
-                self.update_music(|music| {
-                    if music.clip == file {
-                        music.library = Some((track.clone(), clip.clone()));
+            Event::Kept(kept) => {
+                if let Some(Kept { place: (track, clip), .. }) = kept.first() {
+                    self.shelf.select(Some(track), Some(clip));
+                }
+                self.each_document(|document| {
+                    for Kept { song, range, place } in &kept {
+                        if let Some(song) = document.song_mut(*song).filter(|song| song.sound.range == *range) {
+                            song.library = Some(place.clone());
+                        }
                     }
                 });
                 self.say("已把目前專案的音樂存進素材庫");
             }
             Event::Moved(moved) => {
-                self.update_music(|music| {
-                    if let Some(target) = moved.get(&music.source) {
-                        music.source.clone_from(target);
+                self.each_document(|document| {
+                    for song in &mut document.songs {
+                        if let Some(target) = moved.get(&song.sound.path) {
+                            song.sound.path.clone_from(target);
+                        }
                     }
                 });
                 for (from, to) in &moved {
+                    self.studio.moved(from, to);
                     self.storage.moved(from, to);
                 }
                 self.renew_backup();
@@ -541,7 +582,7 @@ impl App {
         let Some(program) = self.need_ffmpeg() else {
             return;
         };
-        self.player.stop();
+        self.player.pause();
         let cancel = Arc::new(AtomicBool::new(false));
         self.shelf.audition = Some((entry.clone(), cancel.clone()));
         let outbox = self.outbox.clone();
@@ -558,7 +599,7 @@ impl App {
         });
     }
 
-    fn start_audition(&mut self, cancel: &Arc<AtomicBool>, sound: Result<Sound, String>) {
+    fn start_audition(&mut self, cancel: &Arc<AtomicBool>, sound: Result<Stereo, String>) {
         if !self.shelf.audition.as_ref().is_some_and(|(_, wanted)| Arc::ptr_eq(wanted, cancel)) {
             return; // 解碼的時候已經停止或換了別的。
         }
@@ -594,8 +635,10 @@ impl App {
             self.reload_library();
         }
         self.shelf.focused = focused;
-        if let Some(pointer) = pressed {
-            self.shelf.active = self.shelf.open && self.shelf.area.is_some_and(|area| area.contains(pointer));
+        // 按在選單或對話框上不算：刪掉一首之後，方向鍵還是給素材庫。
+        let panel = |pointer: &Pos2| ui.ctx().layer_id_at(*pointer).is_none_or(|layer| layer.order == Order::Background);
+        if let Some(pointer) = pressed.filter(panel) {
+            self.materials = self.shelf.area.is_some_and(|area| area.contains(pointer));
         }
     }
 
@@ -618,18 +661,18 @@ impl App {
             self.toggle_library(); // 左側面板收起來了，先展開。
         }
         self.shelf.open = open;
-        self.shelf.active = open;
+        self.materials = true;
         if open {
             self.reload_library();
         }
     }
 
-    /// 左側面板：照片與音樂素材庫共用，以上方的分頁切換。
+    /// 左側面板：主畫面的素材與音樂素材庫共用，以上方的分頁切換。
     pub(super) fn side_panel(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
         self.shelf.area = Some(ui.max_rect());
         ui.horizontal(|ui| {
-            for (open, title) in [(false, "照片"), (true, "音樂素材庫")] {
-                let tab = ui.selectable_label(self.shelf.open == open, RichText::new(title).size(15.0));
+            for (open, title) in [(false, "照片與影片"), (true, "音樂素材庫")] {
+                let tab = ui.selectable_label(self.shelf.open == open, RichText::new(title).size(14.0));
                 if tab.on_hover_text("切換照片與音樂素材庫（Ctrl+M）").clicked() {
                     self.show_library(open);
                 }
@@ -660,7 +703,8 @@ impl App {
             let field = egui::TextEdit::singleline(&mut self.shelf.search).hint_text("搜尋曲名或片段");
             ui.add(field.desired_width(f32::INFINITY));
         }
-        egui::Panel::bottom("library-actions").show_separator_line(false).show(ui, |ui| {
+        let actions = egui::Panel::bottom("library-actions").show_separator_line(false).frame(egui::Frame::NONE);
+        actions.show(ui, |ui| {
             self.library_actions(ui, frame);
         });
         egui::CentralPanel::no_frame().show(ui, |ui| {
@@ -674,23 +718,27 @@ impl App {
         ui.add_space(4.0);
         let mut act = None;
         ui.horizontal_wrapped(|ui| {
-            for (kind, text, hover) in BUTTONS {
-                let button = egui::Button::new(self.label(kind, text));
-                if ui.add_enabled(self.shelf.is_enabled(kind), button).on_hover_text(hover).clicked() {
-                    act = Some(kind);
-                }
-            }
+            act = self.act_buttons(ui, &BUTTONS[..3]);
+            let some = self.shelf.chosen().is_some();
+            ui.add_enabled_ui(some, |ui| {
+                let more = egui::Button::new("更多").wrap_mode(TextWrapMode::Extend);
+                let menu = egui::containers::menu::MenuButton::from_button(more);
+                menu.ui(ui, |ui| act = self.act_buttons(ui, &BUTTONS[3..]).or(act));
+            });
         });
         ui.horizontal_wrapped(|ui| {
             let add = ui.button("加入音樂檔…").on_hover_text("把整首音樂存進素材庫，可以一次選很多個");
             if add.clicked() {
-                let dialog = rfd::FileDialog::new().set_parent(frame).set_title("加入音樂到素材庫");
+                let dialog = file_dialog(frame).set_title("加入音樂到素材庫");
                 let files = dialog.add_filter("音樂與影片", &audio::EXTENSIONS).pick_files();
                 if let Some(files) = files.filter(|files| !files.is_empty()) {
                     self.add_music(files);
                 }
             }
-            let hover = "目前專案的音樂還不在素材庫裡，把整首和用到的片段存進來";
+            if ui.button("從 YouTube…").on_hover_text("貼上影片連結，下載的聲音會存進素材庫").clicked() {
+                self.ask_youtube();
+            }
+            let hover = "時間軸上有音樂還不在素材庫裡，把整首和用到的片段存進來";
             if self.can_keep() && ui.button("＋ 收藏目前專案的音樂").on_hover_text(hover).clicked() {
                 self.keep_music();
             }
@@ -701,20 +749,29 @@ impl App {
         }
     }
 
+    /// 對選取的項目能做的事。回傳按了哪一個。
+    fn act_buttons(&self, ui: &mut Ui, buttons: &[(Act, &str, &str)]) -> Option<Act> {
+        let mut act = None;
+        for &(kind, text, hover) in buttons {
+            let button = egui::Button::new(self.label(kind, text));
+            if ui.add_enabled(self.shelf.is_enabled(kind), button).on_hover_text(hover).clicked() {
+                act = Some(kind);
+            }
+        }
+        act
+    }
+
     fn label(&self, act: Act, text: &str) -> RichText {
         match act {
-            Act::Use if self.shelf.is_enabled(act) => RichText::new(text).strong(),
+            Act::Add if self.shelf.is_enabled(act) => RichText::new(text).strong(),
             Act::Listen if self.shelf.audition.is_some() => RichText::new("■ 停止試聽"),
             _ => RichText::new(text),
         }
     }
 
-    /// 專案的音樂還沒收進素材庫，而且留有完整的音源。
+    /// 時間軸上有還沒收進素材庫的音樂。
     fn can_keep(&self) -> bool {
-        self.document.music.as_ref().is_some_and(|music| {
-            let place = music.library.clone().map(|(track, clip)| Entry { track, clip: Some(clip) });
-            music.source != *music.clip && place.is_none_or(|place| self.shelf.find(&place).is_none())
-        })
+        self.document.songs.iter().any(|song| !self.shelf.has(song))
     }
 
     fn library_rows(&mut self, ui: &mut Ui) {
@@ -722,17 +779,19 @@ impl App {
         if lines.is_empty() {
             ui.weak("找不到符合的音樂或片段");
         }
-        let used = self.document.music.as_ref().and_then(|music| music.library.clone());
+        let place = |song: &Song| song.library.clone().map(|(track, clip)| (track, Some(clip)));
+        let whole = |song: &Song| self.shelf.track_of(song).map(|track| (track.id.clone(), None));
+        let used: Vec<_> = self.document.songs.iter().filter_map(|song| place(song).or_else(|| whole(song))).collect();
         let tracks = self.shelf.tracks.clone().unwrap_or_default();
         let mut act = None;
         ui.spacing_mut().item_spacing.y = 1.0;
         for (track, clip) in lines {
             let track = &tracks[track];
             let clip = clip.map(|clip| &track.clips[clip]);
-            let used = used.as_ref().is_some_and(|(id, place)| {
+            let used = used.iter().any(|(id, place)| {
                 // 收合起來時看不到片段，就標在歌名上。
                 let hidden = clip.is_none() && self.shelf.search.is_empty() && self.shelf.folded.contains(id);
-                *id == track.id && (hidden || clip.is_some_and(|clip| clip.id == *place))
+                *id == track.id && (hidden || clip.map(|clip| &clip.id) == place.as_ref())
             });
             act = self.library_row(ui, track, clip, used).or(act);
         }
@@ -748,7 +807,7 @@ impl App {
             clip: clip.map(|clip| clip.id.clone()),
         };
         let name = clip.map_or(&track.title, |clip| &clip.name);
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click_and_drag());
         let chosen = self.shelf.chosen.as_ref() == Some(&entry);
         response.widget_info(|| WidgetInfo::selected(Role::TreeItem, true, chosen, name));
         if chosen && self.shelf.reveal {
@@ -760,7 +819,7 @@ impl App {
             return None;
         }
         let visuals = ui.visuals();
-        let (color, weak) = (if used { ACCENT } else { visuals.text_color() }, visuals.weak_text_color());
+        let (color, weak) = (if used { theme::WAVE } else { visuals.text_color() }, visuals.weak_text_color());
         if chosen {
             ui.painter().rect_filled(rect, 4.0, visuals.selection.bg_fill.gamma_multiply(0.55));
         } else if response.hovered() {
@@ -780,7 +839,7 @@ impl App {
         };
         // 面板很窄時把位置留給名稱；正在使用的片段另外有顏色。
         let time = if used && rect.width() > 240.0 { format!("使用中　{time}") } else { time };
-        let time_color = if used || listening { ACCENT } else { weak };
+        let time_color = if used || listening { theme::WAVE } else { weak };
         let corner = pos2(rect.right() - 6.0, rect.center().y);
         let time = ui.painter().text(corner, Align2::RIGHT_CENTER, time, FontId::proportional(12.0), time_color);
         let text = WidgetText::from(RichText::new(name).color(color));
@@ -795,20 +854,17 @@ impl App {
         if response.clicked() || response.secondary_clicked() {
             self.shelf.chosen = Some(entry.clone());
         }
+        if response.drag_started_by(PointerButton::Primary) {
+            let length = clip.map_or(track.duration, |clip| clip.range.1 - clip.range.0);
+            let title = track.title.clone();
+            let Entry { track, clip } = entry.clone();
+            self.shelf.chosen = Some(entry);
+            DragAndDrop::set_payload(ui.ctx(), Dragged { track, clip, title, length });
+        }
         if response.double_clicked() {
             act = Some(if clip.is_some() { Act::Use } else { Act::NewClip });
         }
-        response.context_menu(|ui| {
-            for (kind, text, _) in BUTTONS {
-                if self.shelf.is_enabled(kind) && ui.button(self.label(kind, text)).clicked() {
-                    act = Some(kind);
-                }
-            }
-            ui.separator();
-            if ui.button("開啟檔案所在資料夾").clicked() {
-                act = Some(Act::OpenFolder);
-            }
-        });
+        response.context_menu(|ui| act = self.act_buttons(ui, &BUTTONS).or(act));
         let details = match clip {
             Some(clip) => {
                 let (start, end) = clip.range;
@@ -821,7 +877,10 @@ impl App {
                 format!("{name}\n長度 {}　{} 個片段{origin}", minutes(track.duration), track.clips.len())
             }
         };
-        response.on_hover_text(details + if used { "\n目前的專案正在使用" } else { "" });
+        let details = details + if used { "\n目前的專案正在使用" } else { "" };
+        if !DragAndDrop::has_any_payload(ui.ctx()) {
+            response.on_hover_text(details + "\n拖到時間軸就能放在任何位置");
+        }
         act
     }
 
@@ -877,6 +936,7 @@ impl App {
             return;
         }
         match act {
+            Act::Add => self.add_chosen(),
             Act::Use => self.use_chosen(),
             Act::Listen => self.toggle_audition(),
             Act::NewClip => self.trim_chosen(false),
@@ -897,13 +957,13 @@ impl App {
         }
     }
 
-    /// 顯示素材庫時，方向鍵與刪除鍵都給素材庫；照片清單這時候看不見，不能動到它。
+    /// 剛才點的是素材庫時，方向鍵、空白鍵與刪除鍵都給它；點過別的地方就留給時間軸。
     pub(super) fn library_shortcuts(&mut self, ui: &Ui) {
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
         if pressed(Modifiers::COMMAND, Key::M) {
             self.show_library(!self.is_library_visible());
         }
-        if !self.is_library_visible() || ui.ctx().egui_wants_keyboard_input() {
+        if !self.is_library_visible() || !self.materials || ui.ctx().egui_wants_keyboard_input() {
             return;
         }
         for (key, step) in [(Key::ArrowDown, 1), (Key::ArrowUp, -1)] {
@@ -924,9 +984,8 @@ impl App {
         let default = if self.shelf.chosen().is_some_and(|(_, clip)| clip.is_some()) { Act::Use } else { Act::NewClip };
         let keys = [(Key::Delete, Act::Remove), (Key::F2, Act::Rename), (Key::Enter, default), (Key::Space, Act::Listen)];
         for (key, act) in keys {
-            // 剛才點的是別的地方，空白鍵就留給專案的音樂。
-            let ours = act != Act::Listen || self.shelf.active;
-            if ours && pressed(Modifiers::NONE, key) && self.shelf.is_enabled(act) {
+            // 素材庫是空的時候，空白鍵照樣播放作品。
+            if self.shelf.is_enabled(act) && pressed(Modifiers::NONE, key) {
                 self.act(act);
             }
         }

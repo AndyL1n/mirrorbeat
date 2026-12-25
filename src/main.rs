@@ -6,6 +6,7 @@ use mirrorbeat::export::{self, Clip, Event, Job};
 use mirrorbeat::files;
 use mirrorbeat::fx::Effects;
 use mirrorbeat::housekeeping::{self, AutoSave, Backup, Places, Session};
+use mirrorbeat::job::Part;
 use mirrorbeat::library::Library;
 use mirrorbeat::overlay::Texts;
 use mirrorbeat::detect;
@@ -177,12 +178,13 @@ fn render_stills(args: &[String]) -> Result<(), String> {
         .map(|[path, x, y, radius]| {
             Ok(Clip {
                 path: path.into(),
-                subject: Circle {
+                subject: Some(Circle {
                     x: parse(Some(x), "圓心 X")?,
                     y: parse(Some(y), "圓心 Y")?,
                     radius: parse(Some(radius), "半徑")?,
-                },
+                }),
                 date: String::new(),
+                footage: None,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -217,15 +219,25 @@ fn render_stills(args: &[String]) -> Result<(), String> {
     if let Some(notice) = &plan.notice {
         eprintln!("{notice}");
     }
+    let total = plan.spans.last().map_or(0.0, |span| span.end);
+    let sound = audio.map(|path| Part {
+        path: path.into(),
+        from: 0.0,
+        at: 0.0,
+        length: total,
+        volume: 1.0,
+        fade: (0.0, 0.0),
+    });
     let job = Job {
         clips,
         spans: plan.spans,
+        layers: Vec::new(),
         canvas,
         target: None,
         fill: Fill::Edge,
         fps,
         quality: Quality::default(),
-        audio: audio.map(Into::into),
+        parts: sound.into_iter().collect(),
         fade: (0.0, 0.0),
         effects: Effects::default(),
         beats: Vec::new(),
@@ -331,10 +343,10 @@ fn hold_session(args: &[String], mut output: impl Write) -> Result<(), String> {
     if let Some((path, backups)) = work {
         let path = std::path::absolute(path).map_err(|error| error.to_string())?;
         let mut project = project::load(&path)?.project;
-        if let Some(audio) = &mut project.audio {
-            let clip = session.folder().join("clip_1.wav");
-            files::copy(&audio.path, &clip, &AtomicBool::new(false))?;
-            audio.path = clip;
+        if let Some(sound) = project.sounds.first_mut() {
+            let song = session.folder().join("song_1.wav");
+            files::copy(&sound.path, &song, &AtomicBool::new(false))?;
+            sound.path = song;
         }
         saver.insert(AutoSave::new(backups.into())).save(&project, Some(&path), session.folder())?;
     }
@@ -354,7 +366,7 @@ fn project_job(input: &str, fast: bool) -> Result<Job, String> {
     if !opened.missing.is_empty() {
         return Err(format!("找不到這些素材：\n{}", opened.missing.join("\n")));
     }
-    let job = opened.project.job(fast)?;
+    let job = opened.project.job(fast, &|shot| capture_time(&shot.path).ok())?;
     if let Some(notice) = &job.notice {
         eprintln!("{notice}");
     }
@@ -623,7 +635,8 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
         let [input] = rest else {
             return Err("project-frames 需要一個專案檔".into());
         };
-        return export::frames(&project_job(input, false)?, &AtomicBool::new(false), |frame| {
+        let program = mirrorbeat::ffmpeg::find(); // 只有影片才用得到。
+        return export::frames(program.as_deref(), &project_job(input, false)?, &AtomicBool::new(false), |frame| {
             output.write_all(frame).map_err(|error| error.to_string())
         });
     }

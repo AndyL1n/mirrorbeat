@@ -1,10 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod film;
 mod frames;
+mod icons;
 mod model;
 mod player;
-#[allow(dead_code)] // 時間軸接上影片之前還沒有人用。
 mod reels;
 mod selftest;
 mod settings;
@@ -12,6 +13,7 @@ mod startup;
 mod tasks;
 #[cfg(test)]
 mod tests;
+mod theme;
 mod trim;
 
 use eframe::egui;
@@ -55,8 +57,8 @@ fn main() -> ExitCode {
     });
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(app::NAME)
-        .with_inner_size([1280.0, 860.0])
-        .with_min_inner_size([860.0, 560.0]);
+        .with_inner_size([1440.0, 900.0])
+        .with_min_inner_size([960.0, 600.0]);
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon);
     }

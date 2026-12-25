@@ -17,11 +17,12 @@ use mirrorbeat::{
     export::{self, Clip, Event, Job},
     ffmpeg, files,
     fx::{Effects, Transition},
+    job::Part,
     library::Library,
-    overlay::{self, Item, Kind, Texts},
+    overlay::{self, Item, Kind, Texts, Title},
     photo::open_photo,
     planner::Span,
-    project::{self, Audio, Photo, Project, Saving, Setup},
+    project::{self, Layer, Project, Pulse, Saving, Setup, Shot, Sound},
     text,
 };
 use serde_json::{json, Value};
@@ -408,9 +409,9 @@ fn project(bench: &Bench) -> Result<Value, String> {
     for folder in [&originals, &home] {
         fs::create_dir(folder).map_err(text)?;
     }
-    let mut photo = Photo::new(bench.save("原始素材/照片 1.png", &patches_picture())?);
-    photo.hold = 3;
-    photo.found = Some(Found {
+    let mut shot = Shot::new(bench.save("原始素材/照片 1.png", &patches_picture())?);
+    shot.hold = 3;
+    shot.found = Some(Found {
         circle: Circle { x: 64.5, y: 60.25, radius: 40.125 },
         method: Method::Clicked,
         confidence: 0.75,
@@ -419,21 +420,30 @@ fn project(bench: &Bench) -> Result<Value, String> {
         setup: Setup {
             fill: Fill::Edge,
             fps: 24,
-            texts: Texts { title_text: "自檢 Self-test".into(), ..Default::default() },
+            texts: Texts { titles: vec![title()], ..Default::default() },
             ..Default::default()
         },
-        photos: vec![
-            photo,
-            Photo::new(bench.write("原始素材/照片 2.heic", include_bytes!("../../assets/selftest.heic"))?),
+        shots: vec![
+            shot,
+            Shot::new(bench.write("原始素材/照片 2.heic", include_bytes!("../../assets/selftest.heic"))?),
         ],
-        audio: Some(Audio {
-            path: bench.write("原始素材/片段.wav", &song(1))?,
-            source: Some(bench.write("原始素材/整首.wav", &song(3))?),
-            title: "節拍".into(),
-            range: Some((0.5, 1.5)),
-            bpm_hint: 0.0,
-            analysis: Some(Analysis { bpm: 120.0, duration: 1.0, beats: vec![0.0, 0.5] }),
-        }),
+        layers: vec![Layer {
+            path: bench.save("原始素材/子畫面.png", &subject_picture())?,
+            name: "子畫面.png".into(),
+            footage: None,
+            track: 1,
+            at: 0.5,
+            length: 1.25,
+            x: 0.75,
+            y: 0.25,
+            width: 0.4,
+        }],
+        sounds: vec![Sound {
+            length: Some(3.0),
+            at: 0.25,
+            pulse: Some(Pulse { bpm: 120.0, beats: vec![0.0, 0.5].into(), covers: (0.0, 3.0) }),
+            ..Sound::new("節拍".into(), bench.write("原始素材/整首.wav", &song(3))?, (0.5, 1.5))
+        }],
     };
     let options = Saving {
         copy: &|_| true,
@@ -463,19 +473,23 @@ fn project(bench: &Bench) -> Result<Value, String> {
 
 /// 取出所有素材的內容並清空路徑，剩下的部分才能直接比較。
 fn detach_media(project: &mut Project) -> Result<Vec<Vec<u8>>, String> {
-    let photos = project.photos.iter_mut().map(|photo| &mut photo.path);
-    let sounds = project.audio.iter_mut().flat_map(|audio| [Some(&mut audio.path), audio.source.as_mut()]).flatten();
-    photos.chain(sounds).map(|path| fs::read(std::mem::take(path)).map_err(text)).collect()
+    let shots = project.shots.iter_mut().map(|shot| &mut shot.path);
+    let layers = project.layers.iter_mut().map(|layer| &mut layer.path);
+    let sounds = project.sounds.iter_mut().map(|sound| &mut sound.path);
+    shots.chain(layers).chain(sounds).map(|path| fs::read(std::mem::take(path)).map_err(text)).collect()
+}
+
+fn title() -> Title {
+    Title { text: "自檢 Self-test".into(), seconds: 1.0, ..Default::default() }
 }
 
 const CANVAS: Size = Size { width: 360, height: 640 };
 const FPS: u32 = 30;
 
-/// 兩張照片各一秒，有縮放、閃光、轉場、標題、日期、音樂與淡入淡出。
+/// 兩張照片各一秒，有子畫面、縮放、閃光、轉場、標題、日期、音樂與淡入淡出。
 fn sample_job(bench: &Bench) -> Result<Job, String> {
-    let clip = |path: PathBuf, subject: Circle| Clip { path, subject, date: "2026.01.02".into() };
-    let mut texts = Texts { title_text: "自檢 Self-test".into(), title_seconds: 1.0, ..Default::default() };
-    texts.title.on = true;
+    let clip = |path: PathBuf, subject| Clip { path, subject: Some(subject), date: "2026.01.02".into(), footage: None };
+    let mut texts = Texts { titles: vec![title()], ..Default::default() };
     texts.date.on = true;
     Ok(Job {
         clips: vec![
@@ -483,12 +497,30 @@ fn sample_job(bench: &Bench) -> Result<Job, String> {
             clip(bench.save("色塊.png", &patches_picture())?, Circle { x: 256.0, y: 64.0, radius: 60.0 }),
         ],
         spans: vec![Span { start: 0.0, end: 1.0 }, Span { start: 1.0, end: 2.0 }],
+        layers: vec![Layer {
+            path: bench.save("色塊.png", &patches_picture())?,
+            name: String::new(),
+            footage: None,
+            track: 0,
+            at: 0.5,
+            length: 1.0,
+            x: 0.5,
+            y: 0.8,
+            width: 0.3,
+        }],
         canvas: CANVAS,
         target: None,
         fill: Fill::Blur,
         fps: FPS,
         quality: Quality::default(),
-        audio: Some(bench.write("節拍.wav", &song(3))?),
+        parts: vec![Part {
+            path: bench.write("節拍.wav", &song(3))?,
+            from: 0.5,
+            at: 0.0,
+            length: 2.0,
+            volume: 1.0,
+            fade: (0.0, 0.0),
+        }],
         fade: (0.3, 0.3),
         effects: Effects { on: true, flash: 20.0, transition: Transition::Fade, ..Default::default() },
         beats: vec![0.0, 0.5, 1.0, 1.5],
@@ -547,13 +579,15 @@ fn color(bench: &Bench) -> Result<Value, String> {
     let job = Job {
         clips: vec![Clip {
             path: bench.save("色塊.png", &patches_picture())?,
-            subject: circle,
+            subject: Some(circle),
             date: String::new(),
+            footage: None,
         }],
+        layers: Vec::new(),
         spans: vec![Span { start: 0.0, end: 0.5 }],
         canvas: PATCHES_SIZE,
         target: Some(circle),
-        audio: None,
+        parts: Vec::new(),
         fade: (0.0, 0.0),
         effects: Effects::default(),
         beats: Vec::new(),
@@ -601,7 +635,7 @@ fn cancel(bench: &Bench) -> Result<Value, String> {
 /// 程式不附中文字型，介面與影片裡的字都要靠系統的。
 fn fonts(_: &Bench) -> Result<Value, String> {
     let draw = |letter: &str| {
-        let item = Item { kind: Kind::Title, text: letter.into(), style: Texts::default().title };
+        let item = Item { kind: Kind::Title(0), text: letter.into(), style: Title::default().style };
         overlay::render(&[item], CANVAS, CANVAS)
     };
     let (first, second) = (draw("鏡"), draw("拍"));

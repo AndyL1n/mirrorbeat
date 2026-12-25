@@ -205,6 +205,11 @@ impl Trim {
         });
     }
 
+    /// 整首的長度。
+    pub fn duration(&self) -> f64 {
+        self.duration
+    }
+
     fn length(&self) -> f64 {
         self.range.1 - self.range.0
     }

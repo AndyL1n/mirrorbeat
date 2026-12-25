@@ -14,7 +14,7 @@ use crate::{
     ffmpeg, files,
     lock::Lock,
     photo::has_extension,
-    project::{analysis, bpm_hint, number, second, text, whole, MAX_FILE},
+    project::{analysis, bpm_hint, number, second, text, whole, Pulse, MAX_FILE},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -24,7 +24,8 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const VERSION: u32 = 1;
@@ -57,6 +58,9 @@ pub struct Track {
     pub youtube: String,
     pub duration: f64,
     pub clips: Vec<Clip>,
+    /// 整首的拍點，與當時指定的 BPM（0 是自動）。分析過一次就記著。
+    pub pulse: Option<Pulse>,
+    pub bpm_hint: f64,
     file: String,
     added: f64,
 }
@@ -201,7 +205,7 @@ impl Track {
     }
 
     pub fn describe(&self) -> Value {
-        json!({
+        let mut value = json!({
             "version": VERSION,
             "id": self.id,
             "title": self.title,
@@ -210,7 +214,12 @@ impl Track {
             "added": self.added,
             "duration": self.duration,
             "clips": self.clips.iter().map(Clip::describe).collect::<Vec<_>>(),
-        })
+        });
+        if self.pulse.is_some() {
+            value["bpm_hint"] = json!(self.bpm_hint);
+            Pulse::describe(self.pulse.as_ref(), &mut value);
+        }
+        value
     }
 }
 
@@ -249,6 +258,8 @@ impl Library {
             added: number(&data["added"], 0.0, 1e12).unwrap_or(0.0),
             duration: second(&data["duration"]).unwrap_or(0.0),
             clips: data["clips"].as_array().into_iter().flatten().filter_map(Clip::read).collect(),
+            pulse: Pulse::read(&data),
+            bpm_hint: bpm_hint(&data),
         })
     }
 
@@ -375,6 +386,8 @@ impl Library {
                 added: now(),
                 duration,
                 clips: Vec::new(),
+                pulse: None,
+                bpm_hint: 0.0,
             };
             let _lock = self.lock()?;
             if let Some(track) = self.track(&id) {
@@ -427,7 +440,14 @@ impl Library {
             names.sort_by_key(|name| (name == INDEX, !name.starts_with("source")));
             names.iter().try_for_each(|name| fs::remove_file(folder.join(name)))
         };
-        work().map_err(|error| format!("檔案可能正在使用中，請稍後再試：{error}"))?;
+        // 防毒軟體或剛取消的解碼可能還開著檔案，多試一會兒。
+        let started = Instant::now();
+        let mut result = work();
+        while result.is_err() && started.elapsed() < Duration::from_secs(2) {
+            thread::sleep(Duration::from_millis(50));
+            result = work();
+        }
+        result.map_err(|error| format!("檔案可能正在使用中，請稍後再試：{error}"))?;
         let _ = fs::remove_dir(&folder); // 裡面有使用者自己放的東西就留著。
         Ok(())
     }
@@ -527,6 +547,19 @@ impl Library {
             let _ = fs::remove_file(&path);
         }
         result.map(|()| path)
+    }
+
+    /// 記住整首歌的拍點，之後不管用哪一段都不必重新分析。
+    pub fn set_pulse(&self, id: &str, bpm_hint: f64, pulse: &Pulse) -> Result<(), String> {
+        let round = |beat: &f64| (beat * 10_000.0).round() / 10_000.0;
+        self.edit(id, |track| {
+            track.bpm_hint = bpm_hint;
+            track.pulse = Some(Pulse {
+                beats: pulse.beats.iter().map(round).collect::<Vec<_>>().into(),
+                ..*pulse
+            });
+            Ok(())
+        })
     }
 
     /// 記住分析好的拍點，下次使用就不必重新分析。range 對不上代表片段已經改過，不寫入。
