@@ -34,6 +34,8 @@ struct Face {
     id: ID,
     /// 可變字型裡具名的樣式，例如 Bahnschrift Light。
     instance: Option<u32>,
+    /// 檔案本身預設的樣式；一般字型都是。
+    default: bool,
     /// 各種語言的字型名稱，以及要不要列在選單裡。
     names: Vec<(String, bool)>,
     weight: u16,
@@ -148,6 +150,7 @@ fn describe(info: &FaceInfo, font: &FontRef, locale: &str) -> Vec<Face> {
     let base = Face {
         id: info.id,
         instance: None,
+        default: true,
         names: legacy.iter().chain(&typographic).cloned().collect(),
         weight: info.weight.0,
         width: [50, 63, 75, 88, 100, 113, 125, 150, 200][usize::from(info.stretch.to_number()).clamp(1, 9) - 1],
@@ -178,6 +181,7 @@ fn describe(info: &FaceInfo, font: &FontRef, locale: &str) -> Vec<Face> {
         Some(Face {
             id: info.id,
             instance: Some(index as u32),
+            default: arrays.axes().iter().zip(instance.coordinates).all(|(axis, value)| axis.default_value() == value.get()),
             names,
             weight: setting(b"wght", base.weight).unwrap_or(base.weight),
             width: setting(b"wdth", base.width).unwrap_or(base.width),
@@ -220,7 +224,10 @@ impl Fonts {
         let named = |face: &Face| face.names.iter().any(|(known, _)| known.eq_ignore_ascii_case(name));
         let faces = self.faces.iter().enumerate().filter(|(_, face)| named(face));
         let closest = |face: &Face| (!face.upright, face.width.abs_diff(100), face.weight.abs_diff(wanted));
-        faces.min_by_key(|(_, face)| closest(face)).map(|(index, _)| index)
+        let (index, face) = faces.min_by_key(|(_, face)| closest(face))?;
+        // 可變字型的樣式沒有粗體時（例如 Bahnschrift Light），Windows 是拿檔案預設的樣式加粗。
+        let plain = || self.faces.iter().position(|other| other.id == face.id && other.default);
+        (bold && face.weight < 600 && !face.default).then(plain).flatten().or(Some(index))
     }
 
     fn covers(&self, face: usize, letter: char) -> bool {
@@ -324,11 +331,12 @@ impl Fonts {
                 let mut outline = glyphs.outline(glyph.glyph_id.into());
                 let empty = outline.steps.is_empty();
                 outline.embolden(strength);
-                outline.shift((f64::from(position.x_offset) * scale) as f32, (f64::from(position.y_offset) * scale) as f32);
-                // 字寬取整數像素，四捨五入。空格和沒有寬度的附加符號不會因為加粗而變寬。
+                // 字寬和位移都取整數像素，四捨五入。空格和沒有寬度的附加符號不會因為加粗而變寬。
+                let whole = |value: f64| (value + 0.5).floor() as f32;
+                outline.shift(whole(f64::from(position.x_offset) * scale), whole(f64::from(position.y_offset) * scale));
                 let advance = f64::from(position.x_advance) * scale;
                 let wider = if empty || advance <= 0.0 { 0.0 } else { f64::from(strength) };
-                let advance = (advance + wider + 0.5).floor() as f32;
+                let advance = whole(advance + wider);
                 drawn.push((outline, x, advance));
                 x += advance;
             }
