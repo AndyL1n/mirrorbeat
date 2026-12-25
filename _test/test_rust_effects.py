@@ -174,6 +174,29 @@ def held(listing, fps, total):
         yield next(image for begin, image in reversed(shots) if begin <= k / fps + 1e-6)
 
 
+def drawn_width(font, text):
+    """Qt 真正畫出來的寬度。Python 置中時用的是另一組字寬，兩者有時差幾個像素。"""
+    layout = QTextLayout(text, font)
+    option = layout.textOption()
+    option.setUseDesignMetrics(True)
+    layout.setTextOption(option)
+    layout.beginLayout()
+    line = layout.createLine()
+    layout.endLayout()
+    return line.naturalTextWidth()
+
+
+class DrawnMetrics(QFontMetricsF):
+    """用真正畫出來的寬度置中。小畫面上差一個像素就蓋過字形的差異，差多少又隨系統字型而不同。"""
+
+    def __init__(self, font):
+        super().__init__(font)
+        self.font = font
+
+    def horizontalAdvance(self, text):
+        return drawn_width(self.font, text)
+
+
 def compare(name, output=None, plan=None, texts=None, photos=PHOTOS, limit=3):
     """逐格比較沒有壓縮的畫面。只有四捨五入的差異才算相同；有文字時容許字緣的反鋸齒不同。"""
     path = project(output, plan, texts, photos)
@@ -187,11 +210,15 @@ def compare(name, output=None, plan=None, texts=None, photos=PHOTOS, limit=3):
             gap = np.abs(theirs.astype(np.int16) - ours[k]).max(2)
             seen.append((int(gap.max()), float(gap.mean()), float((gap > 64).mean())))
 
-    spans = python(path, TMP / "py.mp4", capture)
+    OV.QFontMetricsF = DrawnMetrics
+    try:
+        spans = python(path, TMP / "py.mp4", capture)
+    finally:
+        OV.QFontMetricsF = QFontMetricsF
     assert len(seen) == len(ours), f"{name}：影格數 {len(seen)}/{len(ours)}"
     worst, mean, edges = (max(row[k] for row in seen) for k in range(3))
     if texts:
-        assert mean < 0.8 and edges < 0.005, (name, worst, mean, edges)
+        assert mean < 0.5 and edges < 0.001, (name, worst, mean, edges, app.font().family())
     else:
         assert worst <= limit, (name, worst, mean)
     print(f"  {name}：{len(spans)} 張、{len(seen)} 格，最大差 {worst}、平均差最高 {mean:.3f}")
@@ -236,18 +263,6 @@ assert dated == [True, True, False, True, False, True], (dated, "沒有拍攝時
 
 
 # ---------------------------------------------------------------- 文字
-def drawn_width(font, text):
-    """Qt 真正畫出來的寬度。Python 置中時用的是另一組字寬，兩者有時差幾個像素。"""
-    layout = QTextLayout(text, font)
-    option = layout.textOption()
-    option.setUseDesignMetrics(True)
-    layout.setTextOption(option)
-    layout.beginLayout()
-    line = layout.createLine()
-    layout.endLayout()
-    return line.naturalTextWidth()
-
-
 def ink(image):
     rows, columns = np.nonzero((image != 90).any(2))
     return np.array([columns.min(), rows.min(), columns.max() + 1, rows.max() + 1])
