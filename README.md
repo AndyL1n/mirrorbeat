@@ -394,6 +394,10 @@ gh attestation verify MirrorBeat-<版本>-windows-x64.zip --repo AndyL1n/mirrorb
 
 確定是誤判時，可以向廠商回報，作法見[打包說明](docs/building.md#回報誤判)。**不建議關閉防毒軟體。**
 
+### Code signing policy
+
+程式簽章的規則，以及誰能核准，見 [Code signing policy](docs/code-signing-policy.md)。
+
 ---
 
 ## 開發

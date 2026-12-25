@@ -133,7 +133,7 @@ gh workflow run tests.yml --ref <分支>
    並把 [`CHANGELOG.md`](../CHANGELOG.md) 的 `Unreleased` 內容移到新版本底下。那段文字會成為發行說明。
 2. 在 GitHub 的 Actions 頁面手動執行一次 [Release](../.github/workflows/release.yml)。它會檢查版本與更新紀錄、跑完所有測試、打包並自檢，但不會發行。
    下載產物，在乾淨的 Windows 11 上[驗收](#在乾淨的-windows-11-驗收)。
-3. 推送標籤，例如 `git tag v2.0.0` 再 `git push origin v2.0.0`。
+3. 在 `main` 上建立並推送標籤，例如 `git tag -a v2.0.1 -m "MirrorBeat 2.0.1"` 再 `git push origin v2.0.1`。
 
 推送標籤後會重新跑一次同樣的步驟，全部通過才產生來源證明，並用剛剛測試過的那個壓縮檔建立 GitHub Release。
 標籤、`Cargo.toml` 與更新紀錄的版本不一致時會停止。
@@ -142,9 +142,16 @@ gh workflow run tests.yml --ref <分支>
 
 簽章是降低警告最有效的作法：它證明檔案來自誰、沒有被改過，信譽也能跨版本累積。目前還沒有簽章。
 
-- [SignPath Foundation](https://signpath.org/)：為符合條件的開放原始碼專案免費簽署。
-- [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/)（原名 Trusted Signing）：微軟的付費服務，有身分與地區限制。
-- 向憑證機構購買 OV 或 EV 憑證。
+預計使用 [SignPath Foundation](https://signpath.org/)，規則寫在 [Code signing policy](code-signing-policy.md)：
+
+- 免費，憑證上的發行者是 SignPath Foundation。是否接受由他們決定，[條件](https://signpath.org/terms.html)包括專案已經發行過、持續維護，GitHub 與 SignPath 帳號都開啟兩步驟驗證。
+- 核准後，在 [Release 流程](../.github/workflows/release.yml)的測試與發行之間加上[簽署的步驟](https://docs.signpath.io/trusted-build-systems/github)。
+  每次發行要由核准者手動同意，簽好的執行檔要重新壓縮並計算雜湊值。
+
+沒有採用的作法：
+
+- [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/quickstart)：公開信任的憑證只開放給特定國家，個人僅限美國與加拿大（2026 年 12 月查詢）。
+- 向憑證機構購買：每年付費，個人憑證會公開本人的姓名。
 
 剛開始簽署的程式仍可能短暫出現 SmartScreen 提示，要累積一定的下載量才會消失。
 
