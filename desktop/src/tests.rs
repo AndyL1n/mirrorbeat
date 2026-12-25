@@ -89,7 +89,10 @@ fn window(folder: &Folder) -> Window {
 
 /// files 是跟著程式一起開啟的檔案。
 fn window_with(folder: &Folder, files: Vec<PathBuf>) -> Window {
-    let settings = Settings::in_folder(&folder.0);
+    launch(Settings::in_folder(&folder.0), files)
+}
+
+fn launch(settings: Settings, files: Vec<PathBuf>) -> Window {
     Harness::builder()
         .with_size([1280.0, 860.0])
         .with_max_steps(4)

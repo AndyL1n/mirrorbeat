@@ -362,12 +362,14 @@ pub fn detect_again(outbox: Outbox, photos: Vec<(Arc<PathBuf>, String)>, cancel:
     });
 }
 
-/// 下載一支 YouTube 影片的聲音到新的資料夾。
+/// 下載一支 YouTube 影片的聲音，整首存進素材庫後準備選取片段。folder 是下載時用的新資料夾，存好就刪掉。
+/// 沒有素材庫或存不進去時，檔案留在 folder 裡直接使用。
 pub fn download(
     outbox: Outbox,
     (program, ffmpeg): (PathBuf, PathBuf),
     link: String,
     folder: PathBuf,
+    library: Option<Library>,
     cancel: Arc<AtomicBool>,
 ) {
     spawn(outbox, move |outbox| {
@@ -385,7 +387,24 @@ pub fn download(
             };
             outbox.send(Message::Stage(stage));
         };
-        youtube::download(&program, &ffmpeg, &link, &folder, &cancel, &report).map(Message::Downloaded)
+        let found = youtube::download(&program, &ffmpeg, &link, &folder, &cancel, &report)?;
+        let mut source = Source {
+            title: found.title.clone(),
+            path: found.path.clone(),
+            ..Default::default()
+        };
+        let failure = store(outbox, &ffmpeg, library.as_ref(), &mut source, Some(&found.id), &cancel);
+        if failure.is_ok() && source.track.is_none() {
+            outbox.send(Message::Log(format!("已下載：{}", source.title)));
+            outbox.send(Message::Downloaded(found));
+        } else {
+            let _ = std::fs::remove_dir_all(&folder); // 素材庫已經有一份，或是已經取消。
+        }
+        let failure = failure?;
+        if source.track.is_some() {
+            outbox.send(Message::Log(format!("已下載並存進音樂素材庫：{}", source.title)));
+        }
+        open_source(outbox, &ffmpeg, source, failure, &cancel)
     });
 }
 
@@ -404,42 +423,61 @@ pub fn open_track(
     cancel: Arc<AtomicBool>,
 ) {
     spawn(outbox, move |outbox| {
-        let mut failure = None;
-        if let Some(library) = &library {
-            let report = |text: &str| outbox.send(Message::Stage(text.into()));
-            match library.add(&source.path, &program, Some(&source.title), None, &cancel, &report) {
-                Ok(track) => {
-                    source.path = library.source(&track);
-                    source.editing = source.editing.filter(|editing| track.clip(&editing.clip).is_some());
-                    source.title = track.title;
-                    source.track = Some(track.id);
-                    list_tracks(outbox, library);
-                }
-                Err(error) if error == mirrorbeat::CANCELLED => return Err(error),
-                Err(error) => failure = Some(error),
-            }
-        }
-        let track = read_track(outbox, &program, source, &cancel)?;
-        // 磁碟滿了之類：音樂照樣能用。讀不出來的檔案在上面就已經回報了。
-        if let Some(error) = failure {
-            outbox.send(Message::Library(LibraryEvent::NotStored(error)));
-        }
-        Ok(Message::Track(track))
+        let failure = store(outbox, &program, library.as_ref(), &mut source, None, &cancel)?;
+        open_source(outbox, &program, source, failure, &cancel)
     });
 }
 
-/// 解碼整首音樂。
-pub fn read_track(outbox: &Outbox, program: &Path, source: Source, cancel: &AtomicBool) -> Result<Track, String> {
+/// 把整首存進素材庫，之後都用裡面的那一份。存不進去（例如磁碟滿了）時音樂照樣能用，只回傳原因。
+fn store(
+    outbox: &Outbox,
+    program: &Path,
+    library: Option<&Library>,
+    source: &mut Source,
+    youtube: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<Option<String>, String> {
+    let Some(library) = library else {
+        return Ok(None);
+    };
+    let report = |text: &str| outbox.send(Message::Stage(text.into()));
+    match library.add(&source.path, program, Some(&source.title), youtube, cancel, &report) {
+        Ok(track) => {
+            source.path = library.source(&track);
+            source.editing = source.editing.take().filter(|editing| track.clip(&editing.clip).is_some());
+            source.title = track.title;
+            source.track = Some(track.id);
+            list_tracks(outbox, library);
+            Ok(None)
+        }
+        Err(error) if error == mirrorbeat::CANCELLED => Err(error),
+        Err(error) => Ok(Some(error)),
+    }
+}
+
+/// 解碼整首音樂並開啟選段視窗。failure 是沒有存進素材庫的原因，和選段視窗一起出現才不會被它蓋住；
+/// 讀不出來的檔案只回報讀不出來。
+fn open_source(
+    outbox: &Outbox,
+    program: &Path,
+    source: Source,
+    failure: Option<String>,
+    cancel: &AtomicBool,
+) -> Result<Message, String> {
     outbox.send(Message::Stage("讀取音樂並繪製波形".into()));
     let (samples, stereo) = rayon::join(
         || audio::decode(program, &source.path, cancel),
         || audio::decode_stereo(program, &source.path, cancel),
     );
-    Ok(Track {
+    let track = Track {
         samples: samples?,
         stereo: Arc::new(stereo?),
         source,
-    })
+    };
+    if let Some(error) = failure {
+        outbox.send(Message::Library(LibraryEvent::NotStored(error)));
+    }
+    Ok(Message::Track(track))
 }
 
 /// 專案的一份片段，和它在素材庫裡的位置。

@@ -22,7 +22,7 @@ pub(super) struct Import {
     program: Option<PathBuf>,
     /// 測試會換掉它，才不會執行到這台電腦上真正的 yt-dlp。
     find: fn() -> Option<PathBuf>,
-    /// 這次執行下載過的音樂，同一支影片再貼一次就不必重新下載。
+    /// 這次執行下載過、但沒有存進素材庫的音樂；同一支影片再貼一次就不必重新下載。
     downloads: Vec<Download>,
     attempts: usize,
 }
@@ -204,6 +204,13 @@ impl App {
 
     fn fetch(&mut self, id: &str) {
         self.youtube.open = false;
+        let library = self.shelf.library.clone();
+        let stored = library.as_ref().and_then(|library| Some((library, library.find_youtube(id)?)));
+        if let Some((library, track)) = stored {
+            self.say(format!("素材庫裡已經有這支影片的音樂，直接使用：{}", track.title));
+            let path = library.source(&track);
+            return self.open_track(Source { title: track.title, path, ..Default::default() }, true);
+        }
         let known = self.youtube.downloads.iter().find(|known| known.id == id && known.path.is_file());
         if let Some(Download { title, path, .. }) = known.cloned() {
             self.say(format!("已經下載過，直接使用：{title}"));
@@ -218,15 +225,12 @@ impl App {
         self.youtube.attempts += 1;
         let folder = self.session.join(format!("youtube_{}", self.youtube.attempts));
         let cancel = self.start("從 YouTube 匯入");
-        tasks::download(self.outbox.clone(), (program, ffmpeg), self.youtube.link.clone(), folder, cancel);
+        tasks::download(self.outbox.clone(), (program, ffmpeg), self.youtube.link.clone(), folder, library, cancel);
     }
 
-    /// 新下載的音樂都從這裡進來。
+    /// 下載好、但沒有存進素材庫的音樂，檔案留在這次執行的暫存資料夾裡。
     pub(super) fn downloaded(&mut self, download: Download) {
-        self.busy = None;
-        self.say(format!("已下載：{}", download.title));
-        self.youtube.downloads.push(download.clone());
-        self.open_track(Source { title: download.title, path: download.path, ..Default::default() }, false);
+        self.youtube.downloads.push(download);
     }
 }
 

@@ -3,10 +3,11 @@
 #[path = "../../../tests/support/mod.rs"]
 mod support;
 
-use super::{settle, shot, song, wait, window, Folder, Window};
+use super::{launch, settle, shot, song, wait, window, Folder, Window};
 use crate::{app::App, settings::Settings};
 use eframe::egui::{accesskit::Role, Event, ViewportCommand, ViewportId};
 use egui_kittest::kittest::{NodeT, Queryable};
+use std::fs;
 use support::FakeYtDlp;
 
 const LINK: &str = "https://youtu.be/abcdefghijk?si=x";
@@ -101,12 +102,40 @@ fn imports_music_from_youtube() {
     assert_eq!(music.title, "合成的 節拍");
     assert!((music.bpm - 120.0).abs() < 3.0, "{}", music.bpm);
 
-    // 同一支影片再貼一次，連結寫法不同也不重新下載。
+    // 整首連同影片代號存進素材庫，下載用的資料夾不留著。
+    let library = window.state().library().clone();
+    let track = library.find_youtube("abcdefghijk").unwrap();
+    assert_eq!((track.title.as_str(), track.youtube.as_str(), track.clips.len()), ("合成的 節拍", "abcdefghijk", 1));
+    assert_eq!(fs::read(library.source(&track)).unwrap(), fs::read(installed.join("節拍.wav")).unwrap());
+    assert_eq!((music.source, music.library.unwrap().0), (library.source(&track), track.id.clone()));
+    let mut session = fs::read_dir(window.state().session()).unwrap().map(|entry| entry.unwrap().path());
+    assert!(!session.any(|path| path.is_dir()));
+
+    // 同一支影片再貼一次，連結寫法不同也不重新下載；重新開啟程式也一樣。
     let calls = fake.calls().len();
     open(&mut window, "https://www.youtube.com/watch?v=abcdefghijk&t=30");
     press(&mut window, "下載");
     wait(&mut window, "再選一次", App::is_trimming);
     assert_eq!(fake.calls().len(), calls);
+    press(&mut window, "取消");
+    drop(window);
+    let mut window = self::window(&folder);
+    settle(&mut window);
+    press(&mut window, "捨棄"); // 剛才的作品沒有存檔，會先詢問要不要還原。
+    window.state_mut().use_yt_dlp(Some(fake.program.clone()));
+    open(&mut window, LINK);
+    press(&mut window, "下載");
+    wait(&mut window, "再選一次", App::is_trimming);
+    assert_eq!(fake.calls().len(), calls);
+    press(&mut window, "取消");
+
+    // 從素材庫刪掉之後，就再下載一次。
+    library.remove(&track.id).unwrap();
+    open(&mut window, LINK);
+    press(&mut window, "下載");
+    wait(&mut window, "重新下載", App::is_trimming);
+    assert_eq!(fake.calls().len(), calls + 1);
+    assert!(library.find_youtube("abcdefghijk").unwrap().clips.is_empty(), "取消選段也會留下整首");
     press(&mut window, "取消");
 
     press(&mut window, "⚙ 設定…");
@@ -115,4 +144,51 @@ fn imports_music_from_youtube() {
     shot(&mut window, "youtube-7-settings");
     press(&mut window, "完成");
     assert_eq!(Settings::in_folder(&folder.0).yt_dlp, Some(fake.program));
+}
+
+/// 沒有素材庫，或素材庫寫不進去時，下載好的音樂還是要能用。
+#[test]
+fn youtube_music_works_without_a_library() {
+    if mirrorbeat::ffmpeg::find().is_none() {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    }
+    for name in ["youtube-missing", "youtube-unwritable"] {
+        let folder = Folder::new(name);
+        let installed = folder.0.join("程式");
+        let fake = FakeYtDlp::new(&installed);
+        song(&installed, 8);
+        fake.plan("plan", &[r#"info {"title": "節拍"}"#, "copy 節拍.wav"]);
+        let mut settings = Settings::in_folder(&folder.0);
+        let unwritable = name == "youtube-unwritable";
+        if unwritable {
+            let root = settings.folder.as_ref().unwrap();
+            fs::create_dir_all(root).unwrap();
+            fs::write(root.join("music"), b"").unwrap(); // 同名的檔案佔住了資料夾的位置。
+        } else {
+            settings.folder = None;
+        }
+        let mut window = launch(settings, Vec::new());
+        settle(&mut window);
+        window.state_mut().use_yt_dlp(Some(fake.program.clone()));
+        open(&mut window, LINK);
+        press(&mut window, "下載");
+        wait(&mut window, "波形", App::is_trimming);
+        settle(&mut window);
+        shot(&mut window, name);
+        if unwritable {
+            window.get_by_label("沒有存進素材庫");
+            press(&mut window, "知道了");
+        }
+        assert!(window.query_by_label("只存到素材庫").is_none());
+        press(&mut window, "使用這段");
+        wait(&mut window, "拍點", |app| !app.is_busy() && app.document().music.is_some());
+        let music = window.state().document().music.clone().unwrap();
+        assert!(music.library.is_none() && music.source.starts_with(window.state().session()));
+        assert_eq!(fs::read(&music.source).unwrap(), fs::read(installed.join("節拍.wav")).unwrap());
+        open(&mut window, LINK);
+        press(&mut window, "下載");
+        wait(&mut window, "再選一次", App::is_trimming);
+        assert_eq!(fake.calls().len(), 1, "這次執行下載過，不必再下載");
+    }
 }
