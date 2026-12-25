@@ -302,10 +302,11 @@ impl Document {
         }
     }
 
-    /// 每個片段都固定成現在的拍數。「鋪滿整首」時改了其中一個，其他的才不會跟著變。
-    pub fn fix_holds(&mut self, plan: &Plan) {
-        if !self.setup.fit || self.setup.uniform {
-            return;
+    /// 每個片段都固定成現在的拍數。「鋪滿整首」時改了其中一個，其他的才不會跟著變。回傳有沒有取消鋪滿。
+    pub fn fix_holds(&mut self, plan: &Plan) -> bool {
+        // 沒有拍點可以跟時本來就沒有鋪滿，以後加了音樂再鋪。
+        if !self.setup.fit || self.setup.uniform || !plan.score.follows {
+            return false;
         }
         let holds = plan.score.holds();
         for ((index, _, used), hold) in plan.places().zip(holds) {
@@ -315,6 +316,7 @@ impl Document {
             }
         }
         self.setup.fit = false;
+        true
     }
 
     // ------------------------------------------------------------ 畫面

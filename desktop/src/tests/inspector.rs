@@ -2,12 +2,12 @@
 
 use super::{
     photo, settle, shot,
-    timeline::{ends, fill},
+    timeline::{drag_with, ends, fill, holds},
     video::clip,
     wait, window, Folder, Window,
 };
 use crate::settings::Settings;
-use eframe::egui::{vec2, Role};
+use eframe::egui::{vec2, Event, Key, Modifiers, Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use mirrorbeat::project::Footage;
 
@@ -54,6 +54,17 @@ fn muting_a_video_keeps_its_volume() {
     window.state_mut().document_mut().items[0].shot.skip = true;
     settle(&mut window);
     assert!(window.query_by_label("關閉主畫面影片的原聲").is_none());
+}
+
+/// 在數字欄位裡打字，按 Enter 確認。
+fn enter(window: &mut Window, name: &str, text: &str) {
+    window.get_by_role_and_label(Role::SpinButton, name).click();
+    window.run_steps(3);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.event(Event::Text(text.into()));
+    window.run_steps(2);
+    window.key_press(Key::Enter);
+    settle(window);
 }
 
 /// 欄位或按鈕能不能用。
@@ -157,4 +168,65 @@ fn encoding_preferences_are_in_the_settings() {
     shot(&mut window, "inspector-encoding");
     assert!(window.query_by_label_contains("還沒有 FFmpeg").is_some());
     assert!(window.query_by_label_contains("會用處理器").is_none());
+}
+
+#[test]
+fn changing_one_length_keeps_the_others_like_the_timeline_does() {
+    let folder = Folder::new("lengths");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    window.state_mut().document_mut().setup.fit = true;
+    page(&mut window, "剪輯");
+    assert_eq!(ends(&window), [2.0, 4.0, 6.0, 8.0]);
+    enter(&mut window, "長度", "2");
+    assert_eq!((ends(&window), holds(&window)), (vec![1.0, 3.0, 5.0, 7.0], vec![2, 4, 4, 4]));
+    assert!(!window.state().document().setup.fit);
+    assert!(window.query_by_label_contains("已取消「鋪滿整首」").is_some(), "要告訴使用者");
+
+    // 勾選自訂秒數的當下，每一段都維持原本的長度。
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    settle(&mut window);
+    window.get_by_label("自訂秒數").click();
+    settle(&mut window);
+    assert_eq!(ends(&window), [1.0, 3.0, 5.0, 7.0]);
+}
+
+#[test]
+fn own_seconds_cannot_outlast_the_video() {
+    let folder = Folder::new("rest");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    window.state_mut().document_mut().items[0].shot.footage = Some(Footage { start: 1.0, ..Footage::new(3.5) });
+    page(&mut window, "剪輯");
+    window.get_by_label("自訂秒數").click();
+    settle(&mut window);
+    enter(&mut window, "從影片的", "2");
+    let shot = window.state().document().items[0].shot.clone();
+    assert_eq!((shot.footage.unwrap().start, shot.seconds), (2.0, Some(1.5)), "換了起點，剩下的長度也變短");
+}
+
+#[test]
+fn the_panel_follows_the_selection() {
+    let folder = Folder::new("selection");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    page(&mut window, "剪輯");
+    // 按住 Ctrl 加選第三張，面板說的就是剛點的這一張。
+    window.state_mut().document_mut().items[2].shot.whole = true;
+    let toggle = |window: &mut Window, time: f64| {
+        let place = window.state().spot("主畫面", time);
+        drag_with(window, Modifiers::COMMAND, place, place);
+    };
+    toggle(&mut window, 2.5);
+    assert_eq!(window.state().chosen(), (2, vec![0, 2]));
+    assert!(window.query_by_label("選取的 2 個片段").is_some() && window.query_by_label("主體定位").is_none());
+    // 取消選取剛點的，就換成還選著的那一張。
+    toggle(&mut window, 2.5);
+    assert_eq!(window.state().chosen(), (2, vec![0]));
+    assert!(window.query_by_label("主體定位").is_some() && window.query_by_label("重新偵測這張").is_some());
+    // 全部取消就沒有東西可以調。
+    toggle(&mut window, 0.5);
+    assert_eq!(window.state().chosen().1, Vec::<usize>::new());
+    shot(&mut window, "inspector-nothing");
+    assert!(window.query_by_label_contains("還沒有選取片段").is_some() && window.query_by_label("主體定位").is_none());
 }

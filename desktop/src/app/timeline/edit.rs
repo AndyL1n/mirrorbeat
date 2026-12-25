@@ -4,7 +4,11 @@
 
 use super::{Lane, Scale, SNAP};
 use crate::{
-    app::{inspector::Tab, photos::Moving, App, Pick},
+    app::{
+        inspector::{Tab, PINNED},
+        photos::Moving,
+        App, Pick,
+    },
     model::{Cover, Document, Item, Media, Plan, Song},
     tasks, theme,
 };
@@ -234,6 +238,9 @@ impl App {
         }
         if let Some((id, slot)) = slot {
             self.cover_to_main(id, Some(slot));
+        }
+        if gesture.before.setup.fit && !self.document.setup.fit {
+            self.say(PINNED); // 放開才算數，拖到一半還可以取消。
         }
         self.document.close_gaps();
         self.timeline.line = None;
@@ -635,7 +642,7 @@ impl App {
         let Some((span, _)) = plan.span(index) else {
             return;
         };
-        self.document.fix_holds(&plan);
+        self.pin_lengths(&plan);
         let score = &plan.score;
         let beat = |time: f64| score.beats_until(time).round().max(0.0) as usize;
         let from = if place == 0 { score.first } else { beat(span.start) };

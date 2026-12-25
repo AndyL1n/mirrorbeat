@@ -3,7 +3,7 @@
 use super::{layout::fold, viewer::percent, App, Pick};
 use crate::{
     icons::Icon,
-    model::{Document, Item, Song},
+    model::{Document, Item, Plan, Song},
     settings::Settings,
     theme,
     trim::clock,
@@ -16,9 +16,13 @@ use mirrorbeat::{
     fx::{Transition, Trigger},
     overlay::Style,
     photo::TimeSource,
-    project::{Footage, MAX_HOLD, MAX_VOLUME},
+    project::{Footage, Setup, Shot, MAX_HOLD, MAX_VOLUME},
+    score::SHORTEST,
 };
-use std::{collections::BTreeSet, ops::RangeInclusive};
+use std::{
+    collections::{BTreeSet, HashMap},
+    ops::RangeInclusive,
+};
 
 const PRESETS: [(u32, u32, &str); 6] = [
     (1080, 1920, "直式"),
@@ -28,6 +32,9 @@ const PRESETS: [(u32, u32, &str); 6] = [
     (720, 1280, "直式"),
     (2160, 3840, "4K 直式"),
 ];
+
+/// 單獨改了一段的長度時告訴使用者。
+pub(super) const PINNED: &str = "已取消「鋪滿整首」，其他片段維持現在的長度";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -121,6 +128,12 @@ fn style_rows(ui: &mut Ui, id: &str, style: &mut Style, fonts: &mut Option<Vec<S
     });
 }
 
+/// 自訂的秒數能有多長：影片只到播完為止。
+fn limit(shot: &Shot, seconds: f64) -> f64 {
+    let longest = shot.footage.map_or(3600.0, |footage| footage.rest());
+    seconds.min(longest).max(SHORTEST)
+}
+
 /// 影片素材的原聲音量。回傳有沒有改。
 fn own_sound(ui: &mut Ui, footage: &mut Footage) -> bool {
     let mut on = !footage.mute;
@@ -200,54 +213,40 @@ impl App {
             ui.weak("把照片或影片拖進視窗就會排到主畫面上。選了片段之後，在這裡調整它的長度與位置。");
             return;
         }
-        self.shot_section(ui);
-        self.subject_section(ui);
+        // 兩個區塊說的要是同一個片段。
+        let Some(index) = self.shown() else {
+            ui.weak("還沒有選取片段。點一下時間軸或左邊清單上的片段，就能在這裡調整。");
+            return;
+        };
+        self.shot_section(ui, index);
+        self.subject_section(ui, index);
+    }
+
+    /// 面板顯示的主畫面片段：選了好幾個時是目前這個；目前這個沒有選到就是選取的第一個。
+    fn shown(&self) -> Option<usize> {
+        let index = if self.selected.contains(&self.current) { self.current } else { *self.selected.first()? };
+        (index < self.document.items.len()).then_some(index)
+    }
+
+    /// 單獨改一段的長度之前呼叫：取消「鋪滿整首」，其他片段才不會跟著變。
+    pub(super) fn pin_lengths(&mut self, plan: &Plan) {
+        if self.document.fix_holds(plan) {
+            self.say(PINNED);
+        }
     }
 
     /// 主畫面選取的片段。
-    fn shot_section(&mut self, ui: &mut Ui) {
+    fn shot_section(&mut self, ui: &mut Ui, index: usize) {
         let plan = self.plan();
         let count = self.selected.len();
-        let Some(first) = self.first_selected().cloned() else {
-            ui.weak("還沒有選取片段");
-            return;
-        };
+        let first = self.document.items[index].clone();
         let name = if count > 1 { format!("選取的 {count} 個片段") } else { first.media.name.clone() };
         section(ui, &name, |ui| {
-            if let Some((span, used)) = plan.span(self.current).filter(|_| count == 1) {
+            if let Some((span, used)) = plan.span(index).filter(|_| count == 1) {
                 let when = format!("{} → {}（{:.2} 秒）", clock(span.start), clock(span.end), span.end - span.start);
                 ui.weak(if used { when } else { "音樂不夠長，這個片段不會輸出".into() });
             }
-            ui.horizontal_wrapped(|ui| {
-                let title = title(ui, "長度", 90.0);
-                let shot = &first.shot;
-                let mut hold = shot.hold;
-                let uniform = self.document.setup.uniform;
-                let plain = if shot.footage.is_some() && !uniform { "放完為止" } else { "預設拍數" };
-                let field = egui::DragValue::new(&mut hold)
-                    .range(0..=MAX_HOLD)
-                    .speed(0.05)
-                    .custom_formatter(|value, _| if value < 1.0 { plain.into() } else { format!("停 {value} 拍") })
-                    .custom_parser(|text| text.trim_matches(|letter: char| !letter.is_ascii_digit()).parse().ok());
-                let hint = "這幾段各停幾拍；調到 0 就是跟著「每張幾拍」。\n勾選「鋪滿整首」時會依比例分配：停 4 拍是停 2 拍的兩倍長";
-                let field = ui.add_enabled(shot.seconds.is_none(), field).labelled_by(title);
-                if field.on_hover_text(hint).changed() {
-                    self.edit_selected(|item| item.shot.hold = hold);
-                }
-                let mut own = shot.seconds.is_some();
-                let hint = "直接指定秒數，換片段的時刻不對齊拍點；下一段會再回到拍點上";
-                if ui.checkbox(&mut own, "自訂秒數").on_hover_text(hint).changed() {
-                    let now = plan.span(self.current).map_or(1.0, |(span, _)| span.end - span.start);
-                    let now = (now * 100.0).round() / 100.0;
-                    self.edit_selected(|item| item.shot.seconds = own.then_some(now));
-                }
-                if let Some(mut seconds) = shot.seconds {
-                    let field = egui::DragValue::new(&mut seconds).range(0.05..=3600.0).speed(0.01).suffix(" 秒");
-                    if ui.add(field).changed() {
-                        self.edit_selected(|item| item.shot.seconds = Some(seconds));
-                    }
-                }
-            });
+            ui.horizontal_wrapped(|ui| self.length_row(ui, &plan, index, &first.shot));
             ui.horizontal_wrapped(|ui| {
                 let mut skip = first.shot.skip;
                 let hint = "暫時排除，不會出現在影片裡，但照片和定位都留著";
@@ -264,7 +263,7 @@ impl App {
                 let mut changed = false;
                 ui.horizontal_wrapped(|ui| {
                     let title = title(ui, "從影片的", 70.0);
-                    let latest = (footage.length - 0.1).max(0.0);
+                    let latest = (footage.length - SHORTEST).max(0.0);
                     let field = seconds_field(&mut footage.start, "開頭").range(0.0..=latest);
                     changed |= ui.add(field).labelled_by(title).on_hover_text("從影片的第幾秒開始放").changed();
                     ui.weak(format!("整支 {}", clock(footage.length)));
@@ -273,30 +272,95 @@ impl App {
                     changed |= own_sound(ui, &mut footage);
                 }
                 if changed {
-                    self.edit_selected(|item| item.shot.footage = Some(footage));
+                    self.edit_selected(|item| {
+                        item.shot.footage = Some(footage);
+                        item.shot.seconds = item.shot.seconds.map(|seconds| limit(&item.shot, seconds));
+                    });
                 }
             }
         });
     }
 
-    fn subject_section(&mut self, ui: &mut Ui) {
-        let whole = self.document.items.get(self.current).is_some_and(|item| item.shot.whole);
-        if whole {
+    /// 片段停多久：幾拍或自訂的秒數。
+    fn length_row(&mut self, ui: &mut Ui, plan: &Plan, index: usize, shot: &Shot) {
+        let title = title(ui, "長度", 90.0);
+        let Setup { uniform, fit, .. } = self.document.setup;
+        let (video, fitted) = (shot.footage.is_some(), fit && !uniform && plan.score.follows);
+        let place = plan.places().position(|(known, ..)| known == index);
+        // 鋪滿時顯示分配到的拍數，才能從現在的長度開始調。
+        let given = place.and_then(|place| plan.score.holds().get(place).copied()).filter(|_| fitted && !video);
+        let mut hold = given.unwrap_or(shot.hold);
+        let (plain, zero) = match (video, uniform) {
+            (_, true) => ("預設拍數", "調到 0 就和其他片段等長"),
+            (true, false) => ("放完為止", "調到 0 就放到影片播完為止"),
+            (false, false) => ("預設拍數", "調到 0 就是跟著「每張幾拍」"),
+        };
+        let mut hint = format!("選取的片段各停幾拍；{zero}。");
+        if video {
+            hint += "\n影片不夠長時只能放到播完";
+        }
+        if fitted {
+            hint += "\n改了之後會取消「鋪滿整首」，其他片段維持現在的長度";
+        }
+        let field = egui::DragValue::new(&mut hold)
+            .range(0..=MAX_HOLD)
+            .speed(0.05)
+            .custom_formatter(|value, _| if value < 1.0 { plain.into() } else { format!("停 {value} 拍") })
+            .custom_parser(|text| text.trim_matches(|letter: char| !letter.is_ascii_digit()).parse().ok());
+        let field = ui.add_enabled(shot.seconds.is_none(), field).labelled_by(title);
+        if field.on_hover_text(hint).on_disabled_hover_text("正在使用自訂秒數").changed() {
+            self.pin_lengths(plan);
+            self.edit_selected(|item| item.shot.hold = hold);
+        }
+        let mut own = shot.seconds.is_some();
+        let hint = "直接指定秒數，換片段的時刻不對齊拍點；下一段會再回到拍點上";
+        if ui.checkbox(&mut own, "自訂秒數").on_hover_text(hint).changed() {
+            // 從各自現在的長度開始改，勾選的當下畫面才不會動。
+            let lengths: HashMap<u64, f64> = plan
+                .places()
+                .filter_map(|(index, span, _)| Some((self.document.items.get(index)?.id, span.end - span.start)))
+                .collect();
+            if own {
+                self.pin_lengths(plan);
+            }
+            self.edit_selected(|item| {
+                let now = lengths.get(&item.id).copied().unwrap_or(1.0);
+                item.shot.seconds = own.then(|| limit(&item.shot, (now * 100.0).round() / 100.0));
+            });
+        }
+        if let Some(mut seconds) = shot.seconds {
+            let longest = limit(shot, 3600.0);
+            let field = egui::DragValue::new(&mut seconds).range(SHORTEST..=longest).speed(0.01).suffix(" 秒");
+            let field = ui.add(field);
+            let field = if video { field.on_hover_text(format!("影片從起點算起剩下 {longest:.2} 秒")) } else { field };
+            if field.changed() {
+                self.edit_selected(|item| item.shot.seconds = Some(limit(&item.shot, seconds)));
+            }
+        }
+    }
+
+    fn subject_section(&mut self, ui: &mut Ui, index: usize) {
+        let shot = &self.document.items[index].shot;
+        if shot.whole {
             return;
         }
+        let found = shot.found;
         section(ui, "主體定位", |ui| {
             ui.weak("在原圖上：圈內拖曳移動，圓周拖曳或滾輪縮放。");
-            if let Some(found) = self.document.items.get(self.current).and_then(|item| item.shot.found) {
+            if let Some(found) = found {
                 let Circle { x, y, radius } = found.circle;
                 ui.monospace(format!("圓心 ({x:.0}, {y:.0})　半徑 {radius:.0}px"));
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.button("重新偵測這張").clicked() {
-                    self.detect_again(&BTreeSet::from([self.current]));
+                let count = self.selected.len();
+                let text = if count > 1 { format!("重新偵測選取的 {count} 張") } else { "重新偵測這張".into() };
+                if ui.button(text).clicked() {
+                    self.detect_again(&self.selected.clone());
                 }
                 let pick = ui.toggle_value(&mut self.viewer.picking, "點選主體位置");
                 if pick.on_hover_text("按下後在原圖上點一下主體中心，會自動吸附到圓形邊緣").clicked() {
                     self.settings.source_open = true;
+                    self.current = index; // 原圖要換成面板上的這一張。
                 }
             });
         });

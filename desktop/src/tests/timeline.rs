@@ -28,7 +28,7 @@ pub(super) fn ends(window: &Window) -> Vec<f64> {
     plan.score.spans.iter().map(|span| (span.end * 100.0).round() / 100.0).collect()
 }
 
-fn holds(window: &Window) -> Vec<u32> {
+pub(super) fn holds(window: &Window) -> Vec<u32> {
     window.state().document().items.iter().map(|item| item.shot.hold).collect()
 }
 
@@ -51,7 +51,7 @@ fn close(a: f64, b: f64) -> bool {
 }
 
 /// 按住某個按鍵拖曳。
-fn drag_with(window: &mut Window, modifiers: Modifiers, from: Pos2, to: Pos2) {
+pub(super) fn drag_with(window: &mut Window, modifiers: Modifiers, from: Pos2, to: Pos2) {
     window.event(Event::ModifiersChanged(modifiers));
     drag(window, from, to);
     window.event(Event::ModifiersChanged(Modifiers::NONE));

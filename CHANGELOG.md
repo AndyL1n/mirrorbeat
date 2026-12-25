@@ -50,6 +50,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The BPM next to the play button belongs to the song at the playhead instead of always the first one, and it follows 「指定 BPM」
   while it is being changed. The number of beats counts only the part that is used.
 - Without FFmpeg, the panel no longer claims that the computer has no usable GPU encoder.
+- Changing the length of a clip in the inspector no longer changes the length of the others when “fill the whole song” is on: it works like trimming and splitting on the timeline, and all of them say that the option was turned off. Custom seconds stop at the end of the video, and with no clip or several clips selected the inspector describes the clips that are really selected.
 
 ### 繁體中文
 
@@ -86,6 +87,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 超過 20 分鐘的同一首音樂用了相距很遠的兩段時，背景不會再不停地重新分析。
 - 播放鍵旁的 BPM 是播放頭這裡的那一首，不再固定是第一首，調整「指定 BPM」時也會馬上跟著變；拍點數只計算用到的這一段。
 - 還沒有 FFmpeg 時，不會再說這台電腦沒有可用的顯示卡編碼器。
+- 開著「鋪滿整首」時在屬性面板改一個片段的長度，不再連帶改變其他片段：做法和在時間軸上修剪、分割一樣，而且都會說明這個選項已取消。自訂秒數最長到影片結尾；沒有選取或選取多個片段時，屬性面板說的就是真正選取的那些。
 
 ## [2.0.1] - 2026-12-25
 
