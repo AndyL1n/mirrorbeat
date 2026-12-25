@@ -168,6 +168,11 @@ fn take_sound(program: &Path, input: &Path, output: &Path, cancel: &AtomicBool) 
 }
 
 impl Clip {
+    /// 是不是整首歌的這一段。
+    pub fn is_at(&self, range: (f64, f64)) -> bool {
+        is_same(self.range, range)
+    }
+
     fn read(value: &Value) -> Option<Self> {
         let range = (second(&value["start"])?, second(&value["end"])?);
         let id = value["id"].as_str().filter(|id| is_hex(id, 8) && range.0 < range.1)?;
@@ -455,7 +460,8 @@ impl Library {
     // ------------------------------------------------------------ 片段
 
     /// 存一個片段，wav 是剪好的檔案，複製一份進素材庫。replace 是要覆蓋的片段；
-    /// 沒有指定時，起訖點一樣的已經有了就不重複存。name 可以留空。
+    /// 沒有指定時，起訖點一樣的已經有了就不重複存，除非取了別的名字：那是另一個片段，不能改掉原本的名稱。
+    /// name 可以留空。
     pub fn save_clip(
         &self,
         id: &str,
@@ -473,13 +479,9 @@ impl Library {
         let folder = self.folder(id)?;
         let _lock = self.lock()?;
         let mut track = self.existing(id)?;
-        let same = track.clips.iter_mut().find(|clip| replace.is_none() && is_same(clip.range, range));
-        if let Some(clip) = same {
-            if !name.is_empty() {
-                clip.name = name;
-            }
-            let clip = clip.clone();
-            return self.write(&track).map(|()| clip);
+        let is_known = |clip: &&Clip| clip.is_at(range) && (name.is_empty() || clip.name == name);
+        if let Some(clip) = track.clips.iter().find(is_known).filter(|_| replace.is_none()) {
+            return Ok(clip.clone());
         }
         let file = format!("clip_{}.wav", random(8));
         let path = folder.join(&file);
@@ -763,7 +765,14 @@ mod tests {
         let second = library.save_clip(ID, (4.0, 8.0), &one, " 副  歌 ", None).unwrap();
         assert_eq!((first.name.as_str(), second.name.as_str()), ("片段 1", "副 歌"));
         assert_eq!(library.save_clip(ID, (2.0004, 8.0), &one, "", None).unwrap().id, first.id, "同一段不重複存");
+        assert_eq!(library.save_clip(ID, (4.0, 8.0), &one, "副 歌", None).unwrap().id, second.id);
         assert_eq!((library.track(ID).unwrap().clips.len(), files()), (2, 4));
+
+        // 同一段取了別的名字就是另一個片段，原本的名稱不變。
+        let third = library.save_clip(ID, (2.0, 8.0), &one, "前奏", None).unwrap();
+        assert!(third.id != first.id && third.name == "前奏");
+        assert_eq!(library.track(ID).unwrap().clip(&first.id).unwrap().name, "片段 1");
+        library.remove_clip(ID, &third.id).unwrap();
 
         library.set_analysis(ID, &first.id, (2.0, 8.0), 60.0, &analysis_of(&[0.123_456, 0.5])).unwrap();
         library.set_analysis(ID, &first.id, (0.0, 5.0), 0.0, &analysis_of(&[1.0])).unwrap();
