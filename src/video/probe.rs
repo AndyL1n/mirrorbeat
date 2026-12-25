@@ -282,10 +282,12 @@ fn end_of_packets(text: &str) -> (usize, Option<f64>) {
     });
     let (mut count, mut end) = (0, i64::MIN);
     for line in text.lines().filter(|line| line.starts_with("0,")) {
-        let mut times = line.split(',').skip(2).map(|field| field.trim().parse::<i64>().ok());
-        let (Some(Some(start)), Some(Some(length))) = (times.next(), times.next()) else {
+        let mut times = line.split(',').skip(1).map(|field| field.trim().parse::<i64>().ok());
+        let (Some(Some(decoded)), Some(Some(shown)), Some(Some(length))) = (times.next(), times.next(), times.next()) else {
             continue;
         };
+        // AVI 只有解碼的順序，沒有顯示的時間，FFmpeg 以最小的整數表示。
+        let start = if shown == i64::MIN { decoded } else { shown };
         let flags = line.rsplit_once("F=0x").and_then(|(_, flags)| u32::from_str_radix(flags.trim(), 16).ok());
         if flags.is_some_and(|flags| flags & 4 != 0) {
             continue; // 剪掉的部分還留在檔案裡，但播放時看不到。
@@ -385,6 +387,8 @@ Output #0, null, to 'pipe:':
         let packets = "#software: x\n#tb 0: 1/600\n#media_type 0: video\n0, 40, 60, 20, 9, 0x1\n\
                        0, 60, 100, 20, 9, 0x1, F=0x0\n0, 80, 80, 20, 9, 0x1, F=0x10\n0, 100, 160, 20, 9, 0x1, F=0x4\n";
         assert_eq!(end_of_packets(packets), (3, Some(0.2)), "剪掉的封包不算");
+        let avi = "#tb 0: 1/30\n0, 88, -9223372036854775808, 1, 9, 0x1\n0, 89, -9223372036854775808, 1, 9, 0x1\n";
+        assert_eq!(end_of_packets(avi), (2, Some(3.0)), "沒有顯示時間時看解碼的順序");
         assert_eq!(end_of_packets("#tb 0: 1/600\n"), (0, None));
         assert_eq!(end_of_packets(""), (0, None));
         assert_eq!(usual_rate(Some(29.98), Some(30.0)), Some(30.0));

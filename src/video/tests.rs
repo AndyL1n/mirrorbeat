@@ -136,6 +136,9 @@ fn every_moment_has_exactly_one_picture() {
     assert!((bench.probe(&late).seconds - 3.0).abs() < 0.01);
     assert_eq!((bench.numbers(&late, 0.0, 30), bench.numbers(&late, 2.0, 30)), (all.clone(), all[60..].to_vec()));
 
+    let old = bench.numbered("舊.avi", 30, 90, &[]);
+    assert_eq!(bench.probe(&old).seconds, 3.0, "AVI 沒有寫顯示的時間");
+
     // 縮放後的大小由呼叫的人決定，不必是偶數。
     let small = Size { width: 81, height: 49 };
     let mut reader = bench.open(&path, 1.5, 30, small);
