@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### English
+
+- Gate desktop-only Rust modules, dependencies, binary, and CLI/desktop tests behind the default `desktop` feature so the pure algorithm core builds without image, font, or media-decoding crates under `--no-default-features --lib`.
+
+### 繁體中文
+
+- 將 Rust 桌面限定模組、依賴套件、執行檔與桌面／CLI 測試改由預設啟用的 `desktop` feature 控制，讓純演算法核心可在 `--no-default-features --lib` 下不帶入影像、字型與影音解碼套件編譯。
+
 ## [2.0.0] - 2026-12-25
 
 ### English
