@@ -85,3 +85,14 @@ cargo test --release --locked --test audio benchmark_sound -- --ignored --nocapt
 2. **補上只有 Windows 才有的部分。** 可以從原始碼裡的 `cfg(windows)` 找起，例如檔案鎖、在檔案總管中顯示，以及啟動時的保護。
 3. **打包成 `MirrorBeat.app`。** 確認使用者資料的位置、簽章與[公證](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)。
 4. **驗收。** 在沒有開發工具的 Mac 上從 Finder 啟動，完成匯入、預覽、存檔與輸出，並通過自檢。顯示卡編碼使用 VideoToolbox，不能用時改用處理器。
+
+## 行動端核心與 `.xcframework`
+
+桌面版與行動端共用同一份純 Rust 演算法（MIT）。透過 `default = ["desktop"]` feature 隔離影像解碼、字型與外部工具依賴後，純核心可在 `--no-default-features --features ffi --lib` 下只依賴 `rayon` 編譯並封裝成 `.xcframework`。
+
+| 階段 | 內容 | 狀態 |
+| --- | --- | --- |
+| Core feature 拆分 | `Cargo.toml` 與 `src/lib.rs` 加入 `desktop`、`ffi` feature，桌面／CLI 測試標記 `required-features = ["desktop"]` | 已在 `feat/ios-core` 分支實作，由 `ios-core.yml` 在 `macos-15` 驗證 |
+| C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已在 `feat/ios-core` 分支實作，待 CI 驗證 |
+| 自動建置與發布 | [`.github/workflows/ios-core.yml`](../.github/workflows/ios-core.yml) 於 `core-v*` tag 發布 `MirrorBeatCore.xcframework.zip`、`.sha256` 與 Swift 封裝 | 已新增，待實測 |
+| 圓形偵測純緩衝介面 | 讓 `detect.rs` 可接收原始像素與尺寸，而不綁定 `photo::Photo` | 待辦 |
