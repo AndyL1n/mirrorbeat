@@ -453,17 +453,21 @@ impl History {
         }
     }
 
-    pub fn undo_name(&self) -> Option<&'static str> {
+    /// 現在按復原會退回哪件事。還沒算完成一步的編輯也算，因為按下去時它會先成為一步。
+    pub fn undo_name(&self, document: &Document) -> Option<&'static str> {
+        if !self.is_settled(document) {
+            return Some(describe(&self.settled, document));
+        }
         self.undo.last().map(|before| describe(before, &self.settled))
     }
 
-    pub fn redo_name(&self) -> Option<&'static str> {
-        self.redo.last().map(|after| describe(&self.settled, after))
+    pub fn redo_name(&self, document: &Document) -> Option<&'static str> {
+        self.redo.last().filter(|_| self.is_settled(document)).map(|after| describe(&self.settled, after))
     }
 
     pub fn undo(&mut self, document: &mut Document) -> Option<&'static str> {
         self.commit(document);
-        let name = self.undo_name()?;
+        let name = self.undo_name(document)?;
         let before = self.undo.pop()?;
         self.redo.push(std::mem::replace(&mut self.settled, before));
         self.apply(document);
@@ -472,7 +476,7 @@ impl History {
 
     pub fn redo(&mut self, document: &mut Document) -> Option<&'static str> {
         self.commit(document);
-        let name = self.redo_name()?;
+        let name = self.redo_name(document)?;
         let after = self.redo.pop()?;
         self.undo.push(std::mem::replace(&mut self.settled, after));
         self.apply(document);
@@ -483,6 +487,16 @@ impl History {
         *document = self.settled.clone();
         self.seen = self.settled.clone();
     }
+}
+
+/// 其中一段在原地變短，而且多出來的那段剛好接在它後面，就是分割出來的。每一段是名稱、開始與結束。
+fn is_split<T: PartialEq>(before: &[(T, f64, f64)], after: &[(T, f64, f64)]) -> bool {
+    const TOUCH: f64 = 1e-6;
+    let cut = |(name, at, end): &(T, f64, f64)| {
+        let shorter = before.iter().any(|old| old.0 == *name && old.1 == *at && old.2 > *end + TOUCH);
+        shorter && after.iter().any(|next| next.0 == *name && (next.1 - end).abs() < TOUCH)
+    };
+    before.len() + 1 == after.len() && after.iter().any(cut)
 }
 
 /// 兩個狀態之間做了什麼，給按鈕提示與狀態列用。
@@ -496,17 +510,17 @@ fn describe(before: &Document, after: &Document) -> &'static str {
         }
     }
     let (old, new) = (&before.setup, &after.setup);
+    // 在主畫面與子畫面之間搬動時兩邊都變了，要最先看。
+    let moved = before.covers.len() != after.covers.len() && before.items.len() != after.items.len();
+    if moved {
+        return if after.covers.len() > before.covers.len() { "移到子畫面" } else { "移到主畫面" };
+    }
     let known = |item: &&Item| before.items.iter().any(|other| other.id == item.id);
     let fresh = after.items.iter().find(|item| !known(item));
     if before.items.len() + 1 == after.items.len()
         && fresh.is_some_and(|item| before.items.iter().any(|other| Arc::ptr_eq(&other.media, &item.media)))
     {
         return "分割片段";
-    }
-    // 在主畫面與子畫面之間搬動時兩邊都變了，先看主畫面。
-    let moved = before.covers.len() != after.covers.len() && before.items.len() != after.items.len();
-    if moved {
-        return if after.covers.len() > before.covers.len() { "移到子畫面" } else { "移到主畫面" };
     }
     if let Some(name) = counted(before.items.len(), after.items.len(), ["加入照片與影片", "移除片段"]) {
         return name;
@@ -522,6 +536,24 @@ fn describe(before: &Document, after: &Document) -> &'static str {
         } else {
             "片段設定"
         };
+    }
+    let covers = |document: &Document| -> Vec<_> {
+        document.covers.iter().map(|cover| (cover.layer.path.clone(), cover.layer.at, cover.end())).collect()
+    };
+    let songs = |document: &Document| -> Vec<_> {
+        document.songs.iter().map(|song| (song.sound.path.clone(), song.sound.at, song.sound.end())).collect()
+    };
+    // 一直顯示到結尾的標題沒有結束的時間。
+    let titles = |document: &Document| -> Vec<_> {
+        let end = |title: &Title| if title.seconds > 0.0 { title.at + title.seconds } else { f64::INFINITY };
+        document.setup.texts.titles.iter().map(|title| (title.text.clone(), title.at, end(title))).collect()
+    };
+    if is_split(&covers(before), &covers(after)) {
+        return "分割子畫面";
+    } else if is_split(&songs(before), &songs(after)) {
+        return "分割音樂";
+    } else if is_split(&titles(before), &titles(after)) {
+        return "分割標題";
     }
     if let Some(name) = counted(before.covers.len(), after.covers.len(), ["加入子畫面", "移除子畫面"]) {
         return name;

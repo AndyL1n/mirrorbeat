@@ -145,7 +145,7 @@ pub struct App {
     /// 這次執行的工作資料夾，結束時會整包刪掉。
     session: PathBuf,
     clips: usize,
-    /// 最後一次按在左邊的素材上；方向鍵才知道要給誰。
+    /// 最後一次按在左邊的素材上；方向鍵才知道要給誰。要用 is_list_active 問，收起來的清單不算。
     materials: bool,
 }
 
@@ -595,6 +595,13 @@ impl App {
         }
     }
 
+    /// 用按鍵做的一個動作自成一步，連按得再快也不會和前後的混在一起。
+    fn step(&mut self, edit: impl FnOnce(&mut Self)) {
+        self.history.commit(&self.document);
+        edit(self);
+        self.history.commit(&self.document);
+    }
+
     fn shortcuts(&mut self, ui: &Ui, frame: &eframe::Frame) {
         if egui::DragAndDrop::has_any_payload(ui.ctx()) || self.timeline.is_dragging() {
             return; // 片段拖到一半時不能換掉選取的東西。
@@ -602,17 +609,14 @@ impl App {
         self.library_shortcuts(ui);
         let typing = ui.ctx().egui_wants_keyboard_input();
         let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
-        // 正在輸入數字或文字時也一樣復原整個專案，而不是只復原那一格。
-        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
-            self.undo(true);
-        } else if pressed(Modifiers::COMMAND, Key::Z) {
-            self.undo(false);
-        }
-        if pressed(Modifiers::NONE, Key::F3) {
-            self.next_review();
-        }
-        if pressed(Modifiers::NONE, Key::F4) {
-            self.mark_ok();
+        // 正在輸入數字或標題時也一樣復原整個專案，而不是只復原那一格。
+        // 素材庫的搜尋與改名不是專案的內容，留給輸入框自己復原，才不會改到沒在看的東西。
+        if !library::is_typing(ui.ctx()) {
+            if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
+                self.undo(true);
+            } else if pressed(Modifiers::COMMAND, Key::Z) {
+                self.undo(false);
+            }
         }
         if pressed(Modifiers::COMMAND, Key::B) {
             self.toggle_library();
@@ -632,19 +636,24 @@ impl App {
         if typing {
             return;
         }
+        if pressed(Modifiers::NONE, Key::F3) {
+            self.next_review();
+        }
+        if pressed(Modifiers::NONE, Key::F4) {
+            self.step(Self::mark_ok);
+        }
         if pressed(Modifiers::NONE, Key::Delete) {
-            self.remove_picked();
+            self.step(Self::remove_picked);
         }
         if pressed(Modifiers::NONE, Key::Space) {
             self.toggle_play();
         }
-        if self.materials && !self.is_library_visible() {
-            self.photo_shortcuts(ui);
-        } else {
-            self.playhead_shortcuts(ui);
-            if pressed(Modifiers::COMMAND, Key::A) {
-                self.select_all();
-            }
+        if self.is_list_active() && !self.is_library_visible() {
+            self.photo_shortcuts(ui); // 清單用不到的左右鍵，留給下面的播放頭。
+        }
+        self.playhead_shortcuts(ui);
+        if pressed(Modifiers::COMMAND, Key::A) {
+            self.select_all();
         }
         self.timeline_shortcuts(ui);
     }
@@ -827,6 +836,12 @@ impl App {
     }
 }
 
+/// 對話框在最上面時才收按鍵，收下之後別的視窗就看不到了。要在按鈕都畫完之後才問，按鈕自己先用。
+fn takes_key<T>(modal: &egui::ModalResponse<T>, key: Key) -> bool {
+    let context = &modal.response.ctx;
+    modal.is_top_modal && context.input_mut(|input| input.consume_key(Modifiers::NONE, key))
+}
+
 /// 系統的選檔視窗。測試時不能打開：它會等人操作，也會蓋在使用者的畫面上。
 fn file_dialog(frame: &eframe::Frame) -> rfd::FileDialog {
     if cfg!(test) {
@@ -891,6 +906,8 @@ impl eframe::App for App {
             self.shortcuts(ui, frame);
         }
         self.check_pick();
+        // 照片清單開著時，剛加上或換到時間軸上的東西成為選取的對象，按鍵也跟著過去。
+        self.materials &= self.pick.is_none() || self.is_library_visible();
         self.sync_sound();
         let covers = self.document.covers.iter().map(|cover| &cover.media);
         self.films.want(self.ffmpeg.as_deref(), self.document.items.iter().map(|item| &item.media).chain(covers));
@@ -962,6 +979,11 @@ impl App {
     /// 時間軸上這支影片已經有幾張小圖。
     pub fn film(&self, media: &Media) -> usize {
         self.films.count(&media.path)
+    }
+
+    /// 跳出一個訊息視窗。
+    pub fn tell(&mut self, title: &str) {
+        self.warn(title, "內容");
     }
 
     pub fn picked(&self) -> Option<Pick> {

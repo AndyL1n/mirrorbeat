@@ -113,7 +113,12 @@ impl Trim {
                         .fixed_decimals(3)
                         .range(0.0..=self.duration)
                         .suffix(" 秒");
-                    changed |= ui.add(field).labelled_by(title).changed();
+                    let field = ui.add(field).labelled_by(title);
+                    changed |= field.changed();
+                    if field.lost_focus() {
+                        // 這個 Enter 是確認數字，不能接著當成「使用這段」。
+                        ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                    }
                 }
                 if changed {
                     self.lock = false;

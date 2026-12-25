@@ -125,6 +125,20 @@ pub(super) struct Shelf {
     area: Option<Rect>,
 }
 
+/// 搜尋與改名的輸入框。識別碼固定：清單在背景重讀、列數變了，也不會失去焦點。
+fn search_field() -> egui::Id {
+    egui::Id::unique("music-search")
+}
+
+fn name_field() -> egui::Id {
+    egui::Id::unique("music-name")
+}
+
+/// 正在素材庫的搜尋或改名欄位裡打字。
+pub(super) fn is_typing(context: &egui::Context) -> bool {
+    context.memory(|memory| memory.focused()).is_some_and(|id| id == search_field() || id == name_field())
+}
+
 /// 列表用的時間，四捨五入到秒。
 fn minutes(seconds: f64) -> String {
     let seconds = seconds.max(0.0).round() as u64;
@@ -173,8 +187,11 @@ impl Shelf {
 
     /// 選取的項目。收合起來或被搜尋濾掉的不算，按鈕和快捷鍵才不會動到看不見的東西。
     fn chosen(&self) -> Option<(&Track, Option<&Clip>)> {
-        let (track, clip) = self.find(self.chosen.as_ref()?)?;
-        self.is_shown(&self.words(), track, clip).then_some((track, clip))
+        self.find(self.chosen.as_ref()?).filter(|&(track, clip)| self.is_shown(&self.words(), track, clip))
+    }
+
+    fn is_listed(&self, entry: &Entry) -> bool {
+        self.find(entry).is_some_and(|(track, clip)| self.is_shown(&self.words(), track, clip))
     }
 
     fn is_enabled(&self, act: Act) -> bool {
@@ -229,21 +246,29 @@ impl Shelf {
         self.tracks().iter().find(|track| library.source(track) == song.sound.path)
     }
 
-    /// 選取往下（或往上）移動。
-    fn step(&mut self, step: isize) {
+    /// 目前列出來的項目，由上到下。
+    fn entries(&self) -> Vec<Entry> {
         let tracks = self.tracks();
-        let entries: Vec<Entry> = self
-            .lines()
+        self.lines()
             .into_iter()
             .map(|(track, clip)| Entry {
                 track: tracks[track].id.clone(),
                 clip: clip.map(|clip| tracks[track].clips[clip].id.clone()),
             })
-            .collect();
+            .collect()
+    }
+
+    /// 選取往下（或往上）移動。
+    fn step(&mut self, step: isize) {
+        let entries = self.entries();
         let place = entries.iter().position(|entry| Some(entry) == self.chosen.as_ref());
         let next = place.map_or(0, |place| place.saturating_add_signed(step));
-        if let Some(entry) = entries.into_iter().nth(next) {
-            self.chosen = Some(entry);
+        self.choose(entries.into_iter().nth(next));
+    }
+
+    fn choose(&mut self, entry: Option<Entry>) {
+        if entry.is_some() {
+            self.chosen = entry;
             self.reveal = true;
         }
     }
@@ -621,8 +646,12 @@ impl App {
 
     /// 每一格都要顧的事：試聽與專案的音樂不能疊在一起、播完要收尾、別的視窗可能改過素材庫。
     pub(super) fn watch_library(&mut self, ui: &Ui) {
-        // 輸入框跟著面板一起消失時，打好的名稱先存起來。
-        if let Some(renaming) = self.shelf.renaming.take_if(|_| !(self.shelf.open && self.settings.library_open)) {
+        // 輸入框跟著面板或那一列一起消失時，打好的名稱先存起來；不然那一列再出現時會卡在改名的樣子。
+        let visible = self.is_library_visible();
+        let gone = |renaming: &Renaming| !visible || !self.shelf.is_listed(&renaming.entry);
+        let gone = self.shelf.renaming.as_ref().is_some_and(gone);
+        // 別的工作還沒做完時存不進去，先等它。
+        if let Some(renaming) = self.shelf.renaming.take_if(|_| gone && self.busy.is_none()) {
             self.rename(renaming.entry, renaming.name);
         }
         let playing = self.player.is_playing();
@@ -645,6 +674,9 @@ impl App {
         let panel = |pointer: &Pos2| ui.ctx().layer_id_at(*pointer).is_none_or(|layer| layer.order == Order::Background);
         if let Some(pointer) = pressed.filter(panel) {
             self.materials = self.shelf.area.is_some_and(|area| area.contains(pointer));
+            if self.materials && !self.shelf.open {
+                self.pick = None; // 按在照片清單上，刪除鍵就不能再對著時間軸上的標題或音樂。
+            }
         }
     }
 
@@ -662,6 +694,11 @@ impl App {
         self.shelf.open && self.settings.library_open
     }
 
+    /// 方向鍵、刪除鍵這些現在是不是給左側的清單；不是的話就給時間軸。
+    pub(super) fn is_list_active(&self) -> bool {
+        self.materials && self.settings.library_open
+    }
+
     pub(super) fn show_library(&mut self, open: bool) {
         if open && !self.settings.library_open {
             self.toggle_library(); // 左側面板收起來了，先展開。
@@ -670,12 +707,18 @@ impl App {
         self.materials = true;
         if open {
             self.reload_library();
+        } else {
+            self.pick = None; // 切到照片分頁，按鍵就給照片。
         }
+    }
+
+    /// 面板收起來了，原本的位置不再算是清單。
+    pub(super) fn forget_list_area(&mut self) {
+        self.shelf.area = None;
     }
 
     /// 左側面板：主畫面的素材與音樂素材庫共用，以上方的分頁切換。
     pub(super) fn side_panel(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
-        self.shelf.area = Some(ui.max_rect());
         ui.horizontal(|ui| {
             for (open, title) in [(false, "照片與影片"), (true, "音樂素材庫")] {
                 let tab = ui.selectable_label(self.shelf.open == open, RichText::new(title).size(14.0));
@@ -686,6 +729,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| self.close_library_button(ui));
         });
         ui.separator();
+        self.shelf.area = Some(ui.available_rect_before_wrap());
         if self.shelf.open {
             self.library_panel(ui, frame);
         } else {
@@ -706,7 +750,7 @@ impl App {
             ui.weak("還沒有音樂。匯入的音樂都會自動存到這裡，之後可以重複使用。");
         } else {
             ui.label(RichText::new(format!("{} 首音樂、{clips} 個片段", tracks.len())).strong());
-            let field = egui::TextEdit::singleline(&mut self.shelf.search).hint_text("搜尋曲名或片段");
+            let field = egui::TextEdit::singleline(&mut self.shelf.search).id(search_field()).hint_text("搜尋曲名或片段");
             ui.add(field.desired_width(f32::INFINITY));
         }
         let actions = egui::Panel::bottom("library-actions").show_separator_line(false).frame(egui::Frame::NONE);
@@ -916,8 +960,7 @@ impl App {
         let Some(renaming) = &mut self.shelf.renaming else {
             return;
         };
-        // 固定的識別碼：清單在背景重讀、列數變了，輸入框也不會失去焦點。
-        let field = egui::TextEdit::singleline(&mut renaming.name).id(egui::Id::unique("music-name")).char_limit(200);
+        let field = egui::TextEdit::singleline(&mut renaming.name).id(name_field()).char_limit(200);
         let field = ui.put(area.shrink(1.0), field);
         if !renaming.ready {
             renaming.ready = true;
@@ -969,18 +1012,26 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::M) {
             self.show_library(!self.is_library_visible());
         }
-        if !self.is_library_visible() || !self.materials || ui.ctx().egui_wants_keyboard_input() {
+        if !self.is_library_visible() || !self.is_list_active() || ui.ctx().egui_wants_keyboard_input() {
             return;
         }
+        // 沒有選取、或是選取的被搜尋濾掉時，這些鍵也要收下，不能漏給時間軸或專案。
         for (key, step) in [(Key::ArrowDown, 1), (Key::ArrowUp, -1)] {
             if pressed(Modifiers::NONE, key) {
                 self.shelf.step(step);
             }
         }
+        for (key, last) in [(Key::Home, false), (Key::End, true)] {
+            if pressed(Modifiers::NONE, key) {
+                let mut entries = self.shelf.entries().into_iter();
+                self.shelf.choose(if last { entries.next_back() } else { entries.next() });
+            }
+        }
+        pressed(Modifiers::COMMAND, Key::A); // 素材庫一次只選一項。
         for (key, fold) in [(Key::ArrowLeft, true), (Key::ArrowRight, false)] {
-            let chosen = self.shelf.chosen.clone().filter(|_| pressed(Modifiers::NONE, key));
-            if let Some(Entry { track, clip }) = chosen {
-                if fold && clip.is_some() {
+            let chosen = self.shelf.chosen().map(|(track, clip)| (track.id.clone(), clip.is_some()));
+            if let (true, Some((track, clip))) = (pressed(Modifiers::NONE, key), chosen) {
+                if fold && clip {
                     self.shelf.select(Some(&track), None);
                 } else if self.shelf.folded.contains(&track) != fold {
                     self.toggle_fold(&track);
@@ -990,9 +1041,9 @@ impl App {
         let default = if self.shelf.chosen().is_some_and(|(_, clip)| clip.is_some()) { Act::Use } else { Act::NewClip };
         let keys = [(Key::Delete, Act::Remove), (Key::F2, Act::Rename), (Key::Enter, default), (Key::Space, Act::Listen)];
         for (key, act) in keys {
-            // 素材庫是空的時候，空白鍵照樣播放作品。
-            if self.shelf.is_enabled(act) && pressed(Modifiers::NONE, key) {
-                self.act(act);
+            // 沒有東西可以試聽時，空白鍵照樣播放作品。
+            if (key != Key::Space || self.shelf.is_enabled(act)) && pressed(Modifiers::NONE, key) {
+                self.step(|app| app.act(act));
             }
         }
     }
@@ -1062,6 +1113,11 @@ impl App {
     /// 選取的歌曲與片段代號。
     pub fn chosen_music(&self) -> Option<(String, Option<String>)> {
         self.shelf.chosen.clone().map(|entry| (entry.track, entry.clip))
+    }
+
+    /// 換掉搜尋的字，輸入框的焦點不變。
+    pub fn search_music(&mut self, text: &str) {
+        self.shelf.search = text.into();
     }
 
     pub fn is_listed(&self) -> bool {
