@@ -54,6 +54,15 @@ pub struct Cover {
     pub id: u64,
     pub media: Arc<Media>,
     pub layer: Layer,
+    /// 從主畫面疊上來的，記著原本的樣子，放回去時主體圓與長度才不會不見。只在這次執行有用，不存進專案檔。
+    pub origin: Option<Arc<Origin>>,
+}
+
+/// 子畫面原本在主畫面上的樣子。
+pub struct Origin {
+    pub shot: Shot,
+    /// 疊上來時放幾秒。
+    pub length: f64,
 }
 
 /// 音樂軌上的一段。
@@ -100,7 +109,7 @@ impl Item {
 
 impl Cover {
     pub fn new(media: Arc<Media>, layer: Layer) -> Self {
-        Self { id: new_id(), media, layer }
+        Self { id: new_id(), media, layer, origin: None }
     }
 
     pub fn end(&self) -> f64 {
@@ -160,6 +169,12 @@ impl Plan {
     pub fn item_at(&self, time: f64) -> Option<usize> {
         let place = self.score.spans.partition_point(|span| span.end <= time + 1e-6);
         self.order.get(place.min(self.score.spans.len().checked_sub(1)?)).copied()
+    }
+
+    /// 音樂放完之後的 time 這時候，輪到哪個放不下的片段。
+    pub fn left_over_at(&self, time: f64) -> Option<usize> {
+        let here = |span: &Span| (span.start - 1e-6..span.end - 1e-6).contains(&time);
+        self.places().find(|(_, span, used)| !used && here(span)).map(|(index, ..)| index)
     }
 }
 

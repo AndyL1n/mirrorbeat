@@ -236,6 +236,9 @@ impl App {
     fn look_at(&mut self, index: usize) {
         self.current = index;
         self.viewer.picking = false;
+        self.timeline.parked = false;
+        // 播放中挑的片段留著，不會被播放頭蓋掉。
+        self.timeline.looking = self.player.is_playing();
     }
 
     /// 從起點選到這張。add 是保留原本已經選取的照片。

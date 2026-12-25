@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `Delete` go.
 - When the photos are listed in one column, `←` and `→` move the playhead. They did nothing before.
 - `Home` and `End` go to the first and the last entry of the music library.
+- With the magnet off, `S` splits a photo or video exactly at the playhead instead of on the nearest beat.
+- Dragging the playhead pauses playback until it is released, snaps to the clips on every track and shows a yellow line. The
+  playhead can also be placed after the end of the video, where music or titles go on.
+- Tracks that do not fit get a scroll bar, and the wheel, the buttons and the slider zoom within the same limits.
 - "No problem", "Do not export" and "Show in Explorer" in the photo menu act on every selected photo.
 
 **Fixed**
@@ -33,6 +37,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Enter` after typing the start or the end of a clip confirms the number. It used to accept the clip and close the window.
 - Dragging a clip to the filtered list of photos to check no longer moves it to a wrong place, "Clear the main track" removes all
   clips and not only the listed ones, and `F4` on the last photo says that all have been checked.
+- `Ctrl`+dragging a clip that was not selected copies that clip, not the earlier selection.
+- Moving a clip between the main track and the picture-in-picture track keeps its trimming, its circle and whether it is fitted
+  whole, and `Ctrl` keeps both in either direction. The outline shown while dragging is where the clip lands.
+- Trimming can no longer go past the end of a video, and trimming a video during the intro follows the beats.
+- Titles without an end no longer snap to an end that does not exist.
+- Fades are never longer than the music that is left after trimming or splitting, and their handles no longer cover the name.
+- `S` no longer splits a different clip when the selected one is not exported.
+- A click on muted music or a hidden title moves the playhead, and a double click on a title opens its settings.
+- In narrow windows the playback controls no longer cover the zoom buttons.
+- `Space` after `End` starts from the beginning at low frame rates too.
 - When the sound device does not say how much sound it holds back, the picture is no longer ahead of the calculated sound.
 - Exporting before the beats are analysed explains what to wait for.
 
@@ -43,6 +57,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 左側清單或時間軸的上緣會有一條黃線，標出方向鍵、`Home`、`End`、`Ctrl+A` 和 `Delete` 現在用在哪一邊。
 - 照片排成一欄時，`←` `→` 會移動播放頭，以前按了沒有反應。
 - `Home` 與 `End` 可以跳到音樂素材庫的第一項與最後一項。
+- 關掉吸附時，按 `S` 會把照片或影片切在播放頭上，不再強制切在最近的拍點。
+- 拉動播放頭時會先暫停，放開後接著播；會吸住每條軌道上的片段，並顯示黃線。音樂或標題比影片長時，播放頭也能移到影片結束之後。
+- 軌道放不下時有捲軸；滾輪、按鈕與滑桿縮放的上下限一致。
 - 照片右鍵選單的「偵測沒問題」、「不輸出」與「在檔案總管中顯示」會套用到選取的每一張。
 
 **修正**
@@ -59,6 +76,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Enter` 與 `Esc` 只回答最上面的對話框，不會連底下的「尚未儲存」或「還原上次的內容」一起回答。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
 - 把片段拖到「需檢查」的清單，不會再移到錯的位置；「清空主畫面」會清掉全部，不是只有列出來的；看完最後一張按 `F4` 會說明都看完了。
+- 按住 `Ctrl` 拖曳沒有選取的片段時，複製的是那一段，不是原本選取的。
+- 片段在主畫面和子畫面之間搬動時，會保留裁切、主體的圓和「整張放進畫面」，兩個方向按住 `Ctrl` 都會兩邊保留。拖曳時的外框就是放下的位置。
+- 裁切不會再超過影片的結尾，前奏中的影片也會照拍子裁切。
+- 沒有結束時間的標題，不會再吸到不存在的終點。
+- 修剪或分割音樂之後，淡入淡出不會比剩下的還長，圓點也不會再蓋住名稱。
+- 選取的片段不輸出時，按 `S` 不會再切到別張。
+- 點靜音的音樂或隱藏的標題也會移動播放頭；雙擊標題會展開右側的設定。
+- 視窗很窄時，播放的按鈕不會再蓋住縮放按鈕。
+- 每秒格數很低時，按 `End` 再按 `Space` 也會從頭播放。
 - 音效裝置沒有說明會延後多少聲音時，畫面不會再比推算的聲音早。
 - 拍點還沒分析完就輸出時，會說明要等什麼。
 

@@ -18,6 +18,7 @@ use crate::{
 use eframe::egui::{
     self, pos2, vec2, Align2, CursorIcon, FontId, Pos2, Rect, Role, Sense, Ui, UiBuilder, WidgetInfo,
 };
+use mirrorbeat::{fx::Transition, planner::Span};
 use std::time::Duration;
 
 /// 軌道名稱那一欄的寬度。
@@ -73,13 +74,25 @@ impl Scale {
 
 pub(super) struct Timeline {
     zoom: f32,
+    /// 縮到最小時一秒幾點，也就是整條剛好放滿。
+    lowest: f32,
     left: f64,
     /// 整條剛好放滿。自己縮放過就不再自動調整。
     whole: bool,
     /// 軌道往上捲了幾點。
     top: f32,
+    /// 全部的軌道一共多高。
+    tall: f32,
     snap: bool,
     scrubbing: bool,
+    /// 拉動播放頭之前正在播放，放開後要接著播。
+    resume: bool,
+    /// 播放頭由使用者停在影片結束之後，不要拉回選取的片段。
+    pub(super) parked: bool,
+    /// 播放中挑了別的片段來看，暫停後就留在那裡。
+    pub(super) looking: bool,
+    /// 播放鍵那一組上次畫出來多寬。
+    middle: f32,
     gesture: Option<Gesture>,
     /// 吸住的時刻。
     line: Option<f64>,
@@ -95,11 +108,17 @@ impl Default for Timeline {
     fn default() -> Self {
         Self {
             zoom: 40.0,
+            lowest: 0.05,
             left: 0.0,
             whole: true,
             top: 0.0,
+            tall: 0.0,
             snap: true,
             scrubbing: false,
+            resume: false,
+            parked: false,
+            looking: false,
+            middle: 400.0,
             gesture: None,
             line: None,
             reveal: false,
@@ -131,12 +150,10 @@ impl Timeline {
 
     /// 一秒 zoom 點，at 這個時刻留在原本的位置。
     fn zoom_to(&mut self, zoom: f32, at: f64) {
-        let room = self.area.width().max(1.0);
         let old = self.zoom;
-        self.zoom = zoom.clamp(0.05, CLOSEST);
+        self.zoom = zoom.clamp(self.lowest, CLOSEST);
         self.left = (at - (at - self.left) * f64::from(old / self.zoom)).max(0.0);
-        self.whole = false;
-        debug_assert!(room > 0.0);
+        self.whole = self.zoom <= self.lowest * 1.0001; // 縮到最小就是整條放滿。
     }
 }
 
@@ -188,16 +205,22 @@ impl App {
         heads.set_clip_rect(heads.max_rect().intersect(ui.clip_rect()));
         self.heads(&mut heads, frame);
         self.scroll_bar(ui, body, extent);
+        self.track_bar(ui, body);
     }
 
     /// 時間軸要顯示到第幾秒：所有軌道最後面的那一端。
     fn extent(&self, plan: &Plan) -> f64 {
+        let longest = self.longest(plan);
+        if longest > 0.0 { longest } else { 30.0 }
+    }
+
+    /// 所有軌道最後面的那一端；什麼都沒有就是 0。
+    fn longest(&self, plan: &Plan) -> f64 {
         let rest = plan.score.rest.last().map_or(0.0, |span| span.end);
         let songs = self.document.songs.iter().map(|song| song.sound.end());
         let covers = self.document.covers.iter().map(|cover| cover.end());
         let titles = self.document.setup.texts.titles.iter().map(|title| title.at + title.seconds);
-        let longest = songs.chain(covers).chain(titles).fold(plan.total().max(rest), f64::max);
-        if longest > 0.0 { longest } else { 30.0 }
+        songs.chain(covers).chain(titles).fold(plan.total().max(rest), f64::max)
     }
 
     // ------------------------------------------------------------ 播放列
@@ -216,13 +239,15 @@ impl App {
         right.spacing_mut().item_spacing.x = 3.0;
         self.zoom_buttons(&mut right);
 
-        // 播放鍵放在正中央；視窗很窄時往右讓開，不和左邊的按鈕疊在一起。
+        // 播放鍵放在正中央；視窗很窄時讓開，不和兩邊的按鈕疊在一起。
         let (start, end) = (left.min_rect().right() + 10.0, right.min_rect().left() - 10.0);
-        let width = 318.0;
-        let middle = (row.center().x - 60.0).clamp(start, (end - width).max(start));
-        let mut center = part(ui, Rect::from_min_max(pos2(middle, row.top()), pos2(end, row.bottom())), layout);
+        let middle = (row.center().x - 60.0).clamp(start, (end - self.timeline.middle).max(start));
+        let area = Rect::from_min_max(pos2(middle, row.top()), pos2(end.max(middle), row.bottom()));
+        let mut center = part(ui, area, layout);
+        center.set_clip_rect(area.expand2(vec2(2.0, 0.0)).intersect(ui.clip_rect()));
         center.spacing_mut().item_spacing.x = 3.0;
         self.play_buttons(&mut center);
+        self.timeline.middle = center.min_rect().right() - middle;
     }
 
     fn edit_buttons(&mut self, ui: &mut Ui) {
@@ -325,7 +350,7 @@ impl App {
         if icons::button(ui, Icon::Plus, "放大時間軸", true).on_hover_text("放大時間軸（＋，也可以在軌道上滾動滾輪）").clicked() {
             self.zoom_timeline(1.5);
         }
-        let lowest = 1.0_f32;
+        let lowest = self.timeline.lowest;
         let mut level = (self.timeline.zoom.max(lowest)).ln();
         ui.spacing_mut().slider_width = 90.0;
         let slider = egui::Slider::new(&mut level, lowest.ln()..=CLOSEST.ln()).show_value(false);
@@ -357,8 +382,9 @@ impl App {
         let playhead = self.player.position();
         let timeline = &mut self.timeline;
         let whole = (body.width() - 14.0) / (extent * 1.03) as f32;
+        timeline.lowest = whole.min(CLOSEST);
         if timeline.whole && timeline.gesture.is_none() {
-            (timeline.zoom, timeline.left) = (whole.min(CLOSEST), 0.0);
+            (timeline.zoom, timeline.left) = (timeline.lowest, 0.0);
         }
         let pointer = ui.input(|input| input.pointer.latest_pos()).filter(|_| ui.rect_contains_pointer(area));
         if let Some(pointer) = pointer {
@@ -368,9 +394,7 @@ impl App {
             } else {
                 if scroll.y != 0.0 {
                     let at = timeline.left + f64::from((pointer.x - body.left()) / timeline.zoom);
-                    // 縮到最小就是整條放滿。
-                    let zoom = timeline.zoom * 1.25_f32.powf(scroll.y);
-                    timeline.zoom_to(zoom.max(whole.min(timeline.zoom)), at);
+                    timeline.zoom_to(timeline.zoom * 1.25_f32.powf(scroll.y), at);
                 }
                 if scroll.x != 0.0 {
                     timeline.left -= f64::from(scroll.x * 80.0 / timeline.zoom);
@@ -417,6 +441,28 @@ impl App {
         ui.painter().rect_filled(handle.shrink2(vec2(0.0, 2.0)), 3.0, color);
     }
 
+    /// 軌道多到放不下時，右邊的垂直捲軸。
+    fn track_bar(&mut self, ui: &Ui, body: Rect) {
+        let timeline = &mut self.timeline;
+        if timeline.tall <= body.height() {
+            return;
+        }
+        // 右下角留給水平的捲軸。
+        let track = Rect::from_min_max(pos2(body.right() - 9.0, body.top()), body.max - vec2(0.0, 10.0));
+        let share = track.height() / timeline.tall;
+        let top = track.top() + timeline.top * share;
+        let handle = Rect::from_x_y_ranges(track.x_range(), top..=top + body.height() * share);
+        let response = ui.interact(track, ui.scope_id().with("timeline-tracks"), Sense::click_and_drag());
+        response.widget_info(|| WidgetInfo::labeled(Role::ScrollBar, true, "軌道的捲軸"));
+        if response.dragged() {
+            timeline.top += response.drag_delta().y / share;
+        } else if let Some(pointer) = response.interact_pointer_pos().filter(|pos| response.clicked() && !handle.contains(*pos)) {
+            timeline.top = (pointer.y - track.top()) / share - body.height() / 2.0;
+        }
+        let color = if response.hovered() || response.dragged() { theme::WEAK } else { theme::HOVER };
+        ui.painter().rect_filled(handle.shrink2(vec2(2.0, 0.0)), 3.0, color);
+    }
+
     // ------------------------------------------------------------ 軌道
 
     /// 決定每條軌道畫在哪裡。最上面與最下面各留一條空的，隨時可以把東西拖到新的一軌。
@@ -433,7 +479,8 @@ impl App {
         lanes.push((Lane::Music(songs), true, if songs == 0 { 34.0 } else { 22.0 }));
         let total: f32 = lanes.iter().map(|(.., height)| height + GAP).sum();
         // 下面留一點給捲軸。
-        self.timeline.top = self.timeline.top.clamp(0.0, (total + 10.0 - body.height()).max(0.0));
+        self.timeline.tall = total + 10.0;
+        self.timeline.top = self.timeline.top.clamp(0.0, (self.timeline.tall - body.height()).max(0.0));
         let mut top = body.top() - self.timeline.top;
         let place = |(lane, empty, height)| {
             let area = Rect::from_min_size(pos2(body.left(), top), vec2(body.width(), height));
@@ -451,6 +498,10 @@ impl App {
         let pressed = response.is_pointer_button_down_on() && ui.input(|input| input.pointer.primary_pressed());
         if pressed && self.length() > 0.0 {
             self.timeline.scrubbing = true;
+            // 一邊播一邊跳會有雜音，拉動時先停下來。
+            self.timeline.resume = self.player.is_playing();
+            self.player.pause();
+            // 點空白處是取消選取。點尺規不會，選好的片段才能移動播放頭再分割。
             if response.interact_pointer_pos().is_some_and(|pointer| !ruler.contains(pointer)) {
                 self.pick = None;
             }
@@ -466,27 +517,54 @@ impl App {
                 self.timeline.left = (self.timeline.left + f64::from(pull * 0.15 / scale.zoom)).max(0.0);
                 ui.ctx().request_repaint();
             }
-            let mut time = scale.time(pointer.x);
+            let time = scale.time(pointer.x);
+            self.timeline.line = None;
             if self.timeline.snap && !ui.input(|input| input.modifiers.alt) {
                 let plan = self.plan();
-                let near = |time: &f64| f64::from(SNAP * 0.6 / scale.zoom) >= (time - scale.time(pointer.x)).abs();
-                let cuts = plan.score.spans.iter().map(|span| span.start);
-                time = cuts.filter(near).min_by(|a, b| (a - time).abs().total_cmp(&(b - time).abs())).unwrap_or(time);
+                let reach = f64::from(SNAP * 0.6 / scale.zoom);
+                // 拍點畫得太密時不吸，不然每一處都會被吸走。
+                let sparse = plan.score.beats.get(1).is_some_and(|next| next - plan.score.beats[0] > reach * 4.0);
+                self.timeline.line = edit::snap(&self.cuts(None, &plan, sparse), &[time], reach).map(|(_, line)| line);
             }
-            self.seek(time);
+            self.seek(self.timeline.line.unwrap_or(time));
             self.timeline.reveal = false;
         }
         if !down {
-            self.timeline.scrubbing = false;
+            (self.timeline.scrubbing, self.timeline.line) = (false, None);
+            let ended = self.is_at_end();
+            if std::mem::take(&mut self.timeline.resume) && !ended {
+                self.toggle_play();
+            }
         }
     }
 
-    /// 移動播放頭，並選到那時候畫面上的片段。
+    /// 一格畫面放多久。
+    fn frame_time(&self) -> f64 {
+        1.0 / f64::from(self.document.setup.fps.max(1))
+    }
+
+    /// 播放頭在最後一格或更後面，再播就是從頭開始。
+    fn is_at_end(&mut self) -> bool {
+        self.player.position() >= self.length() - self.frame_time() - 1e-6
+    }
+
+    /// 移動播放頭，並選到那時候畫面上的片段。其他軌道比影片長時，也可以停到影片結束之後。
     pub(super) fn seek(&mut self, time: f64) {
         let length = self.length();
-        // 結尾那一刻已經沒有畫面，停在最後一格。
-        let last = (length - 1.0 / f64::from(self.document.setup.fps.max(1))).max(0.0);
-        self.player.seek(time.clamp(0.0, last));
+        let plan = self.plan();
+        let furthest = self.longest(&plan);
+        let after = |time: f64| time > length + 1e-6;
+        self.timeline.looking = false;
+        self.timeline.parked = after(time) && after(furthest) && length > 0.0;
+        self.player.reach = furthest;
+        let time = if self.timeline.parked {
+            self.player.pause(); // 後面沒有東西可以播。
+            time.min(furthest)
+        } else {
+            // 結尾那一刻已經沒有畫面，停在最後一格。
+            time.clamp(0.0, (length - self.frame_time()).max(0.0))
+        };
+        self.player.seek(time);
         self.timeline.reveal = true;
         if !self.player.is_playing() {
             self.adopt_playhead();
@@ -495,24 +573,30 @@ impl App {
 
     /// 目前的片段換成播放頭指著的那一個。
     pub(super) fn adopt_playhead(&mut self) {
-        let position = self.player.position();
-        if let Some(index) = self.plan().item_at(position).filter(|&index| index != self.current) {
+        let (position, plan, parked) = (self.player.position(), self.plan(), self.timeline.parked);
+        let index = if parked { plan.left_over_at(position) } else { plan.item_at(position) };
+        if let Some(index) = index.filter(|&index| index != self.current) {
             self.show_item(index);
+            self.timeline.parked = parked;
         }
     }
 
     pub(super) fn toggle_play(&mut self) {
         if self.player.is_playing() {
             self.player.pause();
-            return self.adopt_playhead();
+            if !std::mem::take(&mut self.timeline.looking) {
+                self.adopt_playhead();
+            }
+            return;
         }
         let length = self.length();
         if length <= 0.0 {
             return;
         }
-        if self.player.position() >= length - 0.05 {
+        if self.is_at_end() {
             self.player.seek(0.0);
         }
+        (self.timeline.parked, self.timeline.looking) = (false, false);
         self.stop_audition();
         if let Err(error) = self.player.play() {
             self.say(format!("沒有聲音，只播放畫面：{error}"));
@@ -526,22 +610,39 @@ impl App {
 
     /// 編輯之後播放頭要留在目前的片段上，預覽才會是正在改的那一個。
     pub(super) fn keep_playhead(&mut self) {
+        let plan = self.plan();
+        self.player.reach = self.longest(&plan);
         if self.player.settle() {
-            self.stop_play(); // 播完就回到開頭。
+            // 播完就回到開頭；播放中挑了別的片段來看的話，就到那裡。
+            if std::mem::take(&mut self.timeline.looking) { self.player.stop() } else { self.stop_play() }
         }
         if self.player.is_playing() || self.timeline.is_dragging() {
             return;
         }
         let position = self.player.position();
         let length = self.length();
-        if let Some((span, true)) = self.plan().span(self.current).filter(|_| self.pick.is_none()) {
+        self.timeline.parked &= position > length + 1e-6;
+        if self.timeline.parked {
+            return;
+        }
+        if let Some((span, used)) = plan.span(self.current).filter(|_| self.pick.is_none()) {
             if !(span.start - 1e-6..span.end).contains(&position) {
-                self.player.seek(span.start);
+                let entering = if used { self.entrance(&span) } else { 0.0 };
+                self.player.seek(span.start + entering);
                 self.timeline.reveal = true;
             }
         } else if position > length {
             self.seek(length);
         }
+    }
+
+    /// 片段開頭的轉場要多久才結束。剛開始時看到的還是前一張，挑了片段要跳到看得見它的地方。
+    fn entrance(&self, span: &Span) -> f64 {
+        let effects = &self.document.setup.effects;
+        if !effects.on || effects.transition == Transition::None || span.start <= 0.0 {
+            return 0.0;
+        }
+        effects.transition_seconds.min((span.end - span.start) / 2.0) + 1e-3
     }
 
     // ------------------------------------------------------------ 軌道名稱
@@ -653,6 +754,16 @@ impl App {
 
     pub fn current(&self) -> usize {
         self.current
+    }
+
+    /// 時間軸放大到一秒幾點，與縮到最小時是幾點。
+    pub fn zoom(&self) -> (f32, f32) {
+        (self.timeline.zoom, self.timeline.lowest)
+    }
+
+    /// 播放頭吸在哪一刻。
+    pub fn snapped(&self) -> Option<f64> {
+        self.timeline.line
     }
 
     /// 時間軸上某一秒、某條軌道中間的螢幕位置。

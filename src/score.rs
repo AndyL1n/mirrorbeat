@@ -23,8 +23,8 @@ pub struct Score {
     pub rest: Vec<Span>,
     /// 影片裡的拍點，節拍效果與時間軸的刻度都用它。
     pub beats: Vec<f64>,
-    /// 第一個片段從第幾個拍點開始數，也就是「略過前幾拍」。
-    pub first: usize,
+    /// 第一個片段從第幾個拍點開始數。照片是「略過前幾拍」；影片從第 0 秒就開始放，前奏裡的拍子是負的。
+    pub first: i64,
     pub notice: Option<String>,
 }
 
@@ -50,10 +50,18 @@ impl Score {
         }
     }
 
+    /// 切點 time 是第幾拍。前奏沒有拍點，照同樣的速度往前數，會是負的。
+    fn cut_at(&self, time: f64) -> i64 {
+        match self.beats.first() {
+            Some(&first) if time < first => (self.beats_until(time).round() as i64).max(-intro(&self.beats)),
+            _ => self.beat_at(time) as i64,
+        }
+    }
+
     /// 第 place 個片段從第幾個拍點開始數。
-    pub fn start_beat(&self, place: usize) -> usize {
+    pub fn start_beat(&self, place: usize) -> i64 {
         match self.spans.get(place) {
-            Some(span) if place > 0 => self.beat_at(span.start),
+            Some(span) if place > 0 => self.cut_at(span.start),
             _ => self.first,
         }
     }
@@ -61,7 +69,7 @@ impl Score {
     /// 每個片段現在各放幾拍。
     pub fn holds(&self) -> Vec<u32> {
         let count = |(place, span): (usize, &Span)| {
-            self.beat_at(span.end).saturating_sub(self.start_beat(place)).max(1) as u32
+            (self.cut_at(span.end) - self.start_beat(place)).max(1) as u32
         };
         self.spans.iter().enumerate().map(count).collect()
     }
@@ -82,6 +90,11 @@ fn nearest(beats: &[f64], time: f64) -> usize {
         Some(before) if time - beats[before] <= beats[next] - time => before,
         _ => next,
     }
+}
+
+/// 第一個拍點之前還放得下幾拍。
+fn intro(beats: &[f64]) -> i64 {
+    beats.first().map_or(0, |first| ((first / usual(beats) + TINY) as i64).min(100_000))
 }
 
 /// 最常見的一拍長度。
@@ -210,7 +223,7 @@ fn queue(slots: &[Slot], beat: f64, from: f64, end: Option<f64>) -> Vec<Span> {
 fn on_beats(slots: &[Slot], beats: &[f64], offset: usize, fit: bool) -> Vec<Span> {
     let period = usual(beats);
     // 影片可能在前奏裡就播完了，沒有拍點的地方照同樣的速度往前補。
-    let intro = ((beats[0] / period + TINY) as usize).min(100_000);
+    let intro = intro(beats) as usize;
     let lead = (1..=intro).rev().map(|step| beats[0] - step as f64 * period);
     let grid: Vec<f64> = lead.chain(beats.iter().copied()).collect();
     let last = grid.len() - 1;
@@ -307,7 +320,12 @@ impl Setup {
             // 固定節奏從切點推，效果才會和換照片的時刻一致。
             None => (step, (0..=(total / step) as u32).map(|index| f64::from(index) * step).collect()),
         };
-        let first = if rhythm.is_some() && !self.uniform { self.offset as usize } else { 0 };
+        let first = match rhythm {
+            Some(_) if self.uniform => 0,
+            Some(_) if slots[0].is_flexible() => i64::from(self.offset),
+            Some(rhythm) => -intro(&rhythm.beats),
+            None => 0,
+        };
         let rest = queue(&slots[placed..], beat, total, None);
         if !rest.is_empty() {
             notice = Some(format!("音樂不夠長：放得下 {placed} 段，後面 {} 段不會輸出", rest.len()));
@@ -484,7 +502,10 @@ mod tests {
         let mut intro = song(0.0, 10.0);
         intro.pulse = Some(Pulse { bpm: 120.0, beats: Arc::new((8..20).map(|beat| f64::from(beat) * 0.5).collect()), covers: (0.0, 10.0) });
         let sounds = [intro];
-        assert_eq!(ends(&arrange(&plain(), &[video(1.6), photo(0), photo(0)], &sounds)), [1.5, 2.0, 2.5]);
+        let score = arrange(&plain(), &[video(1.6), photo(0), photo(0)], &sounds);
+        assert_eq!(ends(&score), [1.5, 2.0, 2.5]);
+        // 第一個拍點在第 4 秒，也就是第 8 拍；影片從頭開始放，不是從第一個拍點才開始數。
+        assert_eq!((score.first, score.holds()), (-8, vec![3, 1, 1]));
         // 第一張照片停過整段前奏，和只有照片時一樣。
         assert_eq!(ends(&arrange(&plain(), &[photo(0), video(1.0)], &sounds)), [4.5, 5.5]);
         assert_eq!(ends(&arrange(&plain(), &[photo(0), photo(0)], &sounds)), [4.5, 5.0]);
