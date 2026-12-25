@@ -352,14 +352,22 @@ fn saves_reopens_and_asks_before_leaving() {
     wait(&mut window, "存檔", |app| !app.is_busy());
     assert!(crf(&path) == 26 && close(&mut window));
 
-    // 輸出過影片就不再詢問，直接存檔。
+    // 輸出過影片、之後沒有再改，就不再詢問，直接存檔。輸出之後才改的照樣要問。
     drop(window);
     let mut window = self::window(&folder);
     window.state_mut().open_files(vec![path.clone()]);
     wait(&mut window, "開啟專案", |app| !app.is_busy());
+    window.state_mut().document_mut().setup.crf = 27;
+    window.run_steps(2);
     window.state_mut().export_to(program, folder.0.join("成品.mp4")).unwrap();
     wait(&mut window, "輸出", |app| !app.is_busy());
     window.get_by_label("關閉").click();
+    window.state_mut().document_mut().setup.crf = 28;
+    window.run_steps(2);
+    press(&mut window, Key::N);
+    assert!(window.state().is_asking() && crf(&path) == 26, "輸出之後又改過，不能默默蓋掉專案檔");
+    window.get_by_label("取消").click();
+    window.run_steps(2);
     window.state_mut().document_mut().setup.crf = 27;
     window.run_steps(2);
     press(&mut window, Key::N);

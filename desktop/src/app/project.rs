@@ -36,8 +36,10 @@ pub(super) struct Storage {
     saving: Option<Document>,
     /// 各個素材上次存檔時複製到哪裡。
     copies: HashMap<PathBuf, PathBuf>,
-    /// 輸出過的影片。輸出過就不再詢問，離開時直接存檔。
-    pub rendered: Option<PathBuf>,
+    /// 正在輸出的內容。
+    pub exporting: Option<Document>,
+    /// 輸出過的影片與當時的內容。之後沒有再改，離開時就直接存檔，不必詢問。
+    pub rendered: Option<(PathBuf, Document)>,
     /// 等使用者決定要不要存檔。
     pub asking: Option<Next>,
     /// 存好之後接著做的事。
@@ -50,7 +52,8 @@ pub(super) struct Storage {
 impl Storage {
     /// 拿來比對有沒有變動的內容。檔案換了位置時要一起更新，才不會變成還沒存檔。
     pub fn documents_mut(&mut self) -> impl Iterator<Item = &mut Document> {
-        self.clean.iter_mut().chain(&mut self.saving)
+        let rendered = self.rendered.iter_mut().map(|(_, document)| document);
+        self.clean.iter_mut().chain(&mut self.saving).chain(&mut self.exporting).chain(rendered)
     }
 
     /// 素材換了位置，但內容沒變；下次存檔不必再複製一次。
@@ -96,12 +99,13 @@ impl App {
         if !self.is_dirty() {
             return self.go(next);
         }
-        let beside = self.storage.rendered.as_ref().map(|video| video.with_extension(EXTENSION));
-        let path = match (&self.storage.rendered, &self.storage.path) {
-            (Some(_), Some(path)) => Some(path.clone()),
+        // 輸出之後又改過，就和一般的變動一樣先問，不能默默蓋掉專案檔。
+        let rendered = self.storage.rendered.as_ref().filter(|(_, document)| *document == self.document);
+        let path = rendered.and_then(|(video, _)| match &self.storage.path {
+            Some(path) => Some(path.clone()),
             // 影片旁邊已經有同名的專案時不能直接蓋掉。
-            _ => beside.filter(|path| !path.exists()),
-        };
+            None => Some(video.with_extension(EXTENSION)).filter(|path| !path.exists()),
+        });
         match path {
             Some(path) => {
                 self.say("已輸出過影片，自動儲存草稿");
@@ -304,6 +308,7 @@ impl App {
         if let Some(document) = self.storage.saving.take() {
             self.storage.clean = Some(document);
         }
+        self.storage.rendered = None; // 已經存好了，再有變動就是新的。
         self.storage.path = Some(path);
         self.storage.copies.extend(saved.copies);
         if !saved.missing.is_empty() {

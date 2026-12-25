@@ -1,8 +1,8 @@
 //! 保護專案檔：缺素材、輸出之後再改、關閉視窗、好幾份備份與拖放檔案。
 
-use super::{photo, settle, shot, wait, window, window_with, Folder, Window};
+use super::{close, photo, settle, shot, wait, window, window_with, Folder, Window};
 use egui_kittest::kittest::Queryable;
-use mirrorbeat::project;
+use mirrorbeat::{alignment::Size, project};
 use std::{fs, path::PathBuf};
 
 fn idle(window: &mut Window) {
@@ -63,6 +63,37 @@ fn a_project_with_missing_files_is_not_saved_over_the_original() {
     assert!(!window.state().is_dirty() && project::load(&path).unwrap().missing.is_empty());
     let status = window.state().status();
     assert!(status.contains("另外還有沒存檔的自動備份"), "{status}");
+}
+
+#[test]
+fn work_changed_after_an_export_is_asked_about() {
+    let Some(program) = mirrorbeat::ffmpeg::find() else {
+        eprintln!("略過：找不到 FFmpeg");
+        return;
+    };
+    let folder = Folder::new("projects_exported");
+    let mut window = window(&folder);
+    window.state_mut().open_files(vec![photo(&folder.0, 0)]);
+    idle(&mut window);
+    window.state_mut().document_mut().setup.canvas = Size { width: 180, height: 320 };
+    window.state_mut().export_to(program, folder.0.join("成品.mp4")).unwrap();
+    idle(&mut window);
+    window.get_by_label("關閉").click();
+    window.state_mut().document_mut().setup.crf = 27;
+    settle(&mut window);
+    let beside = folder.0.join("成品.mbproj");
+    assert!(!close(&mut window) && window.state().is_asking());
+    assert!(!beside.exists(), "還沒問過，不能在影片旁邊建立專案");
+    window.run_steps(2);
+    window.get_by_label("取消").click();
+    window.run_steps(2);
+
+    // 改回輸出時的樣子就直接存在影片旁邊。
+    window.state_mut().document_mut().setup.crf = 18;
+    settle(&mut window);
+    assert!(!close(&mut window) && !window.state().is_asking());
+    idle(&mut window);
+    assert_eq!(project::load(&beside).unwrap().project.setup.crf, 18);
 }
 
 #[test]

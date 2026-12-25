@@ -34,6 +34,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   unsaved and is stored under a new name. The same goes for a backup with missing files.
 - Opening a project shows everything there is to say. Notes about files outside its folder, other backups or missing files
   used to be replaced by the next message at once.
+- Edits made after a video was rendered are asked about like any other unsaved work. They used to be written to the project
+  file, or to a new project beside the video, without a question.
 
 ### 繁體中文
 
@@ -58,6 +60,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
 - 開啟專案時少了素材，存檔不會再蓋掉原本的專案檔，素材就不會永遠不見。這時算是還沒存檔，會另存成新的檔案；還原少了素材的備份也一樣。
 - 開啟或還原專案時，該說的會一起顯示。以前「素材不在專案旁邊」「另外還有備份」「有素材找不到」等說明一出現就被下一句蓋掉。
+- 輸出影片之後又改過，關閉、開新專案或開啟別的專案時會照一般情況詢問。以前會默默蓋掉專案檔，或在影片旁邊建立新的專案。
 
 ## [2.0.1] - 2026-12-25
 

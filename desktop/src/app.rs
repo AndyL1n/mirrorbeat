@@ -337,7 +337,7 @@ impl App {
                 Message::Exported(path) => {
                     self.busy = None;
                     self.say(format!("完成：{}", path.display()));
-                    self.storage.rendered = Some(path.clone());
+                    self.storage.rendered = self.storage.exporting.take().map(|document| (path.clone(), document));
                     self.exported = Some(path);
                 }
                 Message::Failed(error) => {
@@ -577,6 +577,7 @@ impl App {
             self.say(notice.clone());
         }
         let hardware = self.settings.gpu.then(|| self.encoders.clone());
+        self.storage.exporting = Some(self.document.clone());
         let cancel = self.start("輸出影片");
         let total = clock(job.spans.last().map_or(0.0, |span| span.end));
         let name = output.file_name().unwrap_or_default().to_string_lossy();
