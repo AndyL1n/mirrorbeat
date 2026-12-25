@@ -22,6 +22,11 @@ public struct BeatAnalysis: Sendable, Equatable {
 public struct PlanSpan: Sendable, Equatable {
     public let start: Double
     public let end: Double
+
+    public init(start: Double, end: Double) {
+        self.start = start
+        self.end = end
+    }
 }
 
 public struct SchedulePlan: Sendable, Equatable {
