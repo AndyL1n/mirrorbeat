@@ -253,11 +253,16 @@ impl Document {
         self.main_song()?.sound.pulse.as_ref().map(|pulse| pulse.bpm)
     }
 
-    /// 一個接一個放的話，每個片段放完的時刻。拍點對齊要先有音樂才知道一拍多長，沒有就是空的。
-    pub fn photo_ends(&self) -> Vec<f64> {
+    /// 用了速度是 bpm 的音樂之後，一個接一個放的話，每個片段放完的時刻。target 是要換掉的那一段，None 是新增一段。
+    /// 不知道 bpm 就看目前的音樂；拍點對齊要知道一拍多長，都沒有就是空的。
+    pub fn photo_ends(&self, bpm: Option<f64>, target: Option<u64>) -> Vec<f64> {
         let base = f64::from(self.setup.beats_per_photo.max(1));
-        let beat = match self.bpm() {
-            _ if self.setup.uniform => self.setup.step / base,
+        let old = self.bpm();
+        // 成為主要的音樂而且速度不同時，每張的秒數會跟著重算，見 sync_step。
+        let is_main = old.is_none() || (target.is_some() && target == self.main_song().map(|song| song.id));
+        let step = bpm.filter(|_| is_main && bpm != old).map_or(self.setup.step, |bpm| self.step_for(bpm));
+        let beat = match bpm.or(old) {
+            _ if self.setup.uniform => step / base,
             Some(bpm) => 60.0 / bpm,
             None => return Vec::new(),
         };
@@ -278,9 +283,13 @@ impl Document {
     /// 由 BPM 與每張幾拍推出固定節奏的每張秒數。
     pub fn sync_step(&mut self) {
         if let Some(bpm) = self.bpm() {
-            let step = 60.0 / bpm * f64::from(self.setup.beats_per_photo);
-            self.setup.step = ((step * 1000.0).round() / 1000.0).clamp(0.05, 10.0);
+            self.setup.step = self.step_for(bpm);
         }
+    }
+
+    fn step_for(&self, bpm: f64) -> f64 {
+        let step = 60.0 / bpm * f64::from(self.setup.beats_per_photo);
+        ((step * 1000.0).round() / 1000.0).clamp(0.05, 10.0)
     }
 
     /// 主畫面的每個片段都改回同樣的長度，不留自己的拍數與秒數。

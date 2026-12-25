@@ -177,7 +177,7 @@ fn import(window: &mut Window, folder: &Path) {
     wait(window, "波形", App::is_trimming);
     settle(window);
     shot(window, "2-trim");
-    window.get_by_label("使用這段").click();
+    window.get_by_label("加到時間軸").click();
     wait(window, "拍點", |app| !app.is_busy() && app.document().bpm().is_some());
     wait(window, "可以播放", App::is_playable);
 }
