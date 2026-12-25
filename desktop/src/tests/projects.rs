@@ -1,6 +1,7 @@
 //! 保護專案檔：缺素材、輸出之後再改、關閉視窗、好幾份備份與拖放檔案。
 
 use super::{close, photo, settle, shot, wait, window, window_with, Folder, Window};
+use crate::settings::Settings;
 use egui_kittest::kittest::Queryable;
 use mirrorbeat::{alignment::Size, project};
 use std::{fs, path::PathBuf};
@@ -94,6 +95,35 @@ fn work_changed_after_an_export_is_asked_about() {
     assert!(!close(&mut window) && !window.state().is_asking());
     idle(&mut window);
     assert_eq!(project::load(&beside).unwrap().project.setup.crf, 18);
+}
+
+#[test]
+fn closing_the_window_keeps_settings_and_asks_one_thing_at_a_time() {
+    let folder = Folder::new("projects_closing");
+    let mut window = window(&folder);
+    settle(&mut window);
+    window.get_by_label("設定").click();
+    window.run_steps(3);
+    window.state_mut().settings_mut().bundle = false;
+    assert!(close(&mut window), "沒有東西要存就直接關閉");
+    drop(window);
+    assert!(!Settings::in_folder(&folder.0).bundle, "設定開著的時候關閉，改過的也要留著");
+
+    let mut window = self::window(&folder);
+    window.state_mut().open_files(vec![photo(&folder.0, 0)]);
+    idle(&mut window);
+    window.get_by_label("設定").click();
+    window.run_steps(3);
+    window.state_mut().tell("還沒看完的訊息");
+    window.run_steps(3);
+    assert!(!close(&mut window));
+    window.run_steps(3);
+    shot(&mut window, "projects-2-closing");
+    let shown = |window: &Window, label: &str| window.query_by_label(label).is_some();
+    assert!(shown(&window, "尚未儲存") && !shown(&window, "完成") && !shown(&window, "還沒看完的訊息"));
+    window.get_by_label("取消").click();
+    window.run_steps(3);
+    assert!(!shown(&window, "尚未儲存") && shown(&window, "完成") && shown(&window, "還沒看完的訊息"));
 }
 
 #[test]

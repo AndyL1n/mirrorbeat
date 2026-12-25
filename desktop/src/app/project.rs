@@ -42,6 +42,8 @@ pub(super) struct Storage {
     pub rendered: Option<(PathBuf, Document)>,
     /// 等使用者決定要不要存檔。
     pub asking: Option<Next>,
+    /// 詢問之前就開著的訊息，問完再放回來。
+    held: Option<(String, String)>,
     /// 存好之後接著做的事。
     pub next: Option<Next>,
     /// 該問的都問過了，可以關閉。
@@ -112,7 +114,14 @@ impl App {
                 self.storage.next = Some(next);
                 self.save_to(path);
             }
-            None => self.storage.asking = Some(next),
+            None => {
+                // 詢問時別的對話框都先收起來，聲音也停下來。
+                self.storage.asking = Some(next);
+                self.storage.held = self.notice.take();
+                if let Some(trim) = &mut self.trim {
+                    trim.stop();
+                }
+            }
         }
     }
 
@@ -134,6 +143,9 @@ impl App {
     pub(super) fn check_close(&mut self, ui: &Ui) {
         if self.storage.closing || !ui.input(|input| input.viewport().close_requested()) {
             return;
+        }
+        if self.show_settings {
+            self.save_settings(); // 平常是關掉「設定」時才存。
         }
         if self.busy.is_some() {
             self.context.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -395,6 +407,9 @@ impl App {
         }
         if answer.is_some() {
             self.storage.asking = None;
+            if self.notice.is_none() {
+                self.notice = self.storage.held.take();
+            }
         }
         match answer {
             Some(Answer::Save) => {

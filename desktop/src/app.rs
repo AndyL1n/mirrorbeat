@@ -730,6 +730,11 @@ impl App {
 
     fn dialogs(&mut self, frame: &eframe::Frame) {
         let context = self.context.clone();
+        if self.storage.asking.is_some() {
+            // 關閉視窗時別的對話框可能還開著。一次只問一件事，取消之後它們會原樣回來。
+            self.leave_dialog(frame);
+            return self.notice_dialog(&context);
+        }
         if let Some(choice) = self.trim.as_mut().and_then(|trim| trim.show(&context)) {
             let trim = self.trim.take();
             match (choice, trim) {
@@ -739,7 +744,6 @@ impl App {
             }
         }
         self.remove_dialog();
-        self.leave_dialog(frame);
         self.recovery_dialog();
         self.youtube_dialog();
         self.busy_dialog(&context);
@@ -785,9 +789,13 @@ impl App {
             }
         }
         self.setup_dialogs(frame);
+        self.notice_dialog(&context);
+    }
+
+    fn notice_dialog(&mut self, context: &egui::Context) {
         if let Some((title, text)) = &self.notice {
             let mut close = false;
-            let modal = egui::Modal::new(egui::Id::unique("notice")).show(&context, |ui| {
+            let modal = egui::Modal::new(egui::Id::unique("notice")).show(context, |ui| {
                 ui.set_width(420.0);
                 ui.heading(title);
                 egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| ui.label(text));

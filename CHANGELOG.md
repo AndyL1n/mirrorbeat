@@ -36,6 +36,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   used to be replaced by the next message at once.
 - Edits made after a video was rendered are asked about like any other unsaved work. They used to be written to the project
   file, or to a new project beside the video, without a question.
+- Closing the window while Settings is open keeps the changed settings.
+- The question about unsaved work appears alone. When the window was closed with another dialog open, both were shown on top of
+  each other. The other dialog comes back after “取消”.
 
 ### 繁體中文
 
@@ -61,6 +64,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 開啟專案時少了素材，存檔不會再蓋掉原本的專案檔，素材就不會永遠不見。這時算是還沒存檔，會另存成新的檔案；還原少了素材的備份也一樣。
 - 開啟或還原專案時，該說的會一起顯示。以前「素材不在專案旁邊」「另外還有備份」「有素材找不到」等說明一出現就被下一句蓋掉。
 - 輸出影片之後又改過，關閉、開新專案或開啟別的專案時會照一般情況詢問。以前會默默蓋掉專案檔，或在影片旁邊建立新的專案。
+- 開著「設定」直接關閉視窗時，改過的設定會留下來。
+- 詢問要不要存檔時只會出現這一個視窗。以前開著其他對話框關閉程式時，兩個會疊在一起；現在按「取消」就回到原本的對話框。
 
 ## [2.0.1] - 2026-12-25
 
