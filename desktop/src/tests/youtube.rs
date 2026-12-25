@@ -140,6 +140,7 @@ fn imports_music_from_youtube() {
 
     press(&mut window, "⚙ 設定…");
     settle(&mut window);
+    window.get_by_label_contains("音樂素材庫：1 首、0 個片段，共 ");
     window.get_by_label("指定 yt-dlp 位置…");
     shot(&mut window, "youtube-7-settings");
     press(&mut window, "完成");

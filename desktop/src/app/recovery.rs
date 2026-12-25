@@ -53,13 +53,23 @@ struct Question {
 /// 份數與位元組數。
 type Count = (usize, u64);
 
-/// 設定視窗裡顯示的暫存大小。
+/// 在背景算出來的大小。
+struct Sizes {
+    left: Count,
+    /// 這次清掉的。
+    cleaned: Option<Count>,
+    /// 音樂素材庫的歌曲數、片段數與位元組數。
+    library: Option<(usize, usize, u64)>,
+}
+
+/// 設定視窗裡顯示的大小。
 #[derive(Default)]
 struct Cache {
-    /// 背景正在計算；第二個是這次清掉的。
-    work: Option<Receiver<(Count, Option<Count>)>>,
+    /// 背景正在計算。
+    work: Option<Receiver<Sizes>>,
     left: Option<Count>,
     cleaned: Option<Count>,
+    library: Option<(usize, usize, u64)>,
     /// 最近一次畫出來是第幾格。
     shown: u64,
 }
@@ -363,9 +373,9 @@ impl App {
         }
         cache.shown = pass;
         match cache.work.as_ref().map(Receiver::try_recv) {
-            Some(Ok((left, cleaned))) => {
-                (cache.work, cache.left) = (None, Some(left));
-                cache.cleaned = cleaned.or(cache.cleaned);
+            Some(Ok(sizes)) => {
+                (cache.work, cache.left, cache.library) = (None, Some(sizes.left), sizes.library);
+                cache.cleaned = sizes.cleaned.or(cache.cleaned);
             }
             Some(Err(TryRecvError::Disconnected)) => (cache.work, cache.left) = (None, Some((0, 0))),
             _ => {}
@@ -374,7 +384,7 @@ impl App {
             self.count_cache(false);
         }
 
-        let Cache { work, left, cleaned, .. } = &self.recovery.cache;
+        let Cache { work, left, cleaned, library, .. } = &self.recovery.cache;
         let left = left.filter(|_| work.is_none());
         let mut clear = false;
         ui.horizontal(|ui| {
@@ -394,6 +404,15 @@ impl App {
                 ui.weak(format!("已清除 {count} 份，釋放 {}", human(*bytes)));
             }
         });
+        match library {
+            Some((songs, clips, bytes)) => {
+                ui.weak(format!("音樂素材庫：{songs} 首、{clips} 個片段，共 {}（不會被清除）", human(*bytes)));
+            }
+            None if work.is_some() => {
+                ui.weak("音樂素材庫：計算中…");
+            }
+            None => {}
+        }
         if clear {
             self.count_cache(true);
         }
@@ -403,7 +422,8 @@ impl App {
     fn count_cache(&mut self, clean: bool) {
         let mut used = self.history.files();
         used.extend(self.document.files().cloned());
-        let (places, context) = (self.recovery.places.clone(), self.context.clone());
+        let (places, library, context) =
+            (self.recovery.places.clone(), self.shelf.library.clone(), self.context.clone());
         let (sender, work) = channel();
         self.recovery.cache.work = Some(work);
         thread::spawn(move || {
@@ -415,7 +435,11 @@ impl App {
             };
             let cleaned = clean.then(|| housekeeping::clean(&find()));
             let left = find();
-            let _ = sender.send(((left.len(), left.iter().map(|left| left.size).sum()), cleaned));
+            let _ = sender.send(Sizes {
+                left: (left.len(), left.iter().map(|left| left.size).sum()),
+                cleaned,
+                library: library.map(|library| library.stats()),
+            });
             context.request_repaint();
         });
     }

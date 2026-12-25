@@ -2,7 +2,7 @@
 
 use super::{open_with_system, section, App};
 use crate::settings::DEFAULT_NAME;
-use eframe::egui::{self, Button, RichText, Ui};
+use eframe::egui::{self, Button, RichText, TextStyle, Ui};
 use mirrorbeat::encoders::Report;
 use std::path::Path;
 
@@ -84,31 +84,36 @@ impl App {
 
     fn gpu_setting(&mut self, ui: &mut Ui) {
         let driver = self.encoders.as_ref().and_then(Report::driver_needed);
-        match &self.encoders {
-            _ if self.probing => {
-                ui.weak("檢查中…");
-            }
-            None => {
-                ui.weak("找不到 FFmpeg，無法檢查");
-            }
-            Some(report) => {
-                let text = match report.encoder {
-                    Some(encoder) => format!("✓ 可以使用 {}", encoder.label()),
-                    None => "這台電腦沒有可用的顯示卡編碼器，會改用處理器編碼。".into(),
-                };
-                let line = ui.label(RichText::new(text).strong());
-                if !report.errors.is_empty() {
-                    let short = |text: &str| text.chars().take(300).collect::<String>();
-                    let reasons = report.errors.iter().map(|(encoder, error)| format!("{}：{}", encoder.label(), short(error)));
-                    line.on_hover_text(reasons.collect::<Vec<_>>().join("\n\n"));
+        ui.vertical(|ui| {
+            // 檢查完可能多一行說明。先留好兩行的位置，視窗才不會在正要按下「完成」時移動。
+            ui.set_min_height(2.0 * ui.text_style_height(&TextStyle::Body) + ui.spacing().item_spacing.y);
+            match &self.encoders {
+                _ if self.probing => {
+                    ui.weak("檢查中…");
                 }
-                if let Some(version) = driver {
-                    ui.label(format!("NVENC 需要 {version} 以上的 NVIDIA 驅動，目前的版本太舊；更新後會自動改用它。"));
-                } else if report.encoder.is_none() {
-                    ui.weak("更新顯示卡驅動後可以再檢查一次。");
+                None => {
+                    ui.weak("找不到 FFmpeg，無法檢查");
+                }
+                Some(report) => {
+                    let text = match report.encoder {
+                        Some(encoder) => format!("✓ 可以使用 {}", encoder.label()),
+                        None => "這台電腦沒有可用的顯示卡編碼器，會改用處理器編碼。".into(),
+                    };
+                    let line = ui.label(RichText::new(text).strong());
+                    if !report.errors.is_empty() {
+                        let short = |text: &str| text.chars().take(300).collect::<String>();
+                        let errors = report.errors.iter();
+                        let reasons = errors.map(|(encoder, error)| format!("{}：{}", encoder.label(), short(error)));
+                        line.on_hover_text(reasons.collect::<Vec<_>>().join("\n\n"));
+                    }
+                    if let Some(version) = driver {
+                        ui.label(format!("NVENC 需要 {version} 以上的 NVIDIA 驅動，目前的版本太舊；更新後會自動改用它。"));
+                    } else if report.encoder.is_none() {
+                        ui.weak("更新顯示卡驅動後可以再檢查一次。");
+                    }
                 }
             }
-        }
+        });
         let outdated = driver.is_some();
         ui.horizontal(|ui| {
             if ui.add_enabled(!self.probing && self.ffmpeg.is_some(), Button::new("重新檢查")).clicked() {
