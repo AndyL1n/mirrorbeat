@@ -1,7 +1,7 @@
 # Code signing policy
 
-**Status:** releases are not signed yet. We plan to apply to [SignPath Foundation](https://signpath.org/), which signs
-open source projects for free. This page will name the certificate once there is one.
+**Status:** releases are not signed, and signing is on hold for now. If it is taken up again, these rules apply. This page will
+name the certificate once there is one.
 
 - **What is signed:** only `MirrorBeat.exe`, built by [GitHub Actions](../.github/workflows/release.yml) from the public
   source code of this repository. FFmpeg, yt-dlp and Deno are neither included nor signed by us.
@@ -16,7 +16,7 @@ Report a signed file that looks wrong [in private](../../../security/advisories/
 
 ## 繁體中文
 
-**目前狀態：** 發行版還沒有簽章。預計向免費為開放原始碼專案簽章的 [SignPath Foundation](https://signpath.org/) 申請，取得後會在這裡寫明使用的憑證。
+**目前狀態：** 發行版沒有簽章，目前暫緩處理。之後重新進行時適用下面的規則，取得憑證後會在這裡寫明。
 
 - **簽署的內容：** 只有 `MirrorBeat.exe`，由 [GitHub Actions](../.github/workflows/release.yml) 從這裡公開的原始碼建置。
   FFmpeg、yt-dlp 與 Deno 不包含在內，也不由我們簽署。
