@@ -374,7 +374,7 @@ impl Player {
         // 排在影片的開頭，影片的第幾秒就是歌的第幾秒。
         let wave = Wave { samples, start: 0.0 };
         let length = end.map_or(wave.end(), |end| end.min(wave.end()));
-        let part = Part { wave, from: 0.0, at: 0.0, length, volume: 1.0, fade: (0.0, 0.0) };
+        let part = Part { wave, from: 0.0, at: 0.0, length, volume: 1.0, fade: (0.0, 0.0), music: true };
         self.stop();
         let mut monitor = Monitor::default();
         monitor.set(Some(Mix::new(vec![part], length, (0.0, 0.0))));
@@ -477,7 +477,7 @@ mod tests {
 
     /// 從歌的第 from 秒開始，填滿整部影片。
     fn mix(wave: &Wave, from: f64, total: f64) -> Mix {
-        let part = Part { wave: wave.clone(), from, at: 0.0, length: total, volume: 1.0, fade: (0.0, 0.0) };
+        let part = Part { wave: wave.clone(), from, at: 0.0, length: total, volume: 1.0, fade: (0.0, 0.0), music: true };
         Mix::new(vec![part], total, (0.0, 0.0))
     }
 

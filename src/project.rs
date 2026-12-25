@@ -2,6 +2,8 @@
 //!
 //! 第 5 版開始有好幾條軌道，第 6 版開始每段音樂的淡入淡出有自己的開關。
 //! 第 1 到 4 版（Python 版存的）照樣打得開：唯一的音樂和標題各變成軌道上的一段。
+//! 第 7 版的轉場有自己的開關；更早的沒有，由當時共用的開關與種類推出來。影片的原聲也分成靜音與音量，
+//! 更早的把音量 0 當作靜音。
 //!
 //! 專案檔可能是別人給的，裡面的路徑和數值都檢查過才使用。存檔時把素材原檔逐位元組複製到
 //! 旁邊的 `<專案名>_assets` 資料夾，原始檔案之後搬走或刪掉，專案仍然開得起來。
@@ -31,7 +33,11 @@ use std::{
 
 pub const EXTENSION: &str = "mbproj";
 const FORMAT: &str = "mirror-beat-edit";
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
+/// 一個片段最多停幾拍。介面與讀檔用同一個上限，存下來的才不會在重新開啟時變少。
+pub const MAX_HOLD: u32 = 9999;
+/// 音量最多放大到幾倍，介面與讀檔共用。
+pub const MAX_VOLUME: f64 = 4.0;
 /// 正常的專案檔不到 1 MB。
 pub(crate) const MAX_FILE: u64 = 64 << 20;
 
@@ -98,11 +104,23 @@ pub struct Footage {
     pub start: f64,
     /// 整支影片的秒數。
     pub length: f64,
-    /// 原聲的音量倍率；0 是靜音。
+    /// 原聲的音量倍率。
     pub volume: f64,
+    /// 不播放原聲，音量留著。
+    pub mute: bool,
 }
 
 impl Footage {
+    /// 整支影片。原聲多半是雜音，預設關著。
+    pub fn new(length: f64) -> Self {
+        Self { start: 0.0, length, volume: 1.0, mute: true }
+    }
+
+    /// 聽得到的音量倍率；靜音就是 0。
+    pub fn loudness(&self) -> f64 {
+        if self.mute { 0.0 } else { self.volume }
+    }
+
     /// 從起點算起還有幾秒可以用。
     pub fn rest(&self) -> f64 {
         (self.length - self.start).max(0.0)
@@ -331,9 +349,9 @@ fn range(value: &Value) -> Option<(f64, f64)> {
     }
 }
 
-/// 音量倍率，最多放大到兩倍。
+/// 音量倍率。
 fn volume(value: &Value, standard: f64) -> f64 {
-    number(value, 0.0, 2.0).unwrap_or(standard)
+    number(value, 0.0, MAX_VOLUME).unwrap_or(standard)
 }
 
 fn named(value: &Value, path: &Path) -> String {
@@ -423,6 +441,7 @@ impl Setup {
         let side = |value: &Value, standard| whole(value, 64, 7680).map_or(standard, |side| side & !1);
         let date = &output["texts"]["date"];
         let (effects, fade) = (&plan["fx"], &plan["fade"]);
+        let transition = pick(&effects["trans"], &TRANSITIONS, standard.effects.transition);
         Self {
             target,
             canvas: Size {
@@ -443,7 +462,11 @@ impl Setup {
                 zoom: number(&effects["zoom"], 0.0, 30.0).unwrap_or(standard.effects.zoom),
                 flash: number(&effects["flash"], 0.0, 80.0).unwrap_or(standard.effects.flash),
                 trigger: pick(&effects["when"], &TRIGGERS, standard.effects.trigger),
-                transition: pick(&effects["trans"], &TRANSITIONS, standard.effects.transition),
+                transition_on: flag(
+                    &effects["trans_on"],
+                    flag(&effects["on"], false) && transition != Transition::None,
+                ),
+                transition,
                 transition_seconds: number(&effects["trans_len"], 0.03, 2.0)
                     .unwrap_or(standard.effects.transition_seconds),
             },
@@ -507,6 +530,7 @@ impl Setup {
                 "zoom": self.effects.zoom,
                 "flash": self.effects.flash,
                 "when": name_of(self.effects.trigger, &TRIGGERS),
+                "trans_on": self.effects.transition_on,
                 "trans": name_of(self.effects.transition, &TRANSITIONS),
                 "trans_len": self.effects.transition_seconds,
             },
@@ -518,15 +542,19 @@ impl Setup {
 impl Footage {
     fn read(value: &Value) -> Self {
         let length = second(&value["length"]).unwrap_or(0.0);
+        let volume = volume(&value["volume"], 0.0);
+        // 第 5 版以前沒有靜音，關掉就是把音量設成 0。
+        let old = value["mute"].as_bool().is_none() && volume <= 0.0;
         Self {
             start: second(&value["start"]).unwrap_or(0.0).min(length),
             length,
-            volume: volume(&value["volume"], 0.0),
+            volume: if old { 1.0 } else { volume },
+            mute: old || flag(&value["mute"], false),
         }
     }
 
     fn describe(&self) -> Value {
-        json!({ "start": self.start, "length": self.length, "volume": self.volume })
+        json!({ "start": self.start, "length": self.length, "volume": self.volume, "mute": self.mute })
     }
 }
 
@@ -550,7 +578,7 @@ impl Shot {
                     .unwrap_or(Method::Scored),
                 confidence: number(&value["conf"], 0.0, 1.0).unwrap_or(0.0),
             }),
-            hold: whole(&value["beats"], 0, 64).unwrap_or(0),
+            hold: whole(&value["beats"], 0, MAX_HOLD).unwrap_or(0),
             seconds: number(&value["secs"], 0.05, 86400.0),
             whole: flag(&value["whole"], false),
             skip: flag(&value["skip"], false),
@@ -1226,7 +1254,7 @@ mod tests {
     fn every_track_is_saved_and_each_file_only_once() {
         let folder = Folder::new("tracks");
         let [photo, video, song] = ["a.jpg", "旅行.mp4", "source.mp3"].map(|name| folder.file(name, name));
-        let footage = |start| Some(Footage { start, length: 9.5, volume: 0.25 });
+        let footage = |start| Some(Footage { start, volume: 0.25, mute: start > 0.0, ..Footage::new(9.5) });
         let shot = |path: &PathBuf| Shot::new(path.clone());
         let sound = |at, range| Sound {
             at,
@@ -1344,6 +1372,83 @@ mod tests {
         assert_eq!((sound.range, sound.length, sound.pulse), ((0.0, 0.0), None, None));
         audio["path"] = json!("不見了.wav");
         assert_eq!(open(audio, Value::Null).missing, ["不見了.wav"]);
+    }
+
+    #[test]
+    fn transitions_of_older_projects_follow_the_shared_switch() {
+        let folder = Folder::new("transitions");
+        let path = folder.0.join("x.mbproj");
+        let open = |version: u32, effects: Value| {
+            let data = json!({ "format": FORMAT, "version": version, "plan": { "fx": effects } });
+            fs::write(&path, data.to_string()).unwrap();
+            load(&path).unwrap().project.setup.effects
+        };
+        for version in [3, 4, 5, 6] {
+            for (on, kind, expected) in [(true, "slide", true), (false, "slide", false), (true, "none", false)] {
+                let effects = open(version, json!({ "on": on, "trans": kind }));
+                assert_eq!((effects.on, effects.transition_on), (on, expected), "第 {version} 版 {kind}");
+            }
+        }
+        assert_eq!(open(5, json!({ "trans": "slide" })).transition, Transition::Slide, "關著的也記得種類");
+
+        // 新的開關各自存下來。
+        let mut project = Project::default();
+        let effects = &mut project.setup.effects;
+        (effects.transition_on, effects.transition) = (true, Transition::Fade);
+        Session::default().save(&project, &path).unwrap();
+        assert_eq!(load(&path).unwrap().project, project);
+        assert_eq!(read(&path).unwrap()["version"], 7);
+    }
+
+    #[test]
+    fn silent_videos_of_older_projects_are_muted_at_the_normal_volume() {
+        let folder = Folder::new("mute");
+        folder.file("a.mp4", "x");
+        let path = folder.0.join("x.mbproj");
+        let open = |video: Value| {
+            let entry = json!({ "rel": "a.mp4", "video": video });
+            let data = json!({ "format": FORMAT, "version": 5, "photos": [entry], "layers": [entry] });
+            fs::write(&path, data.to_string()).unwrap();
+            let project = load(&path).unwrap().project;
+            assert_eq!(project.shots[0].footage, project.layers[0].footage);
+            project.shots[0].footage.unwrap()
+        };
+        let read = |footage: Footage| (footage.volume, footage.mute, footage.loudness());
+        assert_eq!(read(open(json!({ "length": 4.0, "volume": 0.0 }))), (1.0, true, 0.0));
+        assert_eq!(read(open(json!({ "length": 4.0, "volume": 0.5 }))), (0.5, false, 0.5));
+        assert_eq!(read(open(json!({ "length": 4.0, "volume": 0.5, "mute": true }))), (0.5, true, 0.0));
+        assert_eq!(read(open(json!({ "length": 4.0, "volume": 0.0, "mute": false }))), (0.0, false, 0.0));
+        assert!(open(Value::Null).mute);
+    }
+
+    #[test]
+    fn everything_the_window_allows_survives_saving() {
+        let folder = Folder::new("limits");
+        let [photo, video, song] = ["a.jpg", "a.mp4", "a.mp3"].map(|name| folder.file(name, name));
+        let mut project = project(&[&photo, &video]);
+        project.shots[0].hold = MAX_HOLD;
+        project.shots[1].footage = Some(Footage { volume: MAX_VOLUME, mute: false, ..Footage::new(3.0) });
+        project.sounds = vec![Sound { volume: MAX_VOLUME, ..Sound::new("歌".into(), song, (0.0, 3.0)) }];
+        let path = folder.0.join("x.mbproj");
+        Session::default().save(&project, &path).unwrap();
+        let read = |path: &Path| {
+            let Project { shots, sounds, .. } = load(path).unwrap().project;
+            (shots[0].hold, shots[1].footage.unwrap().volume, sounds[0].volume)
+        };
+        assert_eq!(read(&path), (MAX_HOLD, MAX_VOLUME, MAX_VOLUME));
+
+        // 舊版本存的也一樣；不合理的數值仍然夾住。
+        let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        data["version"] = json!(5);
+        data["photos"][0]["beats"] = json!(200);
+        data["music"][0]["volume"] = json!(3.0);
+        fs::write(&path, data.to_string()).unwrap();
+        assert_eq!(read(&path), (200, MAX_VOLUME, 3.0));
+        data["photos"][0]["beats"] = json!(1e30);
+        data["photos"][1]["video"]["volume"] = json!(1e30);
+        data["music"][0]["volume"] = json!(-1.0);
+        fs::write(&path, data.to_string()).unwrap();
+        assert_eq!(read(&path), (MAX_HOLD, MAX_VOLUME, 0.0));
     }
 
     #[test]

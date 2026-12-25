@@ -113,6 +113,7 @@ fn mix(program: &Path, job: &Job, seconds: f64, cancel: &AtomicBool) -> Result<O
             length: part.length,
             volume: part.volume,
             fade: part.fade,
+            music: part.music,
         })
     };
     let parts = job.parts.par_iter().map(load).collect::<Result<Vec<_>, String>>()?;

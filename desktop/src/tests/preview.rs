@@ -42,7 +42,7 @@ fn fill(window: &mut Window, folder: &Folder, colors: &[[u8; 3]]) {
 fn fade(window: &mut Window, seconds: f64) {
     let effects = &mut window.state_mut().document_mut().setup.effects;
     (effects.on, effects.zoom, effects.flash) = (true, 0.0, 0.0);
-    (effects.transition, effects.transition_seconds) = (Transition::Fade, seconds);
+    (effects.transition_on, effects.transition, effects.transition_seconds) = (true, Transition::Fade, seconds);
     settle(window);
 }
 

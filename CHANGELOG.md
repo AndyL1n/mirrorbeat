@@ -26,6 +26,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A click outside the window for choosing a clip closes it, like `Esc`.
 - Every song on the timeline has its own switch for fading in and out. The seconds are kept while it is off. This raises the
   project format to version 6: older projects open as before, but MirrorBeat 2.0 cannot open projects saved by this version.
+- Transitions have their own switch and no longer need 「節拍動態效果」. This raises the project format to
+  version 7: older projects open with their transitions as they were, but earlier versions of MirrorBeat cannot open projects
+  saved by this one.
+- 「固定節奏」 keeps the seconds that were typed for each photo. A button recalculates them from the BPM.
+- The switches for fast output and GPU encoding moved to the settings, because they belong to the computer. 「畫面」 shows their state
+  and links to them.
 - Paused, stepping frame by frame and after dragging the playhead, the preview shows the effects and the transition of that
   moment. If the last picture of the video before is not ready, there is no transition and a note says so.
 - The preview says when a clip is set not to be exported, when the music is too short for it, and when the playhead is after
@@ -69,6 +75,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Saving the same part of a song under another name adds a clip. It used to rename the existing one, even with "overwrite the
   original clip" switched off.
 - `Enter` after typing the start or the end of a clip confirms the number. It used to accept the clip and close the window.
+- 「時機」 is disabled while both the beat zoom and the flash are 0, because it has nothing to act on.
+- Muting the sound of a video and turning it on again keeps its volume. It used to go back to 100%.
+- The speaker of the main track ignores videos that are not exported.
+- A clip that stays for more than 64 beats and a volume above 200% are no longer cut back when the project is opened again.
+- The fade for the whole video fades only the music, not the sound of the videos. Where it overlaps the fade of a single song, the
+  quieter one counts; they used to be multiplied.
+- The advice below 「節奏」 fits the problem. When the music was longer than the photos, it said to make the music longer, and the
+  command line said to raise 「每張幾拍」 when there were too few beats.
+- Rhythm options that have no effect are disabled or explained: 「拍點對齊」 without beats to follow, 「每張幾拍」 with 「鋪滿整首」, and
+  「最後一張撐到結尾」 when the last clip is a video or has its own seconds.
+- Clips on the timeline show seconds instead of beats when there is no music or 「固定節奏」 is used.
+- Two distant clips of the same song longer than 20 minutes no longer make the background analysis run forever.
+- The BPM next to the play button belongs to the song at the playhead instead of always the first one, and it follows 「指定 BPM」
+  while it is being changed. The number of beats counts only the part that is used.
+- Without FFmpeg, the panel no longer claims that the computer has no usable GPU encoder.
+- Changing the length of a clip in the inspector no longer changes the length of the others when “fill the whole song” is on: it works like trimming and splitting on the timeline, and all of them say that the option was turned off. Custom seconds stop at the end of the video, and with no clip or several clips selected the inspector describes the clips that are really selected.
+- The scale shown on the result is orange when the subject is made smaller, as in the 「畫面」 page, instead of when it is enlarged. 「依原圖解析度」 no longer makes a canvas below 64 pixels and says that the canvas can also get smaller, and 「原始大小 100%」 explains why it cannot be used.
+- Typing the start or length of an overlay or a song no longer puts it on top of another one: it moves to a free track, as it does on the timeline. Overlays have separate 「置中 X」 and 「置中 Y」 buttons, and overlay videos show where they start and how long the original is.
+- The number and the switch of a title were both called 「顯示」; they are now 「顯示時間」 and 「顯示這個標題」, and a title cannot be shorter than 0.05 seconds.
+- The panel also switches to the right page when a title, the date or an overlay is clicked on the result, and when photos are selected with the keyboard, F3, F4 or Ctrl+A.
 - With only music and picture-in-picture videos, a click on the preview pauses playback and the videos play smoothly.
 - The circle of the subject can no longer be moved while it is hidden, and its centre stays inside the picture. `Alt` also turns
   off snapping to the original size.
@@ -109,6 +135,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 選取音樂片段時，點視窗外面就會關閉，和按 `Esc` 一樣。
 - 時間軸上的每段音樂都有自己的淡入淡出開關，關閉時秒數會留著。專案格式因此升到第 6 版：舊專案照常開啟，
   但這一版存的專案不能用 MirrorBeat 2.0 開啟。
+- 轉場有自己的開關，不必再打開「節拍動態效果」。專案格式因此升到第 7 版：舊專案打開後，轉場和原本一樣；更早的 MirrorBeat 打不開這個版本存的專案。
+- 切換到「固定節奏」時，自己輸入的每張秒數會留著，另外有按鈕可以照 BPM 重算。
+- 「快速輸出」與「使用顯示卡編碼」移到「設定」，因為它們屬於這台電腦，不屬於專案。「畫面」分頁會顯示目前的狀態並附上連結。
 - 暫停、逐格和放開播放頭之後，預覽也會顯示那一刻的效果與轉場。前一段影片的最後一格還沒準備好時不加轉場，並在預覽上註明。
 - 片段設為不輸出、音樂不夠長，或播放頭在影片結束之後時，預覽會標示出來，也不會再疊上不相干的標題和子畫面。
 - 預覽上有按鈕可以直接收起或展開原圖。
@@ -144,6 +173,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 重新開啟專案後，認得出已經在音樂素材庫裡的音樂：不會再一直顯示「收藏目前專案的音樂」，「重新選取片段…」也能覆蓋原本的片段。
 - 用別的名稱存同一段音樂會多一個片段。以前就算取消勾選「覆蓋原本的片段」，也會改掉原本的名稱。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
+- 「拍點放大」與「閃光」都是 0 時，「時機」會停用，因為沒有效果可以觸發。
+- 影片的原聲關掉再打開，音量會留著，以前會回到 100%。
+- 主畫面軌道的喇叭不再把「不輸出」的影片算進去。
+- 停留超過 64 拍的片段和超過 200% 的音量，重新開啟專案後不會再被改小。
+- 整支影片的「音樂淡入淡出」只影響音樂，不會連影片的原聲一起變小；和單段音樂的淡化重疊時取比較小聲的那個，以前會疊加。
+- 「節奏」下方的建議符合實際情況。以前音樂比照片長時也叫人把音樂拉長，命令列在拍點不夠時則叫人加大「每張幾拍」。
+- 沒有作用的節奏選項會停用或說明：沒有拍點可以跟時的「拍點對齊」、「鋪滿整首」時的「每張幾拍」，以及最後一段是影片或自訂秒數時的「最後一張撐到結尾」。
+- 沒有音樂或使用「固定節奏」時，時間軸的片段顯示秒數，不再寫「X 拍」。
+- 超過 20 分鐘的同一首音樂用了相距很遠的兩段時，背景不會再不停地重新分析。
+- 播放鍵旁的 BPM 是播放頭這裡的那一首，不再固定是第一首，調整「指定 BPM」時也會馬上跟著變；拍點數只計算用到的這一段。
+- 還沒有 FFmpeg 時，不會再說這台電腦沒有可用的顯示卡編碼器。
+- 開著「鋪滿整首」時在屬性面板改一個片段的長度，不再連帶改變其他片段：做法和在時間軸上修剪、分割一樣，而且都會說明這個選項已取消。自訂秒數最長到影片結尾；沒有選取或選取多個片段時，屬性面板說的就是真正選取的那些。
+- 成品上的縮放比例改成主體被縮小時才顯示橘色，和「畫面」分頁一致，不再是放大時。「依原圖解析度」不會再算出小於 64 像素的畫布，也說明畫布可能變小；「原始大小 100%」不能用時會說明原因。
+- 在面板輸入子畫面或音樂的開始、長度時，不會再和同一軌的其他片段疊在一起，會像在時間軸上一樣換到空著的軌道。子畫面的「置中」拆成「置中 X」和「置中 Y」，影片子畫面可以調整從影片的第幾秒開始，並顯示整支的長度。
+- 標題的秒數和開關原本都叫「顯示」，現在分別是「顯示時間」和「顯示這個標題」；標題最短 0.05 秒。
+- 在成品預覽上點標題、日期或子畫面，以及用方向鍵、F3、F4 或 Ctrl+A 選取照片時，屬性面板也會換到對應的分頁。
 - 只有音樂和子畫面影片時，點預覽可以暫停，影片也會順暢播放。
 - 主體的圓沒有顯示時不會再被拖動或縮放，圓心也不會跑出畫面。按住 `Alt` 時不再吸住原始大小。
 - 「點選主體位置」可以按 `Esc` 取消，點到黑邊不算，改成整張放進畫面或選取別張時會結束。影片的點選和重新偵測都使用目前看到的那一格。

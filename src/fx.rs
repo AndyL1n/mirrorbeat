@@ -21,12 +21,15 @@ pub enum Transition {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Effects {
+    /// 放大與閃光的開關。
     pub on: bool,
     /// 放大的百分比。
     pub zoom: f64,
     /// 閃光強度的百分比。
     pub flash: f64,
     pub trigger: Trigger,
+    /// 轉場的開關，和放大、閃光分開；關掉時種類與長度都留著。
+    pub transition_on: bool,
     pub transition: Transition,
     pub transition_seconds: f64,
 }
@@ -38,6 +41,7 @@ impl Default for Effects {
             zoom: 4.0,
             flash: 0.0,
             trigger: Trigger::Beat,
+            transition_on: false,
             transition: Transition::None,
             transition_seconds: 0.15,
         }
@@ -47,7 +51,16 @@ impl Default for Effects {
 impl Effects {
     /// 開關打開而且真的有東西要做，才需要逐格合成。
     pub fn is_active(&self) -> bool {
-        self.on && (self.zoom > 0.0 || self.flash > 0.0 || self.transition != Transition::None)
+        self.has_hits() || self.has_transition()
+    }
+
+    /// 踩到拍點時會放大或閃光。
+    pub fn has_hits(&self) -> bool {
+        self.on && (self.zoom > 0.0 || self.flash > 0.0)
+    }
+
+    pub fn has_transition(&self) -> bool {
+        self.transition_on && self.transition != Transition::None
     }
 }
 
@@ -115,15 +128,15 @@ impl<'a> Motion<'a> {
             zoom: 1.0,
             flash: 0.0,
         };
-        if !self.effects.on {
-            return moment;
-        }
-        if self.effects.transition != Transition::None && photo > 0 {
+        if self.effects.has_transition() && photo > 0 {
             let span = &self.spans[photo];
             let length = self.effects.transition_seconds.min((span.end - span.start) / 2.0);
             if length > 0.0 && time - span.start < length {
                 moment.previous = Some((photo - 1, ((time - span.start) / length).max(0.0)));
             }
+        }
+        if !self.effects.on {
+            return moment;
         }
         moment.zoom += self.effects.zoom / 100.0 * decay(&self.hits, time, 0.12);
         moment.flash = self.effects.flash / 100.0 * decay(&self.flashes, time, 0.08);
@@ -252,6 +265,7 @@ mod tests {
             on: true,
             zoom: 10.0,
             flash: 50.0,
+            transition_on: true,
             transition: Transition::Fade,
             transition_seconds: 0.2,
             ..Effects::default()
@@ -263,8 +277,22 @@ mod tests {
         assert_eq!((moment.photo, previous), (1, 0));
         assert!((mix - 0.5).abs() < 1e-6 && moment.zoom > 1.0 && moment.zoom < 1.1);
         assert!((motion.at(0.5).zoom - 1.10).abs() < 1e-6);
-        let still = Motion::new(&spans, &beats, Effects { on: false, ..effects }).unwrap();
+        let still = Motion::new(&spans, &beats, Effects { on: false, transition_on: false, ..effects }).unwrap();
         assert!(still.at(1.0).is_plain());
+    }
+
+    #[test]
+    fn transitions_and_beat_effects_have_their_own_switches() {
+        let (spans, beats) = (spans(3), [0.0, 1.0, 2.0]);
+        let both = Effects { on: true, transition_on: true, transition: Transition::Fade, ..Effects::default() };
+        let at = |effects: Effects| Motion::new(&spans, &beats, effects).unwrap().at(1.05);
+        let only_transition = Effects { on: false, ..both };
+        assert!(at(only_transition).previous.is_some() && at(only_transition).zoom == 1.0);
+        let only_hits = Effects { transition_on: false, ..both };
+        assert!(at(only_hits).previous.is_none() && at(only_hits).zoom > 1.0);
+        assert!(only_transition.is_active() && only_hits.is_active());
+        assert!(!Effects { on: false, ..only_hits }.is_active());
+        assert!(!Effects { zoom: 0.0, ..only_hits }.is_active(), "沒有東西要做就不必逐格合成");
     }
 
     #[test]
@@ -272,7 +300,7 @@ mod tests {
         let canvas = Size { width: 60, height: 40 };
         let spans = spans(2);
         let build = |transition| {
-            Motion::new(&spans, &[], Effects { on: true, transition, ..Effects::default() }).unwrap()
+            Motion::new(&spans, &[], Effects { transition_on: true, transition, ..Effects::default() }).unwrap()
         };
         let (black, gray) = (vec![0_u8; 7200], vec![200_u8; 7200]);
         let moment = |mix| Moment { photo: 1, previous: Some((0, mix)), zoom: 1.0, flash: 0.0 };

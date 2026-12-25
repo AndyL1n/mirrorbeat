@@ -394,7 +394,7 @@ impl App {
                 let footage = item.shot.footage?;
                 self.films.get(&item.media.path, footage.start + scale.time(x) - span.start)
             });
-            let loud = item.shot.footage.filter(|footage| footage.volume > 0.0);
+            let loud = item.shot.footage.filter(|footage| footage.loudness() > 0.0);
             if let (Some(footage), Some(peaks)) = (loud, self.studio.peaks(&item.shot.path)) {
                 let wave = Rect::from_min_max(pos2(area.left(), area.bottom() - 20.0), area.max);
                 painter.rect_filled(wave, 0.0, Color32::from_black_alpha(120));
@@ -406,8 +406,10 @@ impl App {
                 let color = if review { theme::WARN } else { Color32::WHITE };
                 let text = if review { format!("⚠ {name}") } else { name.clone() };
                 tag(painter, area, None, &text, color);
+                // 沒有音樂或固定節奏時不對拍，寫幾拍沒有意義。
+                let on_beats = plan.score.follows && !self.document.setup.uniform;
                 let length = match (item.shot.seconds, holds.get(place)) {
-                    (None, Some(hold)) => format!("{hold} 拍"),
+                    (None, Some(hold)) if on_beats => format!("{hold} 拍"),
                     _ => format!("{:.2} 秒", span.end - span.start),
                 };
                 let text = line(painter, &length, 10.5, Color32::WHITE, area.width() - 12.0);
@@ -443,7 +445,7 @@ impl App {
         // 縮圖只放開頭一張，其餘留著紫色，一眼就看得出和主畫面不同。
         let (picture, _) = fit(Rect::from_min_size(area.min + vec2(2.0, 2.0), egui::Vec2::splat(area.height() - 4.0)), cover.media.size);
         painter.with_clip_rect(area.intersect(painter.clip_rect())).image(first.unwrap_or(cover.media.thumbnail.id()), picture, WHOLE, Color32::WHITE);
-        let loud = layer.footage.filter(|footage| footage.volume > 0.0);
+        let loud = layer.footage.filter(|footage| footage.loudness() > 0.0);
         if let (Some(footage), Some(peaks)) = (loud, self.studio.peaks(&layer.path)) {
             let wave = Rect::from_min_max(pos2(area.left() + area.height(), area.top() + 4.0), area.max - vec2(2.0, 4.0));
             let source = |time: f64| footage.start + time - layer.at;

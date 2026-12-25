@@ -191,7 +191,7 @@ fn the_mixed_file_is_read_back_unchanged() {
     let Some(folder) = Folder::new("mixed") else { return };
     let song = folder.make("song.wav", &["-i", &format!("{SOUND}:s=44100")]).unwrap();
     let wave = decode_range(&folder.program, &song, (4.0, 9.0), &GO).unwrap();
-    let part = |from, at, length| Part { wave: wave.clone(), from, at, length, volume: 0.9, fade: (0.1, 0.5) };
+    let part = |from, at, length| Part { wave: wave.clone(), from, at, length, volume: 0.9, fade: (0.1, 0.5), music: true };
     let mix = Mix::new(vec![part(4.5, 0.2, 3.0), part(5.0, 2.0, 3.5)], 5.0, (0.0, 1.0));
     let path = folder.path.join("mix.wav");
     mix.write_wav(&path, &GO).unwrap();
@@ -210,7 +210,7 @@ fn the_exported_sound_is_the_one_heard_in_the_preview() {
     let parts = [(1.234_567, 0.7, 2.345_678), (3.580_245, 3.045_678, 3.0), (12.0, 2.5, 1.5), (18.5, 6.5, 4.0)];
     let sound = |wave: &dyn Fn((f64, f64)) -> Wave| {
         let part = |(from, at, length)| {
-            Part { wave: wave((from, from + length)), from, at, length, volume: 1.0, fade: (0.0, 0.0) }
+            Part { wave: wave((from, from + length)), from, at, length, volume: 1.0, fade: (0.0, 0.0), music: true }
         };
         let mut out = vec![0.0; index(10.0)];
         Mix::new(parts.map(part).to_vec(), 10.0, (0.5, 0.0)).read(0, &mut out);
@@ -252,6 +252,7 @@ fn benchmark_sound() {
         length: 300.0,
         volume: 1.0,
         fade: (2.0, 2.0),
+        music: true,
     };
     let mix = Mix::new([1, 2, 3, 4].map(part).to_vec(), 300.0, (1.0, 1.0));
     let mut block = [0.0; 960];

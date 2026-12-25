@@ -64,6 +64,8 @@ pub struct Part {
     /// 1 是原本的音量，可以更大。
     pub volume: f64,
     pub fade: (f64, f64),
+    /// 音樂軌上的。整部影片的淡入淡出只對它有作用，不會連影片的原聲一起變小。
+    pub music: bool,
 }
 
 /// 排好位置的一段。除了淡化，單位都是格，從影片的開頭算起。
@@ -81,6 +83,8 @@ struct Voice {
     volume: f32,
     /// 秒。
     fade: (f64, f64),
+    /// 整部影片的淡入與淡出，還有影片的長度，都是秒；不跟著淡化的是 0。
+    whole: ((f64, f64), f64),
     /// 開頭從多大聲升上來；None 是一開始就到位。
     rise: Option<f32>,
     /// 結尾要不要降到沒有聲音。
@@ -100,6 +104,7 @@ fn seconds(frames: i64) -> f64 {
 
 impl Voice {
     fn new(part: Part, frames: i64, fade: (f64, f64)) -> Option<Self> {
+        let fade = if part.music { fade } else { (0.0, 0.0) };
         // 用頭尾各自的位置算，前後相接的兩段才不會因為四捨五入多一格或少一格。
         let (start, end) = (frame(part.at), frame(part.at + part.length));
         let heard = start.max(0)..end.min(frames);
@@ -118,6 +123,7 @@ impl Voice {
             steady: 0..0,
             volume: part.volume.min(100.0) as f32,
             fade: part.fade,
+            whole: (fade, seconds(frames)),
             wave: part.wave,
             start,
             end,
@@ -131,6 +137,7 @@ impl Voice {
     fn continues(&self, before: &Self) -> bool {
         self.start == before.end
             && (self.offset - before.offset).abs() <= 1 // 秒數換成格時的四捨五入。
+            && self.whole == before.whole
             && before.fade.1 <= 0.0
             && self.fade.0 <= 0.0
     }
@@ -142,12 +149,19 @@ impl Voice {
         let to = self.heard.end - if self.fall { RAMP } else { 0 };
         let from = from.max(self.start + (fade_in * rate).ceil() as i64);
         let to = to.min(self.end - (fade_out * rate).ceil() as i64);
+        let (whole, total) = self.whole;
+        let (fade_in, fade_out) = fade_lengths(whole, total);
+        let from = from.max((fade_in * rate).ceil() as i64);
+        let to = to.min(((total - fade_out) * rate).floor() as i64);
         self.steady = from..to.max(from);
     }
 
     fn gain(&self, frame: i64) -> f32 {
         let length = seconds(self.end - self.start);
-        let mut gain = self.volume * fade_gain(seconds(frame - self.start), self.fade, length) as f32;
+        let own = fade_gain(seconds(frame - self.start), self.fade, length);
+        // 兩種淡化重疊時取比較小聲的，相乘的話會掉得比設定的快。
+        let whole = fade_gain(seconds(frame), self.whole.0, self.whole.1);
+        let mut gain = self.volume * own.min(whole) as f32;
         if let Some(level) = self.rise {
             let share = (frame - self.heard.start) as f32 / RAMP as f32;
             gain = level + (gain - level) * share.min(1.0);
@@ -188,12 +202,10 @@ impl Voice {
 pub struct Mix {
     voices: Arc<[Voice]>,
     frames: i64,
-    /// 整部影片的淡入與淡出（秒）。
-    fade: (f64, f64),
 }
 
 impl Mix {
-    /// total 是影片的長度，fade 是整部影片的淡入與淡出，都是秒。parts 的順序不影響結果。
+    /// total 是影片的長度，fade 是整部影片的音樂淡入與淡出，都是秒。parts 的順序不影響結果。
     pub fn new(parts: Vec<Part>, total: f64, fade: (f64, f64)) -> Self {
         let frames = frame(total).max(0);
         let mut voices: Vec<Voice> = parts.into_iter().filter_map(|part| Voice::new(part, frames, fade)).collect();
@@ -208,7 +220,7 @@ impl Mix {
             }
         }
         voices.iter_mut().for_each(Voice::settle);
-        Self { voices: voices.into(), frames, fade }
+        Self { voices: voices.into(), frames }
     }
 
     /// 影片的秒數。
@@ -231,7 +243,6 @@ impl Mix {
         let out = out.as_chunks_mut::<CHANNELS>().0;
         self.sum(start, out);
         self.limit(start, out);
-        self.fade(start, out);
     }
 
     fn sum(&self, start: i64, out: &mut [[f32; CHANNELS]]) {
@@ -287,18 +298,6 @@ impl Mix {
         self.sum(start, &mut frames);
         let peak = frames.as_flattened().iter().fold(1.0_f32, |peak, value| peak.max(value.abs()));
         1.0 - 1.0 / peak
-    }
-
-    fn fade(&self, start: i64, out: &mut [[f32; CHANNELS]]) {
-        let total = self.duration();
-        let (fade_in, fade_out) = fade_lengths(self.fade, total);
-        if seconds(start) >= fade_in && seconds(start + out.len() as i64) <= total - fade_out {
-            return;
-        }
-        for (frame, time) in out.iter_mut().zip(start..) {
-            let gain = fade_gain(seconds(time), self.fade, total) as f32;
-            *frame = frame.map(|value| value * gain);
-        }
     }
 
     /// 寫成 16 位元的 WAV，輸出影片時交給 FFmpeg。檔案必須還不存在；取消或失敗不會留下寫到一半的檔案。
@@ -359,7 +358,7 @@ mod tests {
     }
 
     fn part(wave: &Wave, from: f64, at: f64, length: f64) -> Part {
-        Part { wave: wave.clone(), from, at, length, volume: 1.0, fade: (0.0, 0.0) }
+        Part { wave: wave.clone(), from, at, length, volume: 1.0, fade: (0.0, 0.0), music: true }
     }
 
     fn mix(parts: &[Part], total: f64) -> Mix {
@@ -462,9 +461,11 @@ mod tests {
         };
         let own = |time: f64| if (0.5..3.5).contains(&time) { 0.8 * fade_gain(time - 0.5, (0.5, 1.25), 3.0) } else { 0.0 };
         check(&mix(std::slice::from_ref(&one), 4.0), &own);
-        // 整部影片的淡化再乘上去。
-        let both = |time: f64| own(time) * fade_gain(time, (0.75, 0.75), 4.0);
-        check(&Mix::new(vec![one], 4.0, (0.75, 0.75)), &both);
+        // 和整部影片的淡化重疊時取比較小聲的，不會相乘。
+        let both = |time: f64| own(time).min(0.8 * fade_gain(time, (0.75, 0.75), 4.0));
+        check(&Mix::new(vec![one.clone()], 4.0, (0.75, 0.75)), &both);
+        // 影片的原聲不跟著音樂淡化。
+        check(&Mix::new(vec![Part { music: false, ..one }], 4.0, (0.75, 0.75)), &own);
         let long = part(&song, 1.0, 0.0, 6.0);
         check(&Mix::new(vec![long], 5.0, (9.0, 1.0)), &|time| fade_gain(time, (9.0, 1.0), 5.0));
     }

@@ -27,7 +27,7 @@ fn names(window: &Window) -> Vec<String> {
 }
 
 fn film(window: &mut Window, index: usize, start: f64, length: f64) {
-    window.state_mut().document_mut().items[index].shot.footage = Some(Footage { start, length, volume: 0.0 });
+    window.state_mut().document_mut().items[index].shot.footage = Some(Footage { start, ..Footage::new(length) });
     settle(window);
 }
 

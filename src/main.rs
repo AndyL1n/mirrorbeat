@@ -232,6 +232,7 @@ fn render_stills(args: &[String]) -> Result<(), String> {
         length: total,
         volume: 1.0,
         fade: (0.0, 0.0),
+        music: true,
     });
     let job = Job {
         clips,
