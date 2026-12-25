@@ -121,7 +121,7 @@ fn rhythm_options_follow_the_music() {
     assert!(window.query_by_label_contains("自訂秒數，不會撐到結尾").is_some());
 
     // 照片不跟著這首歌，就和沒有音樂一樣。
-    window.get_by_label("照片跟著這首的節拍").click();
+    window.get_by_label("畫面跟著這首的節拍").click();
     settle(&mut window);
     assert!(!enabled(&window, Role::Button, "拍點對齊") && window.query_by_label("鋪滿整首").is_none());
 }
@@ -231,7 +231,7 @@ fn the_panel_follows_the_selection() {
     // 取消選取剛點的，就換成還選著的那一張。
     toggle(&mut window, 2.5);
     assert_eq!(window.state().chosen(), (2, vec![0]));
-    assert!(window.query_by_label("主體定位").is_some() && window.query_by_label("重新偵測這張").is_some());
+    assert!(window.query_by_label("主體定位").is_some() && window.query_by_label("重新偵測這個片段").is_some());
     // 全部取消就沒有東西可以調。
     toggle(&mut window, 0.5);
     assert_eq!(window.state().chosen().1, Vec::<usize>::new());
@@ -264,7 +264,7 @@ fn only_a_reduced_subject_is_a_warning() {
         document.set_target_pixels(Circle { radius: native * scale, ..target });
         settle(&mut window);
         assert_eq!(scale_color(&window) == theme::WARN, warned, "成品上的顏色：{scale}");
-        assert_eq!(window.query_by_label_contains("張被縮小").is_some(), warned, "屬性面板的提醒：{scale}");
+        assert_eq!(window.query_by_label_contains("個片段被縮小").is_some(), warned, "屬性面板的提醒：{scale}");
     }
 }
 

@@ -48,7 +48,7 @@ impl App {
     }
 
     pub(super) fn close_library_button(&mut self, ui: &mut Ui) {
-        if fold(ui, "«", "收起素材庫", "Ctrl+B") {
+        if fold(ui, "«", "收起素材面板", "Ctrl+B") {
             self.toggle_library();
         }
     }
@@ -59,7 +59,7 @@ impl App {
             self.forget_list_area();
             egui::Panel::left("rail").resizable(false).exact_size(36.0).show(ui, |ui| {
                 ui.add_space(2.0);
-                if fold(ui, "»", "展開素材庫", "Ctrl+B") {
+                if fold(ui, "»", "展開素材面板", "Ctrl+B") {
                     self.toggle_library();
                 }
             });
@@ -75,7 +75,7 @@ impl App {
             mark_active(ui, area);
         }
         let edge = Rect::from_center_size(area.right_center(), vec2(GRIP, area.height()));
-        let grip = grip(ui, edge, "素材庫的寬度").on_hover_text("左右拖曳可調整素材庫的寬度");
+        let grip = grip(ui, edge, "素材面板的寬度").on_hover_text("左右拖曳可調整素材面板的寬度");
         if let Some(pointer) = grip.interact_pointer_pos().filter(|_| grip.dragged()) {
             self.settings.library_width = (pointer.x - area.left()).clamp(MATERIALS, widest);
         }

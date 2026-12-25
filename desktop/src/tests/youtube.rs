@@ -6,7 +6,7 @@ use super::{
     wait, Folder, Window,
 };
 use crate::{app::App, settings::Settings};
-use eframe::egui::{accesskit::Role, Event, ViewportCommand, ViewportId};
+use eframe::egui::{accesskit::Role, Event, Modifiers, ViewportCommand, ViewportId};
 use egui_kittest::kittest::{NodeT, Queryable};
 use mirrorbeat::tools::Tool;
 use std::{fs, path::Path};
@@ -119,7 +119,10 @@ fn imports_music_from_youtube() {
     // 同一支影片再貼一次，連結寫法不同也不重新下載；重新開啟程式也一樣。
     let calls = fake.calls().len();
     open(&mut window, "https://www.youtube.com/watch?v=abcdefghijk&t=30");
-    press(&mut window, "下載");
+    window.get_by_label_contains("已經下載過");
+    settle(&mut window);
+    shot(&mut window, "youtube-6-again");
+    press(&mut window, "直接使用");
     wait(&mut window, "再選一次", App::is_trimming);
     assert_eq!(fake.calls().len(), calls);
     press(&mut window, "取消");
@@ -128,7 +131,7 @@ fn imports_music_from_youtube() {
     settle(&mut window);
     press(&mut window, "捨棄"); // 剛才的作品沒有存檔，會先詢問要不要還原。
     open(&mut window, LINK);
-    press(&mut window, "下載");
+    press(&mut window, "直接使用");
     wait(&mut window, "再選一次", App::is_trimming);
     assert_eq!(fake.calls().len(), calls);
     press(&mut window, "取消");
@@ -192,8 +195,46 @@ fn youtube_music_works_without_a_library() {
         assert!(music.library.is_none() && music.sound.path.starts_with(window.state().session()));
         assert_eq!(fs::read(&music.sound.path).unwrap(), fs::read(installed.join("節拍.wav")).unwrap());
         open(&mut window, LINK);
-        press(&mut window, "下載");
+        press(&mut window, "直接使用");
         wait(&mut window, "再選一次", App::is_trimming);
         assert_eq!(fake.calls().len(), 1, "這次執行下載過，不必再下載");
     }
+}
+
+#[test]
+fn the_clipboard_is_told_apart_from_pasting_by_hand() {
+    let folder = Folder::new("youtube-clipboard");
+    let mut settings = Settings::in_folder(&folder.0);
+    settings.search = Box::new(|_| Some(compiled().into()));
+    let mut window = launch(settings, Vec::new());
+    settle(&mut window);
+    let ask = |window: &mut Window| {
+        window.get_by_role_and_label(Role::Tab, "音樂").click();
+        window.run_steps(2);
+        window.get_by_label("從 YouTube…").click();
+        window.step();
+    };
+    let by_hand = |window: &mut Window, text: &str| {
+        // 和真正的視窗一樣：按著 Ctrl 的時候只送來貼上的內容。
+        window.event(Event::ModifiersChanged(Modifiers::COMMAND));
+        window.event(Event::Paste(text.into()));
+        window.event(Event::ModifiersChanged(Modifiers::NONE));
+        window.run_steps(3);
+    };
+
+    // 剪貼簿的內容晚很多才送來，和影片無關的一樣不能顯示。
+    ask(&mut window);
+    window.run_steps(20);
+    window.event(Event::Paste("和這裡無關的文字".into()));
+    window.run_steps(3);
+    assert_eq!(link(&window), "");
+    press(&mut window, "取消");
+
+    // 視窗一打開就自己貼上，內容要留著；之後才送來的剪貼簿不能蓋掉它，也不能接在後面。
+    ask(&mut window);
+    by_hand(&mut window, "https://www.youtube.com/@channel");
+    assert_eq!(link(&window), "https://www.youtube.com/@channel");
+    window.event(Event::Paste(LINK.into()));
+    window.run_steps(3);
+    assert_eq!(link(&window), "https://www.youtube.com/@channel");
 }

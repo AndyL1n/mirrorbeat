@@ -129,6 +129,11 @@ impl Timeline {
         self.rows.iter().find(|row| row.area.expand2(vec2(0.0, GAP / 2.0)).y_range().contains(pointer.y)).copied()
     }
 
+    /// 這個位置是不是音樂軌，包含左邊的名稱。
+    pub fn is_music(&self, pointer: Pos2) -> bool {
+        self.area.y_range().contains(pointer.y) && self.row_at(pointer).is_some_and(|row| matches!(row.lane, Lane::Music(_)))
+    }
+
     /// 一秒 zoom 點，at 這個時刻留在原本的位置。
     fn zoom_to(&mut self, zoom: f32, at: f64) {
         let room = self.area.width().max(1.0);

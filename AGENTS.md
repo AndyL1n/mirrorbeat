@@ -107,7 +107,7 @@ English
 - Every edit can be undone and redone. One gesture is one step.
 - Effects, fades and performance options have an on/off switch and adjustable parameters.
 - Closing, starting a new project and opening another one ask about unsaved work, or save automatically if a
-  video was already rendered.
+  video was already rendered and nothing has changed since.
 - Imported music is always kept in the music library: the complete original on top, any number of
   clips below it. Clips can be reused, added, edited and deleted. Never store only the trimmed part.
 - The default output name is `yyyy_MM_dd_HH_mm`, configurable in Settings.
