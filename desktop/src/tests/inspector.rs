@@ -301,4 +301,77 @@ fn the_original_size_explains_why_it_is_off() {
     assert!(window.query_by_label_contains("不對齊主體").is_some());
 }
 
-/
+/// 疊一個子畫面，回傳它的編號。
+fn overlay(document: &mut Document, track: u32, at: f64, footage: Option<Footage>) -> u64 {
+    let media = document.items[0].media.clone();
+    let (path, name) = (media.path.to_path_buf(), media.name.clone());
+    let cover = Cover::new(media, Layer { path, name, footage, track, at, length: 1.0, x: 0.3, y: 0.4, width: 0.3 });
+    let id = cover.id;
+    document.covers.push(cover);
+    id
+}
+
+#[test]
+fn typed_times_do_not_put_clips_on_top_of_each_other() {
+    let folder = Folder::new("overlap");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    let document = window.state_mut().document_mut();
+    overlay(document, 0, 2.0, None);
+    let id = overlay(document, 0, 0.0, None);
+    settle(&mut window);
+    let tab = |window: &mut Window, lane: &str| {
+        let place = window.state().spot(lane, 0.5);
+        drag(window, place, place);
+        settle(window);
+    };
+    page(&mut window, "剪輯");
+    tab(&mut window, "子畫面");
+    let place = |window: &Window| {
+        let layer = &window.state().document().cover(id).unwrap().layer;
+        (layer.track, layer.at, layer.length)
+    };
+    enter(&mut window, "開始", "2.5");
+    assert_eq!(place(&window), (1, 2.5, 1.0), "同一軌那段時間有別的子畫面，讓到上面一軌");
+    press(&mut window, Key::Z);
+    enter(&mut window, "長度", "2.5");
+    assert_eq!(place(&window), (1, 0.0, 2.5));
+    press(&mut window, Key::Z);
+    enter(&mut window, "開始", "4");
+    assert_eq!(place(&window), (0, 4.0, 1.0), "沒有擋到就留在原本那一軌");
+
+    // 音樂也一樣。
+    let document = window.state_mut().document_mut();
+    let mut second = document.songs[0].sound.clone();
+    (second.at, second.track, second.leads) = (20.0, 0, false);
+    document.songs.push(Song::new(second, None));
+    settle(&mut window);
+    tab(&mut window, "音樂");
+    enter(&mut window, "開始", "18");
+    let tracks: Vec<u32> = window.state().document().songs.iter().map(|song| song.sound.track).collect();
+    assert_eq!(tracks, [1, 0]);
+}
+
+#[test]
+fn covers_are_centred_one_axis_at_a_time_and_start_inside_the_video() {
+    let folder = Folder::new("covers");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    let id = overlay(window.state_mut().document_mut(), 0, 0.0, Some(Footage::new(3.0)));
+    settle(&mut window);
+    page(&mut window, "剪輯");
+    let place = window.state().spot("子畫面", 0.5);
+    drag(&mut window, place, place);
+    settle(&mut window);
+    let layer = |window: &Window| window.state().document().cover(id).unwrap().layer.clone();
+    window.get_by_label("置中 X").click();
+    settle(&mut window);
+    assert_eq!((layer(&window).x, layer(&window).y), (0.5, 0.4));
+    window.get_by_label("置中 Y").click();
+    settle(&mut window);
+    assert_eq!((layer(&window).x, layer(&window).y), (0.5, 0.5));
+    shot(&mut window, "inspector-cover");
+    enter(&mut window, "從影片的", "2.5");
+    let layer = layer(&window);
+    assert_eq!((layer.footage.unwrap().start, layer.length), (2.5, 0.5), "只剩半秒可以放");
+}

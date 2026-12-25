@@ -52,6 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Without FFmpeg, the panel no longer claims that the computer has no usable GPU encoder.
 - Changing the length of a clip in the inspector no longer changes the length of the others when “fill the whole song” is on: it works like trimming and splitting on the timeline, and all of them say that the option was turned off. Custom seconds stop at the end of the video, and with no clip or several clips selected the inspector describes the clips that are really selected.
 - The scale shown on the result is orange when the subject is made smaller, as in the 「畫面」 page, instead of when it is enlarged. 「依原圖解析度」 no longer makes a canvas below 64 pixels and says that the canvas can also get smaller, and 「原始大小 100%」 explains why it cannot be used.
+- Typing the start or length of an overlay or a song no longer puts it on top of another one: it moves to a free track, as it does on the timeline. Overlays have separate 「置中 X」 and 「置中 Y」 buttons, and overlay videos show where they start and how long the original is.
 
 ### 繁體中文
 
@@ -90,6 +91,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 還沒有 FFmpeg 時，不會再說這台電腦沒有可用的顯示卡編碼器。
 - 開著「鋪滿整首」時在屬性面板改一個片段的長度，不再連帶改變其他片段：做法和在時間軸上修剪、分割一樣，而且都會說明這個選項已取消。自訂秒數最長到影片結尾；沒有選取或選取多個片段時，屬性面板說的就是真正選取的那些。
 - 成品上的縮放比例改成主體被縮小時才顯示橘色，和「畫面」分頁一致，不再是放大時。「依原圖解析度」不會再算出小於 64 像素的畫布，也說明畫布可能變小；「原始大小 100%」不能用時會說明原因。
+- 在面板輸入子畫面或音樂的開始、長度時，不會再和同一軌的其他片段疊在一起，會像在時間軸上一樣換到空著的軌道。子畫面的「置中」拆成「置中 X」和「置中 Y」，影片子畫面可以調整從影片的第幾秒開始，並顯示整支的長度。
 
 ## [2.0.1] - 2026-12-25
 

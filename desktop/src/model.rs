@@ -447,6 +447,11 @@ impl History {
         states.flat_map(Document::files).cloned().collect()
     }
 
+    /// 上一次停下來的樣子，也就是正在進行的這次編輯之前。
+    pub fn settled(&self) -> &Document {
+        &self.settled
+    }
+
     /// 這個樣子已經停下來，算完成一步。
     pub fn is_settled(&self, document: &Document) -> bool {
         self.settled == *document

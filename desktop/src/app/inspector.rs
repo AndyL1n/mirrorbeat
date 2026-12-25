@@ -134,6 +134,19 @@ fn limit(shot: &Shot, seconds: f64) -> f64 {
     seconds.min(longest).max(SHORTEST)
 }
 
+/// 從影片的第幾秒開始放。回傳有沒有改。
+fn start_row(ui: &mut Ui, footage: &mut Footage) -> bool {
+    let row = ui.horizontal_wrapped(|ui| {
+        let title = title(ui, "從影片的", 70.0);
+        let latest = (footage.length - SHORTEST).max(0.0);
+        let field = seconds_field(&mut footage.start, "開頭").range(0.0..=latest);
+        let field = ui.add(field).labelled_by(title).on_hover_text("從影片的第幾秒開始放");
+        ui.weak(format!("整支 {}", clock(footage.length)));
+        field.changed()
+    });
+    row.inner
+}
+
 /// 影片素材的原聲音量。回傳有沒有改。
 fn own_sound(ui: &mut Ui, footage: &mut Footage) -> bool {
     let mut on = !footage.mute;
@@ -260,14 +273,7 @@ impl App {
                 }
             });
             if let Some(mut footage) = first.shot.footage.filter(|_| count == 1) {
-                let mut changed = false;
-                ui.horizontal_wrapped(|ui| {
-                    let title = title(ui, "從影片的", 70.0);
-                    let latest = (footage.length - SHORTEST).max(0.0);
-                    let field = seconds_field(&mut footage.start, "開頭").range(0.0..=latest);
-                    changed |= ui.add(field).labelled_by(title).on_hover_text("從影片的第幾秒開始放").changed();
-                    ui.weak(format!("整支 {}", clock(footage.length)));
-                });
+                let mut changed = start_row(ui, &mut footage);
                 if first.media.video.as_ref().is_some_and(|video| video.sound) {
                     changed |= own_sound(ui, &mut footage);
                 }
@@ -381,8 +387,11 @@ impl App {
                 share(ui, "寬度", &mut layer.width, 0.02..=4.0, "佔畫面寬度的比例，高度會跟著等比縮放");
             });
             ui.horizontal_wrapped(|ui| {
-                if ui.button("置中").clicked() {
-                    (layer.x, layer.y) = (0.5, 0.5);
+                if ui.button("置中 X").on_hover_text("左右置中，上下位置不變").clicked() {
+                    layer.x = 0.5;
+                }
+                if ui.button("置中 Y").on_hover_text("上下置中，左右位置不變").clicked() {
+                    layer.y = 0.5;
                 }
                 if ui.button("填滿寬度").clicked() {
                     (layer.x, layer.width) = (0.5, 1.0);
@@ -392,10 +401,15 @@ impl App {
                     layer.width = native.clamp(0.02, 4.0);
                 }
             });
-            let longest = layer.footage.map_or(3600.0, |footage| footage.rest());
+            if let Some(footage) = &mut layer.footage {
+                if start_row(ui, footage) {
+                    layer.length = layer.length.min(footage.rest()).max(SHORTEST);
+                }
+            }
+            let longest = layer.footage.map_or(3600.0, |footage| footage.rest()).max(SHORTEST);
             ui.horizontal_wrapped(|ui| {
-                number(ui, "開始", &mut layer.at, 0.0..=86_400.0, 0.02, " 秒");
-                number(ui, "長度", &mut layer.length, 0.05..=longest, 0.02, " 秒");
+                number(ui, "開始", &mut layer.at, 0.0..=86_400.0, 0.02, " 秒").on_hover_text("從成品的第幾秒開始顯示");
+                number(ui, "長度", &mut layer.length, SHORTEST..=longest, 0.02, " 秒");
             });
             let audible = cover.media.video.as_ref().is_some_and(|video| video.sound);
             if let Some(footage) = layer.footage.as_mut().filter(|_| audible) {
@@ -410,6 +424,11 @@ impl App {
                 }
             });
         });
+        if (layer.at, layer.length) != (cover.layer.at, cover.layer.length) {
+            // 從這次編輯之前的軌道找起：拖過別的片段上方時讓開，離開後就回到原本那一條。
+            let wanted = self.history.settled().cover(id).map_or(layer.track, |cover| cover.layer.track);
+            layer.track = self.document.free_cover_track(wanted, (layer.at, layer.at + layer.length), Some(id));
+        }
         if let Some(current) = self.document.cover_mut(id).filter(|current| current.layer != layer) {
             current.layer = layer;
         }
@@ -538,6 +557,10 @@ impl App {
                 }
             });
         });
+        if sound.at != song.sound.at {
+            let wanted = self.history.settled().song(id).map_or(sound.track, |song| song.sound.track);
+            sound.track = self.document.free_music_track(wanted, (sound.at, sound.end()), Some(id));
+        }
         if let Some(current) = self.document.song_mut(id).filter(|current| current.sound != sound) {
             current.sound = sound;
         }
