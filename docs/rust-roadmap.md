@@ -29,7 +29,11 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 - Rust 排程 CLI 已在 Apple Silicon 直接執行。兩種排程模式通過 [Python 對照測試](../_test/test_rust_parity.py)。
 - Windows x64 已通過 Rust CLI 編譯、執行與 360 組排程對照。[Windows CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51552148316)
 - Rust 已接上 [原始畫格編碼](../README.md#rust-原始畫格輸出)。[共用輸出](../src/export.rs)提供進度、取消、[節拍效果](../src/fx.rs)、[文字](../src/overlay.rs)、音樂淡化與[硬體編碼](../src/encoders.rs)，失敗時改用處理器。
-- [桌面程式](../desktop/src/app.rs)第一版已接上匯入、偵測、選段、雙預覽、即時對拍、復原與輸出，並有[不開視窗的操作測試](../desktop/src/tests.rs)。素材庫與當機復原尚未移植；效果與文字尚未和 Python 逐格對照。
+- [桌面程式](../desktop/src/app.rs)第一版已接上匯入、偵測、選段、雙預覽、即時對拍、復原與輸出，並有[不開視窗的操作測試](../desktop/src/tests.rs)。素材庫與當機復原尚未移植。
+- [輸出規則](../src/job.rs)由桌面程式與 CLI 共用。[整片輸出對照](../_test/test_rust_effects.py)涵蓋 17 種沒有文字的設定，
+  影格數相同，每個像素最多差 2（滿分 255）；12 種字型、102 種寫法的文字範圍內平均差約 1。
+  12 張 3024×4032 照片輸出 24 秒的 1080×1920 影片，一般品質 14.0 秒、含 FFmpeg 的記憶體峰值 1.4 GB，
+  同機 Python 15.0 秒、2.8 GB。
 - [YouTube 匯入](../src/youtube.rs)改用使用者自行安裝的 yt-dlp，發行包不隨附。連結只取出影片代號再重新組合，
   不讀使用者的 yt-dlp 設定與外掛。[下載測試](../tests/youtube.rs)使用假的 yt-dlp，不連網路；真的從 YouTube 下載待人工驗收。
 - [打包](building.md#rust-版)、授權清單、`--selftest` 自檢與 CI 產物已完成。連結進去的 196 個元件沒有採用 GPL 或 LGPL 的套件，

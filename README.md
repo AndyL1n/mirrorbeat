@@ -389,6 +389,15 @@ cargo build --workspace --release --locked
 適合備份或搬到別的電腦，不會覆寫已經存在的專案檔。兩者和桌面程式使用相同的讀寫程式，
 見[專案對照測試](_test/test_rust_project.py)。
 
+```powershell
+.\target\release\mirrorbeat.exe render-project --encoder auto C:\Tools\ffmpeg.exe my-video.mbproj my-video.mp4
+```
+
+`render-project` 不開桌面程式就能輸出專案，規則和桌面版相同，也不會覆寫已經存在的檔案。`--fast` 是快速輸出，
+`--encoder auto` 使用這台電腦能用的顯示卡編碼，不能用時改用處理器。
+[整片輸出對照](_test/test_rust_effects.py)用兩個版本輸出同一批合成專案，逐格比較畫面、文字、聲音與 MP4：
+沒有文字的畫格每個像素最多差 2（滿分 255），文字的字型、大小、粗細與位置都一致。
+
 ### Rust 原始畫格輸出
 
 `align-raw` 依來源畫格的主體圓心及半徑做等比對齊，並把單格 BGR24 寫到標準輸出。
