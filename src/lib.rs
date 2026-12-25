@@ -1,7 +1,6 @@
 pub mod alignment;
 #[cfg(feature = "desktop")]
 pub mod audio;
-#[cfg(feature = "desktop")]
 pub mod detect;
 #[cfg(feature = "desktop")]
 pub mod encode;
@@ -47,7 +46,6 @@ pub mod timeline;
 pub mod tools;
 #[cfg(feature = "desktop")]
 pub mod video;
-#[cfg(feature = "desktop")]
 mod vision;
 #[cfg(feature = "desktop")]
 pub mod youtube;

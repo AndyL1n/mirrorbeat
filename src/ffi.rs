@@ -1,9 +1,10 @@
 //! 給原生 App（例如 iOS Swift）呼叫的穩定 C ABI。
 //!
-//! 只暴露純演算法核心（拍點偵測、排程、對齊計算），不帶入檔案系統、影像解碼或 FFmpeg。
+//! 只暴露純演算法核心（圓形偵測、拍點偵測、排程、對齊計算），不帶入檔案系統、影像解碼或 FFmpeg。
 //! 每個進入點都攔截 panic，避免跨越 C ABI 邊界導致未定義行為。
 
 use crate::alignment::{self, Circle, Sampling, Size};
+use crate::detect;
 use crate::onset;
 use crate::planner::{self, Schedule, Span};
 use crate::tempo;
@@ -85,6 +86,30 @@ impl Default for MbPlacementResult {
             x: 0,
             y: 0,
             sampling: 0,
+            error: ptr::null_mut(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct MbDetectResult {
+    pub found: bool,
+    pub x: f64,
+    pub y: f64,
+    pub radius: f64,
+    pub confidence: f64,
+    pub error: *mut c_char,
+}
+
+impl Default for MbDetectResult {
+    fn default() -> Self {
+        Self {
+            found: false,
+            x: 0.0,
+            y: 0.0,
+            radius: 0.0,
+            confidence: 0.0,
             error: ptr::null_mut(),
         }
     }
@@ -416,6 +441,75 @@ pub unsafe extern "C" fn mb_compute_placement(
     }
 }
 
+/// 從緊密排列的 RGBA8888 原始像素自動偵測圓形主體。
+///
+/// # Safety
+/// 若 `len > 0`，`rgba` 必須指向至少 `len` 個已初始化的 `u8`（且須等於 `width * height * 4`）。
+/// `out` 必須是可寫且對齊的有效指標（可指向未初始化記憶體；重複使用前須先呼叫 `mb_free_detect_result`）。
+#[no_mangle]
+pub unsafe extern "C" fn mb_detect_circle(
+    rgba: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    out: *mut MbDetectResult,
+) -> i32 {
+    if out.is_null() || !out.is_aligned() {
+        return MB_ERR_INPUT;
+    }
+    // 先以 ptr::write 初始化，避免對呼叫端未初始化的 out 建立 &mut 引用。
+    out.write(MbDetectResult::default());
+    let out = &mut *out;
+    let status = catch_unwind(AssertUnwindSafe(|| {
+        if rgba.is_null() {
+            return Err("傳入的陣列指標為空");
+        }
+        if width == 0 || height == 0 {
+            return Err("影像尺寸必須大於零");
+        }
+        if width > detect::MAX_SIDE
+            || height > detect::MAX_SIDE
+            || u64::from(width) * u64::from(height) > detect::MAX_PIXELS
+        {
+            return Err("影像尺寸超出上限");
+        }
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .filter(|&bytes| bytes <= isize::MAX as usize)
+            .ok_or("影像尺寸超出上限")?;
+        if len != expected {
+            return Err("像素緩衝區長度與尺寸不符");
+        }
+        // SAFETY: 已確認 len == width * height * 4 > 0、rgba 非空且總位元組數不超過 isize::MAX，
+        // slice_from_raw 會再檢查對齊與長度上限；其餘記憶體有效性由呼叫端依 Safety 契約保證。
+        let pixels = unsafe { slice_from_raw(rgba, len) }?;
+        detect::detect_rgba(pixels, Size { width, height })
+    }));
+    match status {
+        Ok(Ok(Some(found))) => {
+            *out = MbDetectResult {
+                found: true,
+                x: found.circle.x,
+                y: found.circle.y,
+                radius: found.circle.radius,
+                confidence: found.confidence,
+                error: ptr::null_mut(),
+            };
+            MB_OK
+        }
+        Ok(Ok(None)) => MB_OK,
+        Ok(Err(message)) => {
+            out.error = to_c_string(message);
+            MB_ERR_INPUT
+        }
+        Err(_) => {
+            out.error = to_c_string("核心執行發生非預期錯誤");
+            MB_ERR_PANIC
+        }
+    }
+}
+
 /// 釋放 `MbBeatsResult` 內部配置的記憶體並將欄位歸零。
 ///
 /// # Safety
@@ -459,6 +553,20 @@ pub unsafe extern "C" fn mb_free_placement_result(result: *mut MbPlacementResult
     let result = &mut *result;
     free_c_string(result.error);
     *result = MbPlacementResult::default();
+}
+
+/// 釋放 `MbDetectResult` 內的錯誤字串並將欄位歸零。
+///
+/// # Safety
+/// `result` 必須為空指標或先前由 `mb_detect_circle` 填寫的結構。
+#[no_mangle]
+pub unsafe extern "C" fn mb_free_detect_result(result: *mut MbDetectResult) {
+    if result.is_null() || !result.is_aligned() {
+        return;
+    }
+    let result = &mut *result;
+    free_c_string(result.error);
+    *result = MbDetectResult::default();
 }
 
 #[cfg(test)]
@@ -744,5 +852,123 @@ mod tests {
         let mut placement_result = unsafe { placement_out.assume_init() };
         assert_eq!(placement_result.sampling, 2);
         unsafe { mb_free_placement_result(&mut placement_result) };
+
+        let blank = vec![128_u8; 160 * 120 * 4];
+        let mut detect_out = MaybeUninit::<MbDetectResult>::uninit();
+        let code = unsafe {
+            mb_detect_circle(
+                blank.as_ptr(),
+                blank.len(),
+                160,
+                120,
+                detect_out.as_mut_ptr(),
+            )
+        };
+        assert_eq!(code, MB_OK);
+        let mut detect_result = unsafe { detect_out.assume_init() };
+        assert!(!detect_result.found);
+        assert!(detect_result.error.is_null());
+        unsafe { mb_free_detect_result(&mut detect_result) };
+    }
+
+    #[test]
+    fn detects_synthetic_circle_and_blank_image_via_ffi() {
+        let (width, height) = (640_u32, 480_u32);
+        let (cx, cy, radius) = (360.0_f64, 220.0_f64, 140.0_f64);
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let distance = (f64::from(x) - cx).hypot(f64::from(y) - cy) / radius;
+                let [r, g, b] = if (0.96..1.02).contains(&distance) {
+                    [15, 15, 15]
+                } else if distance < 1.0 {
+                    let level = (150.0 + 90.0 * (1.0 - distance * distance).sqrt()) as u8;
+                    [level, level, level]
+                } else {
+                    [65, (70.0 + 30.0 * (f64::from(x) / 120.0).sin()) as u8, 85]
+                };
+                rgba.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+
+        let mut result = MbDetectResult::default();
+        let code = unsafe {
+            mb_detect_circle(rgba.as_ptr(), rgba.len(), width, height, &mut result)
+        };
+        assert_eq!(code, MB_OK);
+        assert!(result.found);
+        assert!(result.error.is_null());
+        assert!(result.confidence > 0.0 && result.confidence <= 1.0);
+        let error = (result.x - cx)
+            .hypot(result.y - cy)
+            .max((result.radius - radius).abs());
+        assert!(
+            error <= radius * 0.1,
+            "detected ({}, {}, r={}), expected ({cx}, {cy}, r={radius})",
+            result.x,
+            result.y,
+            result.radius
+        );
+        unsafe {
+            mb_free_detect_result(&mut result);
+            mb_free_detect_result(&mut result);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_detect_circle_inputs() {
+        let valid_pixel = [0_u8; 16];
+
+        // out 為空指標或未對齊。
+        let code = unsafe {
+            mb_detect_circle(valid_pixel.as_ptr(), valid_pixel.len(), 2, 2, ptr::null_mut())
+        };
+        assert_eq!(code, MB_ERR_INPUT);
+
+        let mut raw_bytes = [0_u8; 64];
+        let unaligned_out = unsafe { raw_bytes.as_mut_ptr().add(1) }.cast::<MbDetectResult>();
+        assert!(!unaligned_out.is_aligned());
+        let code = unsafe {
+            mb_detect_circle(valid_pixel.as_ptr(), valid_pixel.len(), 2, 2, unaligned_out)
+        };
+        assert_eq!(code, MB_ERR_INPUT);
+
+        // rgba 為空指標。
+        let mut result = MbDetectResult::default();
+        let code = unsafe { mb_detect_circle(ptr::null(), 16, 2, 2, &mut result) };
+        assert_eq!(code, MB_ERR_INPUT);
+        assert!(!result.error.is_null());
+        unsafe { mb_free_detect_result(&mut result) };
+
+        let code = unsafe { mb_detect_circle(ptr::null(), 0, 2, 2, &mut result) };
+        assert_eq!(code, MB_ERR_INPUT);
+        assert!(!result.error.is_null());
+        unsafe { mb_free_detect_result(&mut result) };
+
+        // 零尺寸、超過單邊上限、超過總像素上限、超大長度與長度不符。
+        let invalid_cases = [
+            (valid_pixel.len(), 0, 2),
+            (valid_pixel.len(), 2, 0),
+            (valid_pixel.len(), detect::MAX_SIDE + 1, 1),
+            (valid_pixel.len(), 20_000, 20_000),
+            (usize::MAX, 2, 2),
+            ((isize::MAX as usize) + 1, 2, 2),
+            (12, 2, 2),
+        ];
+        for (len, width, height) in invalid_cases {
+            let code = unsafe {
+                mb_detect_circle(valid_pixel.as_ptr(), len, width, height, &mut result)
+            };
+            assert_eq!(code, MB_ERR_INPUT, "case len={len}, {width}x{height}");
+            assert!(!result.found);
+            assert!(!result.error.is_null());
+            unsafe { mb_free_detect_result(&mut result) };
+        }
+
+        // 釋放函式對空指標與未對齊指標應安全忽略。
+        unsafe {
+            mb_free_detect_result(ptr::null_mut());
+            mb_free_detect_result(unaligned_out);
+        }
     }
 }
