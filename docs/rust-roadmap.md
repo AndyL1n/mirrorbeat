@@ -82,6 +82,16 @@ python _test/test_rust_parity.py --bench
 cargo test --release --locked --test planner benchmark_planner -- --ignored --nocapture
 ```
 
+### 重跑混音量測
+
+四首 5 分鐘、每一格都是最大聲的雜音全部疊在一起，從頭到尾都要壓低音量，是混音最花時間的情況。
+量的是播放時每次混 10 毫秒、輸出時寫成 WAV，以及整理 5 分鐘與 60 分鐘的波形、畫成 2,000 點寬各要
+多久，每項取五次的中位數。
+
+```sh
+cargo test --release --locked --test audio benchmark_sound -- --ignored --nocapture
+```
+
 ### 重跑影片基準
 
 [影片管線基準](../_test/bench_pipeline_baseline.py) 使用八張合成照片與靜音，在同一個暫存資料夾

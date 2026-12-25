@@ -1,16 +1,17 @@
-//! 只解開音樂的一段。素材都是當場用 FFmpeg 產生的，找不到 FFmpeg 就略過。
+//! 只解開音樂的一段，再混成一條。素材都是當場用 FFmpeg 產生的，找不到 FFmpeg 就略過。
 
 use mirrorbeat::{
     audio::{decode, decode_part, decode_range, decode_stereo},
     ffmpeg,
     mix::{Mix, Part, Wave, RATE},
     onset::SAMPLE_RATE,
+    peaks::Peaks,
 };
 use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{self, Command},
-    sync::atomic::AtomicBool,
+    sync::{atomic::AtomicBool, Arc},
 };
 
 static GO: AtomicBool = AtomicBool::new(false);
@@ -204,4 +205,63 @@ fn the_exported_sound_is_the_one_heard_in_the_preview() {
     // 預覽時整首只解一次，輸出時每一段只解開自己用到的部分。
     let whole = decode((0.0, 20.0));
     assert!(sound(&|_| whole.clone()) == sound(&decode));
+}
+
+#[test]
+#[ignore = "手動量測 release 版混音與整理波形的耗時"]
+fn benchmark_sound() {
+    use std::{hint::black_box, time::Instant};
+
+    let time = |what: &str, work: &mut dyn FnMut()| {
+        let mut elapsed = [0.0; 5].map(|_: f64| {
+            let start = Instant::now();
+            work();
+            start.elapsed().as_secs_f64() * 1000.0
+        });
+        elapsed.sort_by(f64::total_cmp);
+        println!("{what}: {:.2} ms", elapsed[2]);
+    };
+    // 每一格都是最大聲的雜音，全程都要壓低音量，是最花時間的情況。
+    let song = |minutes: usize, seed: u32| {
+        let mut state = seed;
+        let sample = |_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) as i16
+        };
+        let samples = (0..minutes * 60 * RATE as usize * 2).map(sample).collect();
+        Wave { samples: Arc::new(samples), start: 0.0 }
+    };
+    let part = |seed| Part {
+        wave: song(5, seed),
+        from: 0.0,
+        at: 0.0,
+        length: 300.0,
+        volume: 1.0,
+        fade: (2.0, 2.0),
+    };
+    let mix = Mix::new([1, 2, 3, 4].map(part).to_vec(), 300.0, (1.0, 1.0));
+    let mut block = [0.0; 960];
+    time("play 5 minutes of 4 overlapping songs, 10 ms at a time", &mut || {
+        for start in (0..300 * u64::from(RATE)).step_by(480) {
+            mix.read(start, &mut block);
+            black_box(&block);
+        }
+    });
+    let path = env::temp_dir().join(format!("mirrorbeat_benchmark_{}.wav", process::id()));
+    time("write the same mix as a WAV file", &mut || {
+        mix.write_wav(&path, &GO).unwrap();
+        fs::remove_file(&path).unwrap();
+    });
+    for minutes in [5, 60] {
+        let song = song(minutes, 5);
+        time(&format!("summarise the waveform of {minutes} minutes"), &mut || {
+            black_box(Peaks::new(&song));
+        });
+        let (peaks, step) = (Peaks::new(&song), song.end() / 2000.0);
+        time("draw it 2000 pixels wide", &mut || {
+            for pixel in 0..2000 {
+                black_box(peaks.range(f64::from(pixel) * step, f64::from(pixel + 1) * step));
+            }
+        });
+    }
 }
