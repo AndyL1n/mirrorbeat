@@ -54,7 +54,7 @@ README = """MirrorBeat {version}（Rust 版）
 report.json 開頭的 ok 是 true 就代表通過。過程中不會開視窗，也不會動到你的設定。
 
 【資料放在哪裡】
-設定放在 %LOCALAPPDATA%\\MirrorBeat。Python 版的音樂素材庫與草稿也在那裡，請不要整個刪掉。
+設定、音樂素材庫與還沒存檔的備份放在 %LOCALAPPDATA%\\MirrorBeat，和 Python 版共用，請不要整個刪掉。
 要移除程式，刪掉 MirrorBeat.exe 所在的這個資料夾就好。
 
 說明與原始碼：https://github.com/AndyL1n/mirrorbeat

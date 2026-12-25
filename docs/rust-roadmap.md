@@ -29,7 +29,9 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 - Rust 排程 CLI 已在 Apple Silicon 直接執行。兩種排程模式通過 [Python 對照測試](../_test/test_rust_parity.py)。
 - Windows x64 已通過 Rust CLI 編譯、執行與 360 組排程對照。[Windows CI](https://github.com/AndyL1n/mirrorbeat/actions/runs/51552148316)
 - Rust 已接上 [原始畫格編碼](../README.md#rust-原始畫格輸出)。[共用輸出](../src/export.rs)提供進度、取消、[節拍效果](../src/fx.rs)、[文字](../src/overlay.rs)、音樂淡化與[硬體編碼](../src/encoders.rs)，失敗時改用處理器。
-- [桌面程式](../desktop/src/app.rs)第一版已接上匯入、偵測、選段、雙預覽、即時對拍、復原與輸出，並有[不開視窗的操作測試](../desktop/src/tests.rs)。素材庫尚未移植。
+- [桌面程式](../desktop/src/app.rs)已接上 Python 版的全部功能，並有[不開視窗的操作測試](../desktop/src/tests.rs)，待使用者在實機驗收。
+- [音樂素材庫](../src/library.rs)和 Python 版共用同一個資料夾、索引格式與鎖。[對照測試](../_test/test_rust_library.py)
+  輪流並同時讀寫，另以 400 個被改過的索引確認兩版採用相同的內容。
 - [當機復原與暫存清理](../src/housekeeping.rs)沿用 Python 版的資料夾、鎖與備份格式。[對照測試](../_test/test_rust_recovery.py)
   會真的強制結束兩個版本，並比對 400 個隨機資料夾的判斷結果。
 - [輸出規則](../src/job.rs)由桌面程式與 CLI 共用。[整片輸出對照](../_test/test_rust_effects.py)涵蓋 17 種沒有文字的設定，
@@ -49,7 +51,7 @@ OpenCV 與 FFmpeg 是影像運算和編碼的第三方元件，跨平台整合�
 - [圓形偵測](../src/detect.rs)以 Rust 重寫 OpenCV 的對應演算法，不需要連結 OpenCV。[偵測對照測試](../_test/test_rust_detect.py)與
   真實照片抽驗的圓心、半徑都和 Python 相同；單張約 310 ms，同機 Python 約 415 ms。
 - `render-stills` 串接照片匯入、固定節奏、對齊與編碼。它以目前的照片畫格餵入編碼器，省去原始畫格中間檔。
-- `render-stills --audio` 可加入本機 WAV 並維持影格排定的片長。拍點分析和音訊素材庫仍待接入。
+- `render-stills --audio` 可加入本機 WAV 並維持影格排定的片長。
 - `analyse-wave` 已串接 WAV 解碼、[mel 頻譜 onset](../src/onset.rs)、[速度估計與逐拍追蹤](../src/tempo.rs)，並由 `render-stills` 的拍點模式使用。
   [拍點對照測試](../_test/test_rust_beats.py) 以 12 段合成音訊確認 BPM、拍點與片長和 Python 相同，並逐格比對 3 支影片的切點。
   測試涵蓋淡出、頭尾靜音、短音訊、半速誤判與指定 BPM。兩版的差異只有兩處：全靜音時 Rust 回傳零個拍點（Python 回傳一個，

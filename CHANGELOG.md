@@ -23,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Add a first Rust desktop program: import, detection, music trimming, live preview, undo and export.
 - Open and save projects in the Rust version, in the same format as before, including projects from older versions.
 - Import music from YouTube in the Rust version through a separately installed yt-dlp.
+- Add the music library to the Rust version. Both versions share the same songs, clips and analysed beats.
 - Complete the Rust desktop interface: four photo list views, drag sorting, menus, shortcuts, settings and the full
   clip window.
 - The Rust version restores unsaved work after a crash and removes leftover temporary files. Both versions can clean up
@@ -51,6 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 新增 Rust 桌面程式的第一版：匯入、偵測、音樂選段、即時預覽、復原與輸出。
 - Rust 版可以開啟與儲存專案，格式與原本相同，也能開啟舊版本的專案。
 - Rust 版可以從 YouTube 匯入音樂，需要另外安裝 yt-dlp。
+- Rust 版新增音樂素材庫，兩個版本共用同一份歌曲、片段與分析好的拍點。
 - 補齊 Rust 桌面介面：四種照片檢視、拖曳排序、選單、快捷鍵、設定與完整的選段視窗。
 - Rust 版可以在當機後還原還沒存的內容，並清掉殘留的暫存。兩個版本能清理、還原彼此留下的東西。
 - Rust 版的命令列可以用 `render-project` 輸出專案。
