@@ -222,7 +222,8 @@ impl App {
                 let title = title(ui, "長度", 90.0);
                 let shot = &first.shot;
                 let mut hold = shot.hold;
-                let plain = if shot.footage.is_some() { "放完為止" } else { "預設拍數" };
+                let uniform = self.document.setup.uniform;
+                let plain = if shot.footage.is_some() && !uniform { "放完為止" } else { "預設拍數" };
                 let field = egui::DragValue::new(&mut hold)
                     .range(0..=999)
                     .speed(0.05)
@@ -480,8 +481,15 @@ impl App {
             let mut resync = false;
             ui.horizontal_wrapped(|ui| {
                 resync |= ui.selectable_value(&mut self.document.setup.uniform, false, "拍點對齊").changed();
-                resync |= ui.selectable_value(&mut self.document.setup.uniform, true, "固定節奏（每張等長）").changed();
+                let fixed = ui.selectable_value(&mut self.document.setup.uniform, true, "固定節奏（每張等長）");
+                resync |= fixed.changed();
+                if fixed.on_hover_text("照片和影片都放一樣久，已經調整過的長度會取消").clicked() {
+                    self.document.even_out();
+                }
             });
+            if self.document.setup.uniform {
+                self.uneven_rows(ui);
+            }
             let Document { setup, songs, .. } = &mut self.document;
             ui.horizontal_wrapped(|ui| {
                 resync |= number(ui, "每張幾拍", &mut setup.beats_per_photo, 1..=32, 0.05, "").changed();
@@ -511,6 +519,26 @@ impl App {
                 }
             }
         });
+    }
+
+    /// 固定節奏時，說明還有哪些片段的長度不一樣。
+    fn uneven_rows(&mut self, ui: &mut Ui) {
+        let step = self.document.setup.step;
+        let own = |item: &&Item| item.shot.hold > 0 || item.shot.seconds.is_some();
+        let changed = self.document.active().filter(own).count();
+        let short = |item: &&Item| !own(item) && item.shot.footage.is_some_and(|footage| footage.rest() < step - 0.001);
+        let short = self.document.active().filter(short).count();
+        if changed > 0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!("{changed} 段有自己的長度"));
+                if ui.button("全部改成等長").clicked() {
+                    self.document.even_out();
+                }
+            });
+        }
+        if short > 0 {
+            ui.weak(format!("{short} 段影片不到 {step:.2} 秒，只能放到播完。"));
+        }
     }
 
     // ------------------------------------------------------------ 文字
