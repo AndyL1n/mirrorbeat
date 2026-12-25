@@ -3,12 +3,14 @@ use mirrorbeat::audio::{analyse, decode, Analysis};
 use mirrorbeat::encode::{encode_raw, Quality, VideoFormat};
 use mirrorbeat::encoders::{self, Encoder};
 use mirrorbeat::export::{self, Clip, Event, Job};
+use mirrorbeat::files;
 use mirrorbeat::fx::Effects;
+use mirrorbeat::housekeeping::{self, AutoSave, Backup, Places, Session};
 use mirrorbeat::overlay::Texts;
 use mirrorbeat::detect;
 use mirrorbeat::photo::{capture_time, open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
-use mirrorbeat::project::{self, Saving};
+use mirrorbeat::project::{self, Opened, Saving};
 use rayon::prelude::*;
 use std::{
     collections::{HashMap, HashSet},
@@ -16,7 +18,7 @@ use std::{
     fs::File,
     io,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     str::FromStr,
     sync::{atomic::AtomicBool, Mutex},
@@ -40,6 +42,10 @@ MirrorBeat Rust 排程工具
   mirrorbeat project-copy <專案檔> <新專案檔>
   mirrorbeat render-project [--fast] [--encoder 名稱|auto] <FFmpeg 絕對路徑> <專案檔> <輸出 MP4>
   mirrorbeat project-frames <專案檔>
+  mirrorbeat leftovers [--clean] <暫存資料夾> <備份資料夾>
+  mirrorbeat backups <備份資料夾>
+  mirrorbeat restore-backup <暫存資料夾> <備份資料夾> <新專案檔>
+  mirrorbeat hold-session <暫存資料夾> [<專案檔> <備份資料夾>]
 
 共用選項
   --beats-per-image 拍數   每張預設拍數（預設 2）
@@ -57,6 +63,9 @@ MirrorBeat Rust 排程工具
 plan 每行輸出一段，起訖秒數以 Tab 分隔。align-raw 與 align-photo 直接寫出一格 BGR24。
 project-info 以 JSON 輸出檢查過的專案內容。project-copy 連同照片與音樂另存一份完整的專案。
 render-project 不會覆寫既有的影片，完成後輸出實際使用的編碼器與影格數。project-frames 不編碼，依序寫出每一格 BGR24。
+leftovers 每行輸出一份當機後殘留的暫存，位元組數與路徑以 Tab 分隔；加上 --clean 就清掉並輸出份數與位元組數。
+backups 由新到舊輸出當機前的自動備份：時間、備份與原本的專案檔。restore-backup 把最新的一份還原成新的專案。
+hold-session 佔用一個工作資料夾直到標準輸入結束，用來測試當機後的清理與還原。
 提示與錯誤寫入標準錯誤。
 ";
 
@@ -232,11 +241,11 @@ fn analyse_wave(ffmpeg: &Path, input: &Path, bpm: Option<f64>) -> Result<Analysi
     analyse(&decode(ffmpeg, input, &AtomicBool::new(false))?, bpm)
 }
 
-fn copy_project(input: &Path, target: &Path, mut output: impl Write) -> Result<(), String> {
+/// 連同素材存成新的專案，回傳有沒有找不到的素材。
+fn save_copy(opened: Opened, target: &Path, mut output: impl Write) -> Result<bool, String> {
     if target.exists() {
         return Err("新專案檔已經存在".into());
     }
-    let opened = project::load(input)?;
     let saving = Saving {
         copy: &|_| true,
         keep: &HashSet::new(),
@@ -248,7 +257,87 @@ fn copy_project(input: &Path, target: &Path, mut output: impl Write) -> Result<(
     for name in opened.missing.iter().chain(&saved.missing) {
         eprintln!("找不到素材：{name}");
     }
-    writeln!(output, "{}\t{}", saved.copies.len(), saved.copied).map_err(|error| error.to_string())
+    writeln!(output, "{}\t{}", saved.copies.len(), saved.copied).map_err(|error| error.to_string())?;
+    Ok(opened.missing.is_empty() && saved.missing.is_empty())
+}
+
+fn leftovers(args: &[String], mut output: impl Write) -> Result<(), String> {
+    let (clean, args) = match args {
+        [option, rest @ ..] if option == "--clean" => (true, rest),
+        _ => (false, args),
+    };
+    let [temporary, backups] = args else {
+        return Err("leftovers 需要暫存資料夾與備份資料夾".into());
+    };
+    let places = Places {
+        temporary: temporary.into(),
+        backups: Some(backups.into()),
+        session: PathBuf::new(),
+    };
+    let found = places.leftovers();
+    let mut write = |line: String| writeln!(output, "{line}").map_err(|error| error.to_string());
+    if clean {
+        let (count, bytes) = housekeeping::clean(&found);
+        return write(format!("{count}\t{bytes}"));
+    }
+    found.iter().try_for_each(|left| write(format!("{}\t{}", left.size, left.path.display())))
+}
+
+fn list_backups(folder: &Path, mut output: impl Write) -> Result<(), String> {
+    for backup in Backup::pending(folder) {
+        let time = chrono::DateTime::<chrono::Local>::from(backup.time).format("%Y-%m-%dT%H:%M:%S");
+        let original = backup.project.as_ref().map_or("-".into(), |path| path.to_string_lossy());
+        writeln!(output, "{time}\t{}\t{original}", backup.path().display()).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn restore_backup(args: &[String], output: impl Write) -> Result<(), String> {
+    let [temporary, backups, target] = args else {
+        return Err("restore-backup 需要暫存資料夾、備份資料夾與新的專案檔".into());
+    };
+    let session = Session::start(Path::new(temporary));
+    let places = Places {
+        temporary: temporary.into(),
+        backups: Some(backups.into()),
+        session: session.folder().into(),
+    };
+    let backup = Backup::pending(Path::new(backups)).into_iter().next().ok_or("沒有可以還原的備份")?;
+    let opened = backup.open(&places, &AtomicBool::new(false))?;
+    // 有素材找不到時先留著備份：可能只是外接硬碟沒接上。
+    if save_copy(opened, Path::new(target), output)? {
+        backup.discard();
+    }
+    Ok(())
+}
+
+/// 和桌面版一樣佔用工作資料夾、寫出備份，等到標準輸入結束才正常離開。
+fn hold_session(args: &[String], mut output: impl Write) -> Result<(), String> {
+    let (temporary, work) = match args {
+        [temporary] => (temporary, None),
+        [temporary, project, backups] => (temporary, Some((project, backups))),
+        _ => return Err("hold-session 需要暫存資料夾，或是再加上專案檔與備份資料夾".into()),
+    };
+    let session = Session::start(Path::new(temporary));
+    let mut saver = None;
+    if let Some((path, backups)) = work {
+        let path = std::path::absolute(path).map_err(|error| error.to_string())?;
+        let mut project = project::load(&path)?.project;
+        if let Some(audio) = &mut project.audio {
+            let clip = session.folder().join("clip_1.wav");
+            files::copy(&audio.path, &clip, &AtomicBool::new(false))?;
+            audio.path = clip;
+        }
+        saver.insert(AutoSave::new(backups.into())).save(&project, Some(&path), session.folder())?;
+    }
+    writeln!(output, "{}", session.folder().display())
+        .and_then(|()| output.flush())
+        .and_then(|()| io::stdin().read_to_end(&mut Vec::new()))
+        .map_err(|error| error.to_string())?;
+    if let Some(saver) = &mut saver {
+        saver.clear();
+    }
+    Ok(())
 }
 
 /// 命令列沒有地方補選素材，少了任何一個就停下來，不輸出缺照片的影片。
@@ -424,6 +513,7 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
         .map_err(|error| error.to_string());
     }
     if command == "render-stills" {
+        let _session = Session::start(&env::temp_dir()); // 中途被結束時，下次開啟桌面版會清掉寫到一半的影片。
         return render_stills(rest);
     }
     if command == "analyse-wave" {
@@ -455,7 +545,22 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
         let [input, target] = rest else {
             return Err("project-copy 需要專案檔與新的專案檔".into());
         };
-        return copy_project(Path::new(input), Path::new(target), output);
+        return save_copy(project::load(Path::new(input))?, Path::new(target), output).map(drop);
+    }
+    if command == "leftovers" {
+        return leftovers(rest, output);
+    }
+    if command == "backups" {
+        let [folder] = rest else {
+            return Err("backups 需要備份資料夾".into());
+        };
+        return list_backups(Path::new(folder), output);
+    }
+    if command == "restore-backup" {
+        return restore_backup(rest, output);
+    }
+    if command == "hold-session" {
+        return hold_session(rest, output);
     }
     if command == "render-project" {
         return render_project(rest, output);
@@ -472,6 +577,7 @@ fn run(args: &[String], mut output: impl Write) -> Result<(), String> {
         let [ffmpeg, input, output, width, height, fps] = rest else {
             return Err("encode-raw 需要 FFmpeg 路徑、畫格檔、輸出路徑、寬、高與 fps".into());
         };
+        let _session = Session::start(&env::temp_dir());
         return encode_raw(
             Path::new(ffmpeg),
             Path::new(input),

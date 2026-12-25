@@ -7,6 +7,7 @@ pub mod export;
 pub mod ffmpeg;
 pub mod files;
 pub mod fx;
+pub mod housekeeping;
 pub mod job;
 pub mod lock;
 pub mod onset;

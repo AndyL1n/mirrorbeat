@@ -26,7 +26,7 @@ pub const EXTENSION: &str = "mbproj";
 const FORMAT: &str = "mirror-beat-edit";
 const VERSION: u32 = 4;
 /// 正常的專案檔不到 1 MB。
-const MAX_FILE: u64 = 64 << 20;
+pub(crate) const MAX_FILE: u64 = 64 << 20;
 
 const FILLS: [(&str, Fill); 3] = [("blur", Fill::Blur), ("black", Fill::Black), ("edge", Fill::Edge)];
 const TRIGGERS: [(&str, Trigger); 2] = [("beat", Trigger::Beat), ("cut", Trigger::Cut)];
@@ -452,11 +452,19 @@ fn is_trusted(path: &str, base: &Path) -> bool {
     }
 }
 
+/// 專案檔所在的資料夾。
+struct Base<'a> {
+    folder: &'a Path,
+    /// 是本程式自己寫的，不是別人給的。
+    own: bool,
+}
+
 /// 打包的副本優先，沒有才用存檔當下的位置。只接受指定的副檔名，
 /// 專案檔才不能把別的私人檔案夾帶進之後的存檔。
-fn resolve(relative: &Value, original: &Value, base: &Path, allowed: &[&str]) -> Option<PathBuf> {
-    let packed = relative.as_str().and_then(|relative| inside(base, relative));
-    let original = original.as_str().filter(|path| is_trusted(path, base)).map(PathBuf::from);
+fn resolve(relative: &Value, original: &Value, base: &Base, allowed: &[&str]) -> Option<PathBuf> {
+    let packed = relative.as_str().and_then(|relative| inside(base.folder, relative));
+    let trusted = |path: &&str| base.own || is_trusted(path, base.folder);
+    let original = original.as_str().filter(trusted).map(PathBuf::from);
     packed
         .into_iter()
         .chain(original.filter(|path| path.is_absolute()))
@@ -465,8 +473,18 @@ fn resolve(relative: &Value, original: &Value, base: &Path, allowed: &[&str]) ->
 
 /// 讀出專案。數值都已夾在程式接受的範圍內，路徑都是實際存在的檔案。
 pub fn load(path: &Path) -> Result<Opened, String> {
+    open(path, false)
+}
+
+/// 讀出自動備份。備份只會由本程式寫在使用者自己的資料夾裡；照片放在網路磁碟機上時也要找得回來。
+pub(crate) fn load_backup(path: &Path) -> Result<Opened, String> {
+    open(path, true)
+}
+
+fn open(path: &Path, own: bool) -> Result<Opened, String> {
     let path = std::path::absolute(path).map_err(|error| error.to_string())?;
-    let base = path.parent().ok_or("專案檔的位置不正確")?;
+    let folder = path.parent().ok_or("專案檔的位置不正確")?;
+    let base = &Base { folder, own };
     let data = read(&path)?;
     let mut missing = Vec::new();
     let mut lost = |entry: &Value| {

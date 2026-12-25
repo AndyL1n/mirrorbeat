@@ -1,16 +1,14 @@
-use crate::{audio::fade_lengths, encoders::Encoder, ffmpeg};
+use crate::{audio::fade_lengths, encoders::Encoder, ffmpeg, housekeeping::Staging};
 use std::{
     ffi::OsString,
     fs::{self, File},
     io::{self, Read, Write},
     path::Path,
     process::{Child, Stdio},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
 };
-
-static NEXT_EXPORT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
 pub struct VideoFormat {
@@ -103,26 +101,8 @@ fn publish(output: &Path, overwrite: bool, encode: impl FnOnce(&Path) -> Result<
     if !overwrite && output.symlink_metadata().is_ok() {
         return Err("輸出檔已存在".into());
     }
-    let parent = output.parent().ok_or("缺少輸出資料夾")?;
-    let directory = loop {
-        let index = NEXT_EXPORT.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".mirrorbeat-export-{}-{index}", std::process::id()));
-        match fs::create_dir(&candidate) {
-            Ok(()) => break candidate,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(format!("無法建立暫存輸出資料夾：{error}")),
-        }
-    };
-    let staged = directory.join("video.mp4");
-    let result = encode(&staged).and_then(|()| deliver(&staged, &output, overwrite));
-    // 剛被結束的 FFmpeg 可能還佔著檔案一會兒。
-    for _ in 0..20 {
-        if fs::remove_dir_all(&directory).is_ok() || !directory.exists() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    result
+    let staging = Staging::beside(&output)?;
+    encode(&staging.file).and_then(|()| deliver(&staging.file, &output, overwrite))
 }
 
 fn deliver(staged: &Path, output: &Path, overwrite: bool) -> Result<(), String> {
