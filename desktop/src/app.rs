@@ -636,6 +636,10 @@ impl App {
         if typing {
             return;
         }
+        if self.viewer.picking && pressed(Modifiers::NONE, Key::Escape) {
+            self.viewer.picking = false;
+            self.status = "已取消點選主體位置".into();
+        }
         if pressed(Modifiers::NONE, Key::F3) {
             self.next_review();
         }

@@ -13,6 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `Delete` go.
 - When the photos are listed in one column, `←` and `→` move the playhead. They did nothing before.
 - `Home` and `End` go to the first and the last entry of the music library.
+- Paused, stepping frame by frame and after dragging the playhead, the preview shows the effects and the transition of that
+  moment. If the last picture of the video before is not ready, there is no transition and a note says so.
+- The preview says when a clip is set not to be exported, when the music is too short for it, and when the playhead is after
+  the end of the video. Unrelated titles and picture-in-pictures are no longer drawn over such a clip.
+- A button on the preview folds and unfolds the original picture.
 - With the magnet off, `S` splits a photo or video exactly at the playhead instead of on the nearest beat.
 - Dragging the playhead pauses playback until it is released, snaps to the clips on every track and shows a yellow line. The
   playhead can also be placed after the end of the video, where music or titles go on.
@@ -35,6 +40,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Undo names the latest edit immediately, and splitting a title, picture-in-picture or song is no longer called adding one.
 - `Enter` and `Esc` answer only the dialog on top, not also the question about unsaved work or the backup below it.
 - `Enter` after typing the start or the end of a clip confirms the number. It used to accept the clip and close the window.
+- With only music and picture-in-picture videos, a click on the preview pauses playback and the videos play smoothly.
+- The circle of the subject can no longer be moved while it is hidden, and its centre stays inside the picture. `Alt` also turns
+  off snapping to the original size.
+- Picking the subject can be cancelled with `Esc`, ignores the black bars, and ends when the clip is fitted whole or others are
+  selected. For videos, picking and detecting again use the frame on screen.
+- The original picture follows playback, and a clip chosen during playback stays chosen after pausing.
 - Dragging a clip to the filtered list of photos to check no longer moves it to a wrong place, "Clear the main track" removes all
   clips and not only the listed ones, and `F4` on the last photo says that all have been checked.
 - `Ctrl`+dragging a clip that was not selected copies that clip, not the earlier selection.
@@ -57,6 +68,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 左側清單或時間軸的上緣會有一條黃線，標出方向鍵、`Home`、`End`、`Ctrl+A` 和 `Delete` 現在用在哪一邊。
 - 照片排成一欄時，`←` `→` 會移動播放頭，以前按了沒有反應。
 - `Home` 與 `End` 可以跳到音樂素材庫的第一項與最後一項。
+- 暫停、逐格和放開播放頭之後，預覽也會顯示那一刻的效果與轉場。前一段影片的最後一格還沒準備好時不加轉場，並在預覽上註明。
+- 片段設為不輸出、音樂不夠長，或播放頭在影片結束之後時，預覽會標示出來，也不會再疊上不相干的標題和子畫面。
+- 預覽上有按鈕可以直接收起或展開原圖。
 - 關掉吸附時，按 `S` 會把照片或影片切在播放頭上，不再強制切在最近的拍點。
 - 拉動播放頭時會先暫停，放開後接著播；會吸住每條軌道上的片段，並顯示黃線。音樂或標題比影片長時，播放頭也能移到影片結束之後。
 - 軌道放不下時有捲軸；滾輪、按鈕與滑桿縮放的上下限一致。
@@ -75,6 +89,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 復原會立刻顯示最新一步的名稱；分割標題、子畫面或音樂不會再顯示成「加入」。
 - `Enter` 與 `Esc` 只回答最上面的對話框，不會連底下的「尚未儲存」或「還原上次的內容」一起回答。
 - 選取片段時，在起點或終點輸入數字後按 `Enter` 只確認數字，以前會直接採用並關掉視窗。
+- 只有音樂和子畫面影片時，點預覽可以暫停，影片也會順暢播放。
+- 主體的圓沒有顯示時不會再被拖動或縮放，圓心也不會跑出畫面。按住 `Alt` 時不再吸住原始大小。
+- 「點選主體位置」可以按 `Esc` 取消，點到黑邊不算，改成整張放進畫面或選取別張時會結束。影片的點選和重新偵測都使用目前看到的那一格。
+- 原圖會跟著播放換；播放中挑了別張來看，暫停後會留在那一張。
 - 把片段拖到「需檢查」的清單，不會再移到錯的位置；「清空主畫面」會清掉全部，不是只有列出來的；看完最後一張按 `F4` 會說明都看完了。
 - 按住 `Ctrl` 拖曳沒有選取的片段時，複製的是那一段，不是原本選取的。
 - 片段在主畫面和子畫面之間搬動時，會保留裁切、主體的圓和「整張放進畫面」，兩個方向按住 `Ctrl` 都會兩邊保留。拖曳時的外框就是放下的位置。
