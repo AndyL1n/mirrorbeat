@@ -174,6 +174,98 @@ fn a_steady_song_gives_the_same_beats_as_a_single_tempo() {
     }
 }
 
+/// 前奏只有輕輕的撥弦，switch 之後鼓組才大聲地進來。
+///
+/// played 是前奏的每一拍與每個半拍有聲音的機會，stray 是另外幾聲完全不在拍子上的音。
+fn soft_opening(truth: &[f64], switch: f64, seed: u32, played: (f32, f32), stray: usize) -> Vec<f32> {
+    let place = |seconds: f64| (seconds * RATE) as usize;
+    let mut samples = render(Kind::Hats, truth, SECONDS);
+    samples[..place(switch)].iter_mut().for_each(|sample| *sample = 0.0);
+    let mut pluck = |time: f64, pitch: f32, volume: f32| {
+        for (index, sample) in samples[place(time)..place(switch)].iter_mut().take(place(0.5)).enumerate() {
+            let time = index as f32 / SAMPLE_RATE as f32;
+            *sample += (std::f32::consts::TAU * pitch * time).sin() * (-8.0 * time).exp() * volume;
+        }
+    };
+    let mut noise = Noise(seed);
+    for pair in truth.windows(2).filter(|pair| pair[1] < switch) {
+        for (part, chance) in [(0.0, played.0), (0.5, played.1)] {
+            let (skip, volume) = (noise.next().abs() > chance, 0.03 + 0.03 * noise.next().abs());
+            if !skip {
+                pluck(pair[0] + part * (pair[1] - pair[0]) + 0.015 * f64::from(noise.next()), 220.0, volume);
+            }
+        }
+    }
+    for _ in 0..stray {
+        pluck(f64::from(noise.next().abs()) * (switch - 1.0), 330.0, 0.045);
+    }
+    samples.iter_mut().for_each(|sample| *sample += noise.next() * 0.0005);
+    samples
+}
+
+/// from 到 to 秒之間的平均拍距。
+fn spacing(beats: &[f64], (from, to): (f64, f64)) -> f64 {
+    let inside: Vec<_> = beats.iter().filter(|time| (from..to).contains(*time)).collect();
+    (inside[inside.len() - 1] - inside[0]) / (inside.len() - 1) as f64
+}
+
+/// from 到 to 秒之間，追蹤拍點時依據的平均速度。
+fn followed(samples: &[f32], hint: Option<f64>, (from, to): (f64, f64)) -> f64 {
+    let rate = RATE / HOP as f64;
+    let periods = tempo::follow(&onset::envelope(samples).unwrap(), rate, hint).unwrap().periods;
+    let part = &periods[(from * rate) as usize..(to * rate) as usize];
+    60.0 * rate * part.len() as f64 / part.iter().sum::<f64>()
+}
+
+#[test]
+fn a_soft_opening_keeps_its_own_tempo() {
+    const SWITCH: f64 = 27.0;
+    let clear = [(88.0, 97.0), (92.0, 100.0), (100.0, 110.0), (110.0, 100.0)].map(|tempos| (tempos, (0.7, 0.2), 0, 0.9));
+    // 聲音稀疏又有雜音時，曾經整首都套用後面的速度。
+    let vague = ((92.0, 100.0), (0.5, 0.15), 10, 0.8);
+    for ((slow, fast), played, stray, enough) in clear.into_iter().chain([vague]) {
+        let truth = beat_times(SECONDS, |time| if time < SWITCH { slow } else { fast });
+        for seed in 1..=6 {
+            let samples = soft_opening(&truth, SWITCH, seed, played, stray);
+            let found = analyse(&samples, None).unwrap().beats;
+            for (part, bpm) in [((4.0, 24.0), slow), ((30.0, 58.0), fast)] {
+                let (hit, _) = shares(&found, &truth, part);
+                let tempo = followed(&samples, None, part);
+                let close = (tempo / bpm - 1.0).abs() < 0.02;
+                assert!(hit >= enough && close, "{slow}→{fast} {stray} {seed} {part:?}：{hit:.2} {tempo:.1}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_gentle_acceleration_is_followed_through_loud_and_quiet_parts() {
+    for kind in KINDS {
+        for (from, to) in [(90.0, 100.0), (88.0, 112.0), (112.0, 96.0)] {
+            let truth = beat_times(SECONDS, ramp(from, to));
+            let mut samples = render(kind, &truth, SECONDS);
+            for (index, sample) in samples.iter_mut().enumerate() {
+                // 開頭很輕，漸漸變大聲，途中再輕兩次。
+                let time = index as f64 / RATE;
+                let wave = 0.55 + 0.45 * (std::f64::consts::TAU * time / 20.0).cos();
+                *sample *= ((0.1 + 0.9 * time / SECONDS) * wave) as f32;
+            }
+            // 大鼓、小鼓交替時可能隔一拍才有一個拍點，所以指定大概的速度。
+            let found = analyse(&samples, Some(100.0)).unwrap().beats;
+            for (hit, whole) in halves(&found, &truth) {
+                assert!(hit >= 0.9 && whole >= 0.9, "{kind:?} {from}→{to}：{hit:.2} {whole:.2}");
+            }
+            // 頭尾各少看幾秒，那裡的拍點不一定有聲音。
+            let change = |beats: &[f64]| spacing(beats, (2.0, 14.0)) / spacing(beats, (45.0, 57.0));
+            let (change, real) = (change(&found), change(&truth));
+            assert!((change / real - 1.0).abs() < 0.03, "{kind:?} {from}→{to}：{change:.3}，應為 {real:.3}");
+            let tempo = |part| followed(&samples, Some(100.0), part);
+            let change = tempo((45.0, 57.0)) / tempo((2.0, 14.0));
+            assert!((change / real - 1.0).abs() < 0.03, "{kind:?} {from}→{to} 的速度曲線：{change:.3}，應為 {real:.3}");
+        }
+    }
+}
+
 #[test]
 fn a_given_tempo_chooses_the_octave_and_still_follows_changes() {
     let truth = beat_times(SECONDS, jump(100.0, 120.0));

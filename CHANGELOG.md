@@ -62,6 +62,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   change. One tempo used to be applied to the whole song. Songs with a steady tempo give the same beats as before. In
   generated drum tracks that go from 80 to 160 BPM with hi-hats on the half beats, the slow part is still taken as twice as
   fast until a BPM is entered.
+- A soft opening that is only about a tenth slower than the rest of the song keeps its own tempo. The change was too small to be
+  noticed, so the opening got the beats of the faster part. Songs analysed before are analysed again automatically.
 - 「指定 BPM」 is now a reference that keeps the song from being taken as half or twice as fast. The beats still follow changes
   within the song.
 - Beats in older projects and in the music library are analysed again automatically when the song is on the timeline. The
@@ -214,6 +216,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - 中途變速的歌會跟著變：每一段各有自己的速度，變速前後的切點都在拍子上。以前整首只用一個速度。速度固定的歌，拍點和以前一樣。
   程式產生的鼓組從 80 變成 160 BPM、半拍上又有腳踏鈸時，慢的那一段仍然會抓成兩倍，輸入 BPM 就會正確。
+- 前奏很輕、只比後面慢一成左右的歌，前奏會用自己的速度。以前這樣的變化會被忽略，前奏也照後面較快的速度排拍點。分析過的歌會自動重新分析。
 - 「指定 BPM」改成速度的參考，用來避免抓成半速或倍速，拍點仍然會跟著歌曲裡的變速走。
 - 舊專案與音樂素材庫裡的拍點，在歌曲放在時間軸上時會自動重新分析，「固定節奏」的長度維持原樣。專案檔會記住分析方法的版本，
   專案格式因此升到第 9 版：舊專案照常開啟，但先前的 MirrorBeat 不能開啟這一版存的專案。
