@@ -653,6 +653,7 @@ fn find_pulse(
         beats: analysis.beats.iter().map(|beat| beat + part.0).collect::<Vec<_>>().into(),
         // 檔案比記下來的短時，也要當作這一段都看過了，不然會一直重新分析。
         covers: (part.0.min(range.0), part.1.max(range.1)),
+        version: mirrorbeat::beats::VERSION,
     };
     if let (Some(library), Some(track)) = (library, track) {
         let _ = library.set_pulse(&track.id, bpm_hint, &pulse); // 失敗只是下次要重新分析。
@@ -748,7 +749,8 @@ pub fn stored_sound(library: &Library, track: &str, clip: Option<&str>) -> Resul
         ..Sound::new(track.title.clone(), library.source(&track), range)
     };
     let old = clip.and_then(|clip| track.clip(clip)).filter(|clip| clip.analysis.is_some());
-    if let Some(pulse) = track.pulse.as_ref().filter(|pulse| pulse.is_known(range)) {
+    if let Some(pulse) = track.pulse.as_ref().filter(|pulse| pulse.has(range)) {
+        // 用舊方法分析的也先拿來用，連同指定的 BPM；放上時間軸之後會自動重新分析。
         (sound.pulse, sound.bpm_hint) = (Some(pulse.clone()), track.bpm_hint);
     } else if let Some(clip) = old {
         // 以前是一段一段分析的，沿用當時的拍點。
@@ -757,6 +759,7 @@ pub fn stored_sound(library: &Library, track: &str, clip: Option<&str>) -> Resul
             bpm: analysis.bpm,
             beats: analysis.beats.iter().map(|beat| beat + range.0).collect::<Vec<_>>().into(),
             covers: range,
+            version: 1,
         });
     }
     Ok(sound)

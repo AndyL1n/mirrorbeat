@@ -12,7 +12,7 @@ use mirrorbeat::overlay::Texts;
 use mirrorbeat::detect;
 use mirrorbeat::photo::{capture_time, open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
-use mirrorbeat::project::{self, Opened, Saving};
+use mirrorbeat::project::{self, Opened, Saving, Sound};
 use mirrorbeat::tools::{Step, Tool, Toolbox};
 use rayon::prelude::*;
 use serde_json::Value;
@@ -371,6 +371,10 @@ fn project_job(input: &str, fast: bool) -> Result<Job, String> {
     let opened = project::load(Path::new(input))?;
     if !opened.missing.is_empty() {
         return Err(format!("找不到這些素材：\n{}", opened.missing.join("\n")));
+    }
+    let outdated = |sound: &Sound| sound.leads && sound.pulse.as_ref().is_some_and(|pulse| !pulse.is_current());
+    if opened.project.sounds.iter().any(outdated) {
+        eprintln!("專案裡的拍點是用舊的方法分析的，照原樣輸出。用視窗開啟專案會自動重新分析。");
     }
     let job = opened.project.job(fast, &|shot| capture_time(&shot.path).ok())?;
     if let Some(notice) = &job.notice {

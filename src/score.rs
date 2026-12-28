@@ -368,7 +368,7 @@ mod tests {
         let beats = (0..(seconds * 2.0) as u32).map(|beat| f64::from(beat) * 0.5).collect();
         Sound {
             at,
-            pulse: Some(Pulse { bpm: 120.0, beats: Arc::new(beats), covers: (0.0, seconds) }),
+            pulse: Some(Pulse { bpm: 120.0, beats: Arc::new(beats), covers: (0.0, seconds), version: crate::beats::VERSION }),
             ..Sound::new("歌".into(), "song.wav".into(), (0.0, seconds))
         }
     }
@@ -523,18 +523,18 @@ mod tests {
         let rounded = |sound: &Sound| sound.beats().iter().map(|beat| (beat * 100.0).round() / 100.0).collect::<Vec<_>>();
         assert_eq!(rounded(&sound), [10.3, 10.8, 11.3, 11.8]);
         // 拉長到還沒分析過的地方，先照同樣的速度補；已經分析過的前奏不補。
-        sound.pulse = Some(Pulse { bpm: 120.0, beats: Arc::new(vec![2.0, 2.5]), covers: (1.0, 3.0) });
+        sound.pulse = Some(Pulse { bpm: 120.0, beats: Arc::new(vec![2.0, 2.5]), covers: (1.0, 3.0), version: crate::beats::VERSION });
         sound.range = (0.0, 4.2);
         sound.at = 0.0;
         assert_eq!(rounded(&sound), [0.0, 0.5, 2.0, 2.5, 3.5, 4.0]);
-        sound.pulse = Some(Pulse { bpm: 120.0, beats: Arc::new(Vec::new()), covers: (1.0, 3.0) });
+        sound.pulse = Some(Pulse { bpm: 120.0, beats: Arc::new(Vec::new()), covers: (1.0, 3.0), version: crate::beats::VERSION });
         assert!(sound.beats().is_empty());
     }
 
     #[test]
     fn a_video_can_end_during_the_intro() {
         let mut intro = song(0.0, 10.0);
-        intro.pulse = Some(Pulse { bpm: 120.0, beats: Arc::new((8..20).map(|beat| f64::from(beat) * 0.5).collect()), covers: (0.0, 10.0) });
+        intro.pulse = Some(Pulse { bpm: 120.0, beats: Arc::new((8..20).map(|beat| f64::from(beat) * 0.5).collect()), covers: (0.0, 10.0), version: crate::beats::VERSION });
         let sounds = [intro];
         let score = arrange(&plain(), &[video(1.6), photo(0), photo(0)], &sounds);
         assert_eq!(ends(&score), [1.5, 2.0, 2.5]);

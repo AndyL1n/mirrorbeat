@@ -58,6 +58,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   fast until a BPM is entered.
 - 「指定 BPM」 is now a reference that keeps the song from being taken as half or twice as fast. The beats still follow changes
   within the song.
+- Beats in older projects and in the music library are analysed again automatically when the song is on the timeline. The
+  lengths of a fixed rhythm stay as they were. Projects store the version of the analysis, which raises the project format to
+  version 9: older projects open as before, but earlier versions of MirrorBeat cannot open projects saved by this one.
 - After a song was dragged from the music library onto the timeline, `Delete` asked to delete the file from the library, and
   `Space` played the library entry.
 - `Delete`, `Ctrl+A`, `Home` and `End` no longer change the project while the music library is in use and nothing is selected
@@ -202,6 +205,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 中途變速的歌會跟著變：每一段各有自己的速度，變速前後的切點都在拍子上。以前整首只用一個速度。速度固定的歌，拍點和以前一樣。
   程式產生的鼓組從 80 變成 160 BPM、半拍上又有腳踏鈸時，慢的那一段仍然會抓成兩倍，輸入 BPM 就會正確。
 - 「指定 BPM」改成速度的參考，用來避免抓成半速或倍速，拍點仍然會跟著歌曲裡的變速走。
+- 舊專案與音樂素材庫裡的拍點，在歌曲放在時間軸上時會自動重新分析，「固定節奏」的長度維持原樣。專案檔會記住分析方法的版本，
+  專案格式因此升到第 9 版：舊專案照常開啟，但先前的 MirrorBeat 不能開啟這一版存的專案。
 - 把歌曲從音樂素材庫拖到時間軸之後，按 `Delete` 會變成詢問要不要刪除素材庫的檔案，按空白鍵會變成試聽素材庫。
 - 正在使用音樂素材庫、但沒有選取東西時，`Delete`、`Ctrl+A`、`Home` 與 `End` 不會再動到專案；方向鍵也不會再動到被搜尋濾掉的歌曲。
 - 點照片清單的空白處，或切換到照片分頁，會取消選取時間軸上的標題、子畫面或音樂，按 `Delete` 不會再刪到它。

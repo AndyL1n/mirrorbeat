@@ -224,7 +224,7 @@ fn the_needed_length_follows_the_tempo_of_the_new_song() {
     let slow = song_named(&folder, "慢歌");
     let track = library.add(&slow, &program, None, None, &Default::default(), &|_| {}).unwrap();
     let beats = (0..12).map(f64::from).collect::<Vec<_>>();
-    library.set_pulse(&track.id, 60.0, &Pulse { bpm: 60.0, beats: beats.into(), covers: (0.0, 12.0) }).unwrap();
+    library.set_pulse(&track.id, 60.0, &Pulse { bpm: 60.0, beats: beats.into(), covers: (0.0, 12.0), version: mirrorbeat::beats::VERSION }).unwrap();
     window.state_mut().open_files(vec![slow]);
     wait(&mut window, "波形", App::is_trimming);
     settle(&mut window);

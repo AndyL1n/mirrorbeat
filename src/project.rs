@@ -5,6 +5,7 @@
 //! 第 7 版的轉場有自己的開關；更早的沒有，由當時共用的開關與種類推出來。影片的原聲也分成靜音與音量，
 //! 更早的把音量 0 當作靜音。
 //! 第 8 版的子畫面記得原本在主畫面上的主體圓與長度；更早的沒有記，放回主畫面時就借用同一個素材的主體圓。
+//! 第 9 版的拍點記得是用哪一版的方法分析的；更早的沒有記，打開後會自動重新分析。
 //!
 //! 專案檔可能是別人給的，裡面的路徑和數值都檢查過才使用。存檔時把素材原檔逐位元組複製到
 //! 旁邊的 `<專案名>_assets` 資料夾，原始檔案之後搬走或刪掉，專案仍然開得起來。
@@ -12,6 +13,7 @@
 use crate::{
     alignment::{Circle, Fill, Size},
     audio::{self, Analysis},
+    beats,
     detect::{Found, Method},
     files,
     fx::{Effects, Transition, Trigger},
@@ -34,7 +36,7 @@ use std::{
 
 pub const EXTENSION: &str = "mbproj";
 const FORMAT: &str = "mirror-beat-edit";
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 /// 一個片段最多停幾拍。介面與讀檔用同一個上限，存下來的才不會在重新開啟時變少。
 pub const MAX_HOLD: u32 = 9999;
 /// 音量最多放大到幾倍，介面與讀檔共用。
@@ -199,19 +201,33 @@ pub struct Pulse {
     pub beats: Arc<Vec<f64>>,
     /// 分析過的範圍；外面有沒有拍點還不知道。
     pub covers: (f64, f64),
+    /// 用哪一版的方法分析的，見 [`beats::VERSION`]。
+    pub version: u32,
 }
 
 impl Pulse {
-    /// 這一段是不是都分析過了。各種格式算出來的長度會差一點點，不能計較。
-    pub fn is_known(&self, (start, end): (f64, f64)) -> bool {
+    /// 是不是用現在的方法分析的。不是的話先照用，並且在背景重新分析。
+    pub fn is_current(&self) -> bool {
+        self.version == beats::VERSION
+    }
+
+    /// 這一段是不是都看過了，不管用的是哪一版的方法。各種格式算出來的長度會差一點點，不能計較。
+    pub fn has(&self, (start, end): (f64, f64)) -> bool {
         self.covers.0 <= start + 0.1 && end <= self.covers.1 + 0.1
+    }
+
+    /// 這一段是不是都用現在的方法分析過了。
+    pub fn is_known(&self, range: (f64, f64)) -> bool {
+        self.is_current() && self.has(range)
     }
 
     pub(crate) fn read(value: &Value) -> Option<Self> {
         Some(Self {
             bpm: number(&value["bpm"], 1.0, 1000.0)?,
-            beats: Arc::new(beats(&value["beats"])?),
+            beats: Arc::new(beat_times(&value["beats"])?),
             covers: range(&value["covers"])?,
+            // 以前沒有記，當時是第 1 版。
+            version: whole(&value["beats_version"], 0, u32::MAX).unwrap_or(1),
         })
     }
 
@@ -220,6 +236,7 @@ impl Pulse {
         value["bpm"] = json!(pulse.map(|pulse| pulse.bpm));
         value["beats"] = json!(pulse.map_or(&[][..], |pulse| &pulse.beats));
         value["covers"] = json!(pulse.map(|pulse| [pulse.covers.0, pulse.covers.1]));
+        value["beats_version"] = json!(pulse.map(|pulse| pulse.version));
     }
 }
 
@@ -373,7 +390,7 @@ fn named(value: &Value, path: &Path) -> String {
 }
 
 /// 遞增的拍點；空的或順序不對就是 None。
-fn beats(value: &Value) -> Option<Vec<f64>> {
+fn beat_times(value: &Value) -> Option<Vec<f64>> {
     let beats: Vec<f64> = value.as_array()?.iter().take(200_000).map(second).collect::<Option<_>>()?;
     (!beats.is_empty() && beats.is_sorted()).then_some(beats)
 }
@@ -386,7 +403,7 @@ pub(crate) fn bpm_hint(value: &Value) -> f64 {
 /// 存下來的拍點。缺了任何一項或順序不對就不採用，之後重新分析。
 pub(crate) fn analysis(value: &Value) -> Option<Analysis> {
     Some(Analysis {
-        beats: beats(&value["beats"])?,
+        beats: beat_times(&value["beats"])?,
         duration: second(&value["duration"]).filter(|&duration| duration > 0.0)?,
         bpm: number(&value["bpm"], 1.0, 1000.0)?,
     })
@@ -733,6 +750,7 @@ impl Sound {
                 bpm: analysis.bpm,
                 beats: Arc::new(analysis.beats.iter().map(|beat| beat + range.0).collect()),
                 covers: range,
+                version: 1,
             }),
             ..Self::new(title, path, range)
         })
@@ -1310,7 +1328,7 @@ mod tests {
         let sound = |at, range| Sound {
             at,
             length: Some(200.0),
-            pulse: Some(Pulse { bpm: 121.5, beats: Arc::new(vec![0.1, 0.6, 1.1]), covers: (0.0, 200.0) }),
+            pulse: Some(Pulse { bpm: 121.5, beats: Arc::new(vec![0.1, 0.6, 1.1]), covers: (0.0, 200.0), version: 1 }),
             ..Sound::new("歌：1/2".into(), song.clone(), range)
         };
         let circle = Circle { x: 40.5, y: 30.25, radius: 12.5 };
@@ -1408,7 +1426,7 @@ mod tests {
         let project = open(audio.clone(), json!({ "text": "旅行", "secs": 2.5, "x": 0.25 })).project;
         let expected = Sound {
             bpm_hint: 60.0,
-            pulse: Some(Pulse { bpm: 120.0, beats: Arc::new(vec![10.25, 10.75]), covers: (10.0, 14.0) }),
+            pulse: Some(Pulse { bpm: 120.0, beats: Arc::new(vec![10.25, 10.75]), covers: (10.0, 14.0), version: 1 }),
             ..Sound::new("歌".into(), song.clone(), (10.0, 14.0))
         };
         assert_eq!(project.sounds, [expected]);
@@ -1432,6 +1450,32 @@ mod tests {
         assert_eq!((sound.range, sound.length, sound.pulse), ((0.0, 0.0), None, None));
         audio["path"] = json!("不見了.wav");
         assert_eq!(open(audio, Value::Null).missing, ["不見了.wav"]);
+    }
+
+    #[test]
+    fn beats_found_by_an_older_method_are_kept_but_outdated() {
+        let folder = Folder::new("beats_version");
+        let song = folder.file("歌.mp3", "歌");
+        let path = folder.0.join("x.mbproj");
+        let open = |version: u32, beats_version: Value| {
+            let music = json!({
+                "path": song, "sel": [0.0, 9.0], "bpm": 120.0, "beats": [0.5, 1.0], "covers": [0.0, 9.0],
+                "bpm_hint": 60.0, "beats_version": beats_version,
+            });
+            fs::write(&path, json!({ "format": FORMAT, "version": version, "music": [music] }).to_string()).unwrap();
+            load(&path).unwrap().project
+        };
+        for project in [open(8, Value::Null), open(9, json!(1)), open(9, json!("x"))] {
+            let pulse = project.sounds[0].pulse.as_ref().unwrap();
+            assert!(pulse.has((0.0, 9.0)) && !pulse.is_current() && !pulse.is_known((0.0, 9.0)));
+            assert_eq!((pulse.beats.len(), project.sounds[0].bpm_hint), (2, 60.0));
+        }
+        let project = open(9, json!(beats::VERSION));
+        assert!(project.sounds[0].pulse.as_ref().unwrap().is_known((0.0, 9.0)));
+        // 存檔不能把舊的拍點變成新的。
+        let old = open(8, Value::Null);
+        Session::default().save(&old, &path).unwrap();
+        assert_eq!(load(&path).unwrap().project.sounds[0].pulse, old.sounds[0].pulse);
     }
 
     #[test]

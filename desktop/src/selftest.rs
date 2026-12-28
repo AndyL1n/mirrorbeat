@@ -444,7 +444,7 @@ fn project(bench: &Bench) -> Result<Value, String> {
         sounds: vec![Sound {
             length: Some(3.0),
             at: 0.25,
-            pulse: Some(Pulse { bpm: 120.0, beats: vec![0.0, 0.5].into(), covers: (0.0, 3.0) }),
+            pulse: Some(Pulse { bpm: 120.0, beats: vec![0.0, 0.5].into(), covers: (0.0, 3.0), version: mirrorbeat::beats::VERSION }),
             ..Sound::new("節拍".into(), bench.write("原始素材/整首.wav", &song(3))?, (0.5, 1.5))
         }],
     };
