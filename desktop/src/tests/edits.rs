@@ -17,7 +17,7 @@ fn fill(window: &mut Window, folder: &Folder, intro: u32) {
     let document = window.state_mut().document_mut();
     document.setup.fit = false;
     let beats: Vec<f64> = (intro..=16).map(|beat| f64::from(beat) / 2.0).collect();
-    document.songs[0].sound.pulse = Some(Pulse { bpm: 120.0, beats: beats.into(), covers: (0.0, 8.0) });
+    document.songs[0].sound.pulse = Some(Pulse { bpm: 120.0, beats: beats.into(), covers: (0.0, 8.0), version: mirrorbeat::beats::VERSION });
     settle(window);
 }
 

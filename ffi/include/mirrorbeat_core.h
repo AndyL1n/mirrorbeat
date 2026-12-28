@@ -61,6 +61,8 @@ const char *mb_core_version(void);
  * 分析單聲道 float 波形的速度（BPM）與拍點時間（秒）。
  *
  * - 取樣率固定為 22,050 Hz（單聲道 f32 PCM）。
+ * - 拍點會跟著歌曲中途的變速走；bpm 是整首的代表速度。
+ * - bpm_override 是速度的參考，用來避免抓成半速或倍速，局部速度仍然可以不同。
  * - out 可指向未初始化記憶體；若重複使用同一個 MbBeatsResult，再次呼叫前必須先呼叫
  *   mb_free_beats_result()，否則會造成記憶體洩漏。
  * - 使用完畢後（無論成功或失敗，只要 out 非 NULL）須呼叫 mb_free_beats_result() 釋放

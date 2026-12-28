@@ -36,6 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Transitions have their own switch and no longer need 「節拍動態效果」. This raises the project format to
   version 7: older projects open with their transitions as they were, but earlier versions of MirrorBeat cannot open projects
   saved by this one.
+- The hint of 「固定節奏」 recommends 「拍點對齊」 for songs that change their tempo a lot.
 - 「固定節奏」 keeps the seconds that were typed for each photo. A button recalculates them from the BPM.
 - The switches for fast output and GPU encoding moved to the settings, because they belong to the computer. 「畫面」 shows their state
   and links to them.
@@ -52,6 +53,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 **Fixed**
 
+- Songs that change their tempo are followed: every part gets its own tempo, so the cuts stay on the beat before and after the
+  change. One tempo used to be applied to the whole song. Songs with a steady tempo give the same beats as before. In
+  generated drum tracks that go from 80 to 160 BPM with hi-hats on the half beats, the slow part is still taken as twice as
+  fast until a BPM is entered.
+- 「指定 BPM」 is now a reference that keeps the song from being taken as half or twice as fast. The beats still follow changes
+  within the song.
+- Beats in older projects and in the music library are analysed again automatically when the song is on the timeline. The
+  lengths of a fixed rhythm stay as they were. Projects store the version of the analysis, which raises the project format to
+  version 9: older projects open as before, but earlier versions of MirrorBeat cannot open projects saved by this one.
 - After a song was dragged from the music library onto the timeline, `Delete` asked to delete the file from the library, and
   `Space` played the library entry.
 - `Delete`, `Ctrl+A`, `Home` and `End` no longer change the project while the music library is in use and nothing is selected
@@ -181,6 +191,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 時間軸上的每段音樂都有自己的淡入淡出開關，關閉時秒數會留著。專案格式因此升到第 6 版：舊專案照常開啟，
   但這一版存的專案不能用 MirrorBeat 2.0 開啟。
 - 轉場有自己的開關，不必再打開「節拍動態效果」。專案格式因此升到第 7 版：舊專案打開後，轉場和原本一樣；更早的 MirrorBeat 打不開這個版本存的專案。
+- 「固定節奏」的說明會建議速度變化大的歌改用「拍點對齊」。
 - 切換到「固定節奏」時，自己輸入的每張秒數會留著，另外有按鈕可以照 BPM 重算。
 - 「快速輸出」與「使用顯示卡編碼」移到「設定」，因為它們屬於這台電腦，不屬於專案。「畫面」分頁會顯示目前的狀態並附上連結。
 - 暫停、逐格和放開播放頭之後，預覽也會顯示那一刻的效果與轉場。前一段影片的最後一格還沒準備好時不加轉場，並在預覽上註明。
@@ -193,6 +204,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 **修正**
 
+- 中途變速的歌會跟著變：每一段各有自己的速度，變速前後的切點都在拍子上。以前整首只用一個速度。速度固定的歌，拍點和以前一樣。
+  程式產生的鼓組從 80 變成 160 BPM、半拍上又有腳踏鈸時，慢的那一段仍然會抓成兩倍，輸入 BPM 就會正確。
+- 「指定 BPM」改成速度的參考，用來避免抓成半速或倍速，拍點仍然會跟著歌曲裡的變速走。
+- 舊專案與音樂素材庫裡的拍點，在歌曲放在時間軸上時會自動重新分析，「固定節奏」的長度維持原樣。專案檔會記住分析方法的版本，
+  專案格式因此升到第 9 版：舊專案照常開啟，但先前的 MirrorBeat 不能開啟這一版存的專案。
 - 把歌曲從音樂素材庫拖到時間軸之後，按 `Delete` 會變成詢問要不要刪除素材庫的檔案，按空白鍵會變成試聽素材庫。
 - 正在使用音樂素材庫、但沒有選取東西時，`Delete`、`Ctrl+A`、`Home` 與 `End` 不會再動到專案；方向鍵也不會再動到被搜尋濾掉的歌曲。
 - 點照片清單的空白處，或切換到照片分頁，會取消選取時間軸上的標題、子畫面或音樂，按 `Delete` 不會再刪到它。

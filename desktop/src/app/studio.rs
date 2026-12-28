@@ -6,6 +6,7 @@ use crate::{
     tasks::{self, part_of, Decoded},
 };
 use mirrorbeat::{
+    beats,
     mix::{Mix, Part},
     peaks::Peaks,
     project::{Pulse, Sound},
@@ -122,6 +123,10 @@ struct Found<'a> {
 impl Found<'_> {
     /// 換上新的拍點。asked 是使用者指定了 BPM；否則只補指定的 BPM 相同的那幾段。
     fn apply(&self, document: &mut Document, asked: bool) {
+        // 舊專案只是換了分析方法，固定節奏的長度是使用者看過的，不能一打開就變。
+        let outdated = |song: &Song| song.sound.pulse.as_ref().is_some_and(|pulse| !pulse.is_current());
+        let renewed = document.songs.iter().any(|song| song.sound.path == self.path && outdated(song));
+        let kept = !asked && renewed && document.setup.uniform;
         // 自己輸入過每張秒數的，不能因為拍點更準了就被改掉。
         let synced = document.beat_step().is_none_or(|step| (step - document.setup.step).abs() < 0.0005);
         let before = document.bpm();
@@ -141,10 +146,14 @@ impl Found<'_> {
                 (None, _) if !here => {} // 只有要求的那一段確定分析不出來。
                 (None, None) => sound.leads = false,
                 // 拉長的部分分析不出來，就照原本的速度補，不再重試。
-                (None, Some(old)) => old.covers = (old.covers.0.min(sound.range.0), old.covers.1.max(sound.range.1)),
+                // 用舊方法找到、現在卻分析不出來的也一樣。
+                (None, Some(old)) => {
+                    old.covers = (old.covers.0.min(sound.range.0), old.covers.1.max(sound.range.1));
+                    old.version = beats::VERSION;
+                }
             }
         }
-        if synced && document.bpm() != before {
+        if synced && !kept && document.bpm() != before {
             document.sync_step();
         }
     }
@@ -317,7 +326,7 @@ mod tests {
     fn found(range: (f64, f64), bpm_hint: f64) -> Found<'static> {
         let covers = part_of(HOUR, range);
         let beats: Vec<f64> = (0..).map(|beat| covers.0 + f64::from(beat) * 0.5).take_while(|&beat| beat < covers.1).collect();
-        Found { path: Path::new("mix.wav"), range, bpm_hint, pulse: Some(Pulse { bpm: 120.0, beats: beats.into(), covers }) }
+        Found { path: Path::new("mix.wav"), range, bpm_hint, pulse: Some(Pulse { bpm: 120.0, beats: beats.into(), covers, version: beats::VERSION }) }
     }
 
     /// 和背景一樣，一直分析到每一段都有拍點。回傳分析了幾次。
@@ -355,6 +364,45 @@ mod tests {
         document.songs[1].sound.range.1 = 3400.0;
         Found { pulse: None, ..found((3000.0, 3400.0), 0.0) }.apply(&mut document, false);
         assert!(document.songs[1].sound.leads && finish(&mut document) == 0);
+    }
+
+    /// 換成用舊方法分析的拍點，就像剛打開舊專案。
+    fn outdated(document: &mut Document) {
+        for song in &mut document.songs {
+            song.sound.pulse.as_mut().unwrap().version = 1;
+        }
+    }
+
+    #[test]
+    fn beats_found_by_an_older_method_are_renewed_once() {
+        let mut document = pieces(&[(60.0, 90.0), (3000.0, 3030.0)]);
+        assert_eq!(finish(&mut document), 2);
+        outdated(&mut document);
+        assert!(document.job(false).map(|_| ()).unwrap_err().contains("還在分析"));
+        assert_eq!(finish(&mut document), 2, "離得很遠的兩段各重新分析一次");
+        // 現在分析不出來的留著原本的拍點，也不再重試。
+        outdated(&mut document);
+        for range in [(60.0, 90.0), (3000.0, 3030.0)] {
+            Found { pulse: None, ..found(range, 0.0) }.apply(&mut document, false);
+        }
+        assert_eq!(finish(&mut document), 0);
+        assert!(document.songs.iter().all(|song| song.sound.leads && song.sound.beats().len() > 10));
+    }
+
+    #[test]
+    fn renewed_beats_do_not_change_a_fixed_rhythm() {
+        let renew = |uniform: bool| {
+            let mut document = pieces(&[(60.0, 90.0)]);
+            finish(&mut document);
+            document.setup.uniform = uniform;
+            outdated(&mut document);
+            let mut other = found((60.0, 90.0), 0.0);
+            other.pulse.as_mut().unwrap().bpm = 60.0;
+            other.apply(&mut document, false);
+            (document.bpm(), document.setup.step)
+        };
+        assert_eq!(renew(true), (Some(60.0), 1.0));
+        assert_eq!(renew(false), (Some(60.0), 2.0));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use mirrorbeat::{
     job::Taken,
     overlay::Title,
     planner::Span,
-    project::{Layer, Project, Setup, Shot, Sound, MAX_HOLD},
+    project::{Layer, Project, Pulse, Setup, Shot, Sound, MAX_HOLD},
     score::{Rhythm, Score},
     video::Info,
 };
@@ -242,7 +242,7 @@ impl Document {
 
     /// 輸出工作。規則和命令列共用，見 [`mirrorbeat::job`]。
     pub fn job(&self, fast: bool) -> Result<Job, String> {
-        if self.songs.iter().any(|song| song.sound.leads && song.sound.pulse.is_none()) {
+        if self.songs.iter().any(|song| song.sound.leads && !song.sound.pulse.as_ref().is_some_and(Pulse::is_current)) {
             return Err("音樂的拍點還在分析，等時間軸上的「分析拍點中…」消失之後再輸出一次".into());
         }
         let taken: HashMap<&PathBuf, Taken> =

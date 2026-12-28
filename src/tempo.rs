@@ -64,9 +64,178 @@ pub fn estimate(envelope: &[f64], frames_per_second: f64) -> Result<f64, &'stati
     Ok(frames_per_minute / lag)
 }
 
-/// 以相鄰拍點距離為轉移成本，在 onset 強度序列中追蹤拍點索引。
+/// 整首的代表速度，以及每一格的拍距（以格計）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tempo {
+    pub bpm: f64,
+    pub periods: Vec<f64>,
+}
+
+/// 局部速度的候選範圍，和 [`estimate`] 相同。
+const SLOWEST: f64 = 40.0;
+const FASTEST: f64 = 240.0;
+/// 指定了速度時，局部速度最多差幾倍。不到兩倍，才不會又抓成半速或倍速。
+const NEAR: f64 = 1.7;
+/// 最快與最慢差在這個比例以內不算變速，單一速度的拍點追蹤就跟得上。
+const STEADY: f64 = 1.05;
+
+/// 找出歌曲中途的變速。hint 是使用者指定的速度，用來決定八度。
+///
+/// 先以整首的速度為準，有明顯的證據才離開它；整首都差不多時就只用那一個速度，結果和不看變速時完全相同。
+/// 確定有變速時，整首的估計是好幾種速度混在一起算的，連八度都不可靠，所以改用各段自己的證據重找一次。
+pub fn follow(envelope: &[f64], frames_per_second: f64, hint: Option<f64>) -> Result<Tempo, &'static str> {
+    let whole = estimate(envelope, frames_per_second)?;
+    let bpm = hint.unwrap_or(whole);
+    if !bpm.is_finite() || bpm <= 0.0 {
+        return Err("指定的速度須為有限正數");
+    }
+    let steady = Tempo { bpm, periods: vec![60.0 * frames_per_second / bpm; envelope.len()] };
+    if !(SLOWEST..=FASTEST).contains(&bpm) {
+        return Ok(steady); // 候選裡沒有這個速度，比不出它是不是比較好。
+    }
+    let near = |other: f64| hint.is_none() || (other / bpm).log2().abs() <= NEAR.log2();
+    let away = |other: f64| (1.0, 0.3 * (other / bpm).log2().abs());
+    let local = Local::new(envelope, frames_per_second, near);
+    let mut curve = local.curve(away);
+    let slowest = curve.iter().copied().fold(f64::INFINITY, f64::min);
+    let fastest = curve.iter().copied().fold(0.0, f64::max);
+    if fastest <= slowest * STEADY {
+        return Ok(steady);
+    }
+    let mut typical = bpm;
+    if hint.is_none() {
+        curve = local.curve(|other| ((-0.5 * (other / 120.0).log2().powi(2)).exp(), 0.0));
+        let mut sorted = curve.clone();
+        sorted.sort_unstable_by(f64::total_cmp);
+        typical = sorted[sorted.len() / 2];
+        // 大鼓、小鼓交替的歌，隔一拍才完全吻合。整首的估計本來就是兩倍、又比較像常見的速度，就不要變成半速。
+        let distance = |from: f64| ((typical / from).log2().abs(), (2.0 * typical / from).log2().abs());
+        let is_half = [bpm, 120.0].map(distance).iter().all(|(same, double)| double < same);
+        if is_half {
+            typical *= 2.0;
+            curve.iter_mut().for_each(|local| *local *= 2.0);
+        }
+    }
+    Ok(Tempo { bpm: typical, periods: local.periods(&curve, envelope.len()) })
+}
+
+/// 每一秒前後共 8 秒的自相關，換算成各種速度的吻合程度。
+struct Local {
+    frames_per_minute: f64,
+    /// 相鄰兩個時刻隔幾格。
+    hop: usize,
+    /// 候選的速度，由慢到快，照 log 等距排列。
+    tempos: Vec<f64>,
+    /// 每個時刻各種速度的吻合程度，完全吻合是 1。
+    matches: Vec<Vec<f64>>,
+}
+
+impl Local {
+    /// 一個八度分成幾種速度。一格約 1.5%，遠小於拍點追蹤容許的誤差。
+    const STEPS: f64 = 48.0;
+
+    fn new(envelope: &[f64], frames_per_second: f64, wanted: impl Fn(f64) -> bool) -> Self {
+        const HALF: f64 = 4.0;
+        let frames_per_minute = frames_per_second * 60.0;
+        let count = ((FASTEST / SLOWEST).log2() * Self::STEPS) as i32;
+        let tempos = (0..=count).map(|step| SLOWEST * (f64::from(step) / Self::STEPS).exp2());
+        let tempos: Vec<f64> = tempos.filter(|bpm| wanted(*bpm)).collect();
+        // 拍距很少剛好是整數格，先抹開一點，鼓點才不會落在兩格之間而看起來對不上。
+        let at = |i: usize, offset: isize| i.checked_add_signed(offset).and_then(|i| envelope.get(i)).unwrap_or(&0.0);
+        let smooth: Vec<f64> = (0..envelope.len())
+            .map(|i| at(i, -2) + at(i, 2) + 2.0 * (at(i, -1) + at(i, 1)) + 3.0 * at(i, 0))
+            .collect();
+        let half = (HALF * frames_per_second) as usize;
+        let hop = (frames_per_second.round() as usize).max(1);
+        let farthest = tempos.first().map_or(0, |bpm| (frames_per_minute / bpm).ceil() as usize + 1);
+        let matches = (0..envelope.len()).step_by(hop).map(|center| {
+            let known = correlation(&smooth[center.saturating_sub(half)..(center + half).min(smooth.len())], farthest);
+            let at = |bpm: &f64| {
+                let lag = frames_per_minute / bpm;
+                let (low, part) = (lag as usize, lag.fract());
+                known[low] * (1.0 - part) + known[low + 1] * part
+            };
+            tempos.iter().map(at).collect()
+        });
+        Self { frames_per_minute, hop, matches: matches.collect(), tempos }
+    }
+
+    /// 用動態規劃選出整條速度曲線，每個時刻一個 BPM。改變越多扣越多分，
+    /// 零星幾秒的雜訊或切分音因此不會讓速度跳來跳去。prior 是各種速度的倍率與扣分。
+    fn curve(&self, prior: impl Fn(f64) -> (f64, f64)) -> Vec<f64> {
+        /// 速度改變一個八度扣的分數；每個時刻完全吻合是 1 分。
+        const CHANGE: f64 = 2.5;
+        let cost = CHANGE / Self::STEPS;
+        let count = self.tempos.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let priors: Vec<_> = self.tempos.iter().map(|bpm| prior(*bpm)).collect();
+        let mut totals = vec![0.0; count];
+        let mut origins: Vec<Vec<usize>> = Vec::with_capacity(self.matches.len());
+        for matches in &self.matches {
+            // 扣分和距離成正比，往兩個方向各掃一次就能找出每種速度最好的來源。
+            let mut from: Vec<usize> = (0..count).collect();
+            let mut pass = |to: usize, other: usize| {
+                if totals[other] - cost > totals[to] {
+                    (totals[to], from[to]) = (totals[other] - cost, from[other]);
+                }
+            };
+            (1..count).for_each(|i| pass(i, i - 1));
+            (1..count).rev().for_each(|i| pass(i - 1, i));
+            for ((total, value), (scale, penalty)) in totals.iter_mut().zip(matches).zip(&priors) {
+                *total += value * scale - penalty;
+            }
+            origins.push(from);
+        }
+        let mut place = (0..count).max_by(|&a, &b| totals[a].total_cmp(&totals[b])).unwrap_or(0);
+        let mut curve = vec![0.0; origins.len()];
+        for (bpm, from) in curve.iter_mut().zip(&origins).rev() {
+            *bpm = self.tempos[place];
+            place = from[place];
+        }
+        curve
+    }
+
+    /// 速度曲線換成每一格的拍距，兩個時刻之間平順過渡。
+    fn periods(&self, curve: &[f64], length: usize) -> Vec<f64> {
+        let period = |i: usize| {
+            let (index, part) = (i / self.hop, (i % self.hop) as f64 / self.hop as f64);
+            let next = curve.get(index + 1).unwrap_or(&curve[index]);
+            self.frames_per_minute / (curve[index] * (1.0 - part) + next * part)
+        };
+        (0..length).map(period).collect()
+    }
+}
+
+/// 0 到 farthest 格的自相關，完全吻合是 1。重疊的部分越短加權越多，慢的速度才不吃虧。
+fn correlation(window: &[f64], farthest: usize) -> Vec<f64> {
+    let mean = window.iter().sum::<f64>() / window.len() as f64;
+    let centered: Vec<f64> = window.iter().map(|value| value - mean).collect();
+    let energy = centered.iter().map(|value| value * value).sum::<f64>();
+    (0..=farthest)
+        .map(|lag| {
+            if energy <= 0.0 || lag * 2 > centered.len() {
+                return 0.0;
+            }
+            let sum = centered.iter().zip(&centered[lag..]).map(|(left, right)| left * right).sum::<f64>();
+            sum / energy * centered.len() as f64 / (centered.len() - lag) as f64
+        })
+        .collect()
+}
+
+/// 以相鄰拍點距離為轉移成本，在 onset 強度序列中追蹤拍點索引。整首都用同一個拍距。
 pub fn track(envelope: &[f64], period: f64, tightness: f64) -> Result<Vec<usize>, &'static str> {
-    if !period.is_finite() || period < 2.0 || !tightness.is_finite() || tightness < 0.0 {
+    if !period.is_finite() || period < 2.0 {
+        return Err("拍點追蹤需要有效的拍距與緊密度");
+    }
+    track_varying(envelope, &vec![period; envelope.len()], tightness)
+}
+
+/// 同 [`track`]，但每一格用自己的拍距（見 [`follow`]）。
+pub fn track_varying(envelope: &[f64], periods: &[f64], tightness: f64) -> Result<Vec<usize>, &'static str> {
+    let valid = |period: &f64| period.is_finite() && *period >= 2.0;
+    if periods.len() != envelope.len() || !periods.iter().all(valid) || !tightness.is_finite() || tightness < 0.0 {
         return Err("拍點追蹤需要有效的拍距與緊密度");
     }
     if envelope.iter().any(|value| !value.is_finite() || *value < 0.0) {
@@ -83,17 +252,24 @@ pub fn track(envelope: &[f64], period: f64, tightness: f64) -> Result<Vec<usize>
         .sum::<f64>()
         / (envelope.len() - 1) as f64;
     let divisor = variance.sqrt() + 1e-9 / peak;
-    let farthest = (2.0 * period).round_ties_even() as usize;
-    let nearest = (period / 2.0).round_ties_even() as usize;
-    let penalties: Vec<_> = (nearest..=farthest.min(envelope.len() - 1))
-        .map(|lag| -tightness * (lag as f64 / period).ln().powi(2))
-        .collect();
+    let mut known = 0.0;
+    let (mut nearest, mut farthest, mut penalties) = (0, 0, Vec::new());
 
     let mut scores = Vec::with_capacity(envelope.len());
     let mut previous = vec![None; envelope.len()];
     for (i, value) in envelope.iter().enumerate() {
         let local = (value / peak) / divisor;
         let mut best = f64::NEG_INFINITY;
+        let period = periods[i];
+        if period != known {
+            // 速度沒變就沿用上一格算好的扣分。
+            known = period;
+            nearest = (period / 2.0).round_ties_even() as usize;
+            farthest = (2.0 * period).round_ties_even() as usize;
+            penalties.clear();
+            let lags = nearest..=farthest.min(envelope.len() - 1);
+            penalties.extend(lags.map(|lag| -tightness * (lag as f64 / period).ln().powi(2)));
+        }
         if i >= farthest {
             // 與原版相同，分數相同時優先保留較遠的前一拍。
             for (offset, penalty) in penalties.iter().enumerate().rev() {
@@ -108,7 +284,7 @@ pub fn track(envelope: &[f64], period: f64, tightness: f64) -> Result<Vec<usize>
         scores.push(local + if previous[i].is_some() { best } else { 0.0 });
     }
 
-    let start = period.round_ties_even() as usize;
+    let start = periods[0].round_ties_even() as usize;
     let mut tail: Vec<_> = scores
         .get(start..)
         .filter(|tail| !tail.is_empty())

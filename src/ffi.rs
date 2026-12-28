@@ -4,10 +4,9 @@
 //! 每個進入點都攔截 panic，避免跨越 C ABI 邊界導致未定義行為。
 
 use crate::alignment::{self, Circle, Sampling, Size};
+use crate::beats::{self, Analysis};
 use crate::detect;
-use crate::onset;
 use crate::planner::{self, Schedule, Span};
-use crate::tempo;
 use std::ffi::{c_char, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -204,7 +203,8 @@ pub extern "C" fn mb_core_version() -> *const c_char {
     VERSION.as_ptr().cast()
 }
 
-/// 分析 22,050 Hz 單聲道 f32 波形的速度與拍點時間（秒）。
+/// 分析 22,050 Hz 單聲道 f32 波形的速度與拍點時間（秒）。拍點會跟著歌曲中途的變速走，
+/// `bpm_override` 是速度的參考，用來避免抓成半速或倍速。
 ///
 /// # Safety
 /// 若 `len > 0`，`samples` 必須指向至少 `len` 個已初始化且對齊的 `f32`。
@@ -226,24 +226,10 @@ pub unsafe extern "C" fn mb_analyze_beats(
     let status = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: 呼叫端依 mb_analyze_beats 的 Safety 契約保證 samples 有效。
         let waveform = unsafe { slice_from_raw(samples, len) }?;
-        if has_bpm_override && (!bpm_override.is_finite() || !(1.0..=1000.0).contains(&bpm_override))
-        {
-            return Err("BPM 須介於 1 到 1000");
-        }
-        let duration = waveform.len() as f64 / f64::from(onset::SAMPLE_RATE);
-        let envelope = onset::envelope(waveform)?;
-        let rate = f64::from(onset::SAMPLE_RATE) / onset::HOP as f64;
-        let bpm = if has_bpm_override {
-            bpm_override
-        } else {
-            tempo::estimate(&envelope, rate)?
-        };
-        let frames = tempo::track(&envelope, 60.0 * rate / bpm, 100.0)?;
-        let beats: Vec<f64> = frames.into_iter().map(|frame| frame as f64 / rate).collect();
-        Ok((bpm, duration, beats))
+        beats::analyse(waveform, has_bpm_override.then_some(bpm_override))
     }));
     match status {
-        Ok(Ok((bpm, duration, beats))) => {
+        Ok(Ok(Analysis { bpm, duration, beats })) => {
             let (ptr, len) = boxed_slice_into_raw(beats);
             *out = MbBeatsResult {
                 bpm,
@@ -572,6 +558,7 @@ pub unsafe extern "C" fn mb_free_detect_result(result: *mut MbDetectResult) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::onset;
     use std::ffi::CStr;
 
     #[test]

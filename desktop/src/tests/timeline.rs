@@ -16,7 +16,7 @@ pub(super) fn fill(window: &mut Window, folder: &Folder) {
     document.setup.fit = false;
     // 分析出來的拍點會差個幾毫秒，換成剛好的才算得準。
     let beats = (0..=16).map(|beat| f64::from(beat) / 2.0).collect::<Vec<_>>();
-    document.songs[0].sound.pulse = Some(Pulse { bpm: 120.0, beats: beats.into(), covers: (0.0, 8.0) });
+    document.songs[0].sound.pulse = Some(Pulse { bpm: 120.0, beats: beats.into(), covers: (0.0, 8.0), version: mirrorbeat::beats::VERSION });
     document.sync_step();
     settle(window);
     assert_eq!(ends(window), [1.0, 2.0, 3.0, 4.0]);

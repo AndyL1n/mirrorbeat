@@ -161,7 +161,7 @@ fn keeps_and_reuses_music_in_the_library() {
     assert_eq!(library.tracks()[0].clips.len(), 3);
 
     // 重複使用：記得的拍點和指定的 BPM 直接拿來用，不重新分析；位置與音量不變。
-    let known = Pulse { bpm: 99.0, beats: vec![4.25, 5.0, 9.5].into(), covers: (0.0, 12.0) };
+    let known = Pulse { bpm: 99.0, beats: vec![4.25, 5.0, 9.5].into(), covers: (0.0, 12.0), version: mirrorbeat::beats::VERSION };
     library.set_pulse(&track.id, 66.0, &known).unwrap();
     window.state_mut().document_mut().songs[0].sound.volume = 0.5;
     settle(&mut window);
@@ -177,6 +177,20 @@ fn keeps_and_reuses_music_in_the_library() {
     assert_eq!(main_song(&window), used, "復原連同片段的標示一起還原");
     press(&mut window, Key::Y);
     press(&mut window, Key::Y);
+
+    // 用舊方法分析的拍點會自動換掉，不必自己按；指定的 BPM 留著，素材庫也一起更新，而且不算一次編輯。
+    let old = Pulse { version: 1, ..known.clone() };
+    library.set_pulse(&track.id, 60.0, &old).unwrap();
+    replace_main(&mut window);
+    let renewed = |pulse: &Option<Pulse>| pulse.as_ref().is_some_and(Pulse::is_current);
+    wait(&mut window, "自動重新分析", |app| app.is_playable() && renewed(&app.document().songs[0].sound.pulse));
+    let (stored, now) = (library.track(&track.id).unwrap(), main_song(&window).sound);
+    assert!(renewed(&stored.pulse) && now.pulse.as_ref().unwrap().beats.len() > known.beats.len());
+    assert_eq!((stored.bpm_hint, now.bpm_hint), (60.0, 60.0));
+    settle(&mut window);
+    press(&mut window, Key::Z);
+    library.set_pulse(&track.id, 66.0, &known).unwrap();
+    assert_eq!(main_song(&window).sound.pulse.as_ref(), Some(&known), "按一次復原就回到換歌之前");
 
     // 改了 BPM 就在背景重新分析，記在歌曲上：同一首的每個片段都用同一份拍點。
     let halve = window.get_by_label("BPM ÷2").rect().center();

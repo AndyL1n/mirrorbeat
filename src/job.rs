@@ -166,7 +166,7 @@ mod tests {
         Project {
             shots: (0..shots).map(shot).collect(),
             sounds: vec![Sound {
-                pulse: Some(Pulse { bpm: 120.0, beats: Arc::new(beats), covers: (0.0, 4.0) }),
+                pulse: Some(Pulse { bpm: 120.0, beats: Arc::new(beats), covers: (0.0, 4.0), version: crate::beats::VERSION }),
                 ..Sound::new("歌".into(), "a.wav".into(), (0.0, 4.0))
             }],
             ..Project::default()

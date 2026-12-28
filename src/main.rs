@@ -12,7 +12,7 @@ use mirrorbeat::overlay::Texts;
 use mirrorbeat::detect;
 use mirrorbeat::photo::{capture_time, open_photo, Photo};
 use mirrorbeat::planner::{align_to_beats, uniform, Plan, Schedule};
-use mirrorbeat::project::{self, Opened, Saving};
+use mirrorbeat::project::{self, Opened, Saving, Sound};
 use mirrorbeat::tools::{Step, Tool, Toolbox};
 use rayon::prelude::*;
 use serde_json::Value;
@@ -62,7 +62,7 @@ MirrorBeat 命令列工具
   --fill-audio            將最後一張延長到音樂結尾
 
 拍點分析
-  --bpm BPM                以指定速度追蹤拍點，用來修正自動估成半速或倍速的歌
+  --bpm BPM                追蹤拍點時參考的速度，用來修正自動估成半速或倍速的歌
 
 輸出專案
   --fast                   換用較快的編碼設定
@@ -263,7 +263,7 @@ fn describe(found: detect::Found) -> String {
 }
 
 fn analyse_wave(ffmpeg: &Path, input: &Path, bpm: Option<f64>) -> Result<Analysis, String> {
-    analyse(&decode(ffmpeg, input, &AtomicBool::new(false))?, bpm)
+    Ok(analyse(&decode(ffmpeg, input, &AtomicBool::new(false))?, bpm)?)
 }
 
 /// 連同素材存成新的專案，回傳有沒有找不到的素材。
@@ -371,6 +371,10 @@ fn project_job(input: &str, fast: bool) -> Result<Job, String> {
     let opened = project::load(Path::new(input))?;
     if !opened.missing.is_empty() {
         return Err(format!("找不到這些素材：\n{}", opened.missing.join("\n")));
+    }
+    let outdated = |sound: &Sound| sound.leads && sound.pulse.as_ref().is_some_and(|pulse| !pulse.is_current());
+    if opened.project.sounds.iter().any(outdated) {
+        eprintln!("專案裡的拍點是用舊的方法分析的，照原樣輸出。用視窗開啟專案會自動重新分析。");
     }
     let job = opened.project.job(fast, &|shot| capture_time(&shot.path).ok())?;
     if let Some(notice) = &job.notice {
