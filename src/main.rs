@@ -372,7 +372,8 @@ fn project_job(input: &str, fast: bool) -> Result<Job, String> {
     if !opened.missing.is_empty() {
         return Err(format!("找不到這些素材：\n{}", opened.missing.join("\n")));
     }
-    let outdated = |sound: &Sound| sound.leads && sound.pulse.as_ref().is_some_and(|pulse| !pulse.is_current());
+    let setup = &opened.project.setup;
+    let outdated = |sound: &Sound| setup.guides(sound) && sound.pulse.as_ref().is_some_and(|pulse| !pulse.is_current());
     if opened.project.sounds.iter().any(outdated) {
         eprintln!("專案裡的拍點是用舊的方法分析的，照原樣輸出。用視窗開啟專案會自動重新分析。");
     }

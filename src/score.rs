@@ -275,6 +275,16 @@ fn on_beats(slots: &[Slot], beats: &[f64], offset: usize, fit: bool) -> Vec<Span
 }
 
 impl Setup {
+    /// 照片是不是跟著這一段音樂換：它自己打開了，而且在指定的音樂軌上。
+    pub fn guides(&self, sound: &Sound) -> bool {
+        sound.leads && self.beat_track.is_none_or(|track| track == sound.track)
+    }
+
+    /// 照片要跟的節拍。時間軸、預覽與輸出都從這裡拿，才會是同一個來源。
+    pub fn rhythm<'a>(&self, sounds: impl IntoIterator<Item = &'a Sound>) -> Option<Rhythm> {
+        Rhythm::new(sounds.into_iter().filter(|sound| self.guides(sound)))
+    }
+
     /// 排出每個片段的時間。shots 是要輸出的片段；rhythm 是音樂的節拍，沒有就照固定的秒數一個接一個。
     pub fn arrange(&self, shots: &[&Shot], rhythm: Option<&Rhythm>) -> Result<Score, String> {
         if shots.is_empty() {
@@ -515,6 +525,23 @@ mod tests {
         let gaps: Vec<f64> = rhythm.beats.windows(2).map(|pair| pair[1] - pair[0]).collect();
         assert!(gaps.iter().all(|gap| (0.4..0.6).contains(gap)), "{gaps:?}");
         assert_eq!((rhythm.beats.len(), rhythm.end), (6 + 2 + 8, 8.2));
+    }
+
+    #[test]
+    fn one_track_can_be_the_only_source() {
+        // 從頭到尾重疊的兩首，第二軌慢一半。
+        let slow = (0..10).map(|beat| f64::from(beat) + 0.25).collect();
+        let slow = Pulse { bpm: 60.0, beats: Arc::new(slow), covers: (0.0, 10.0), version: crate::beats::VERSION };
+        let sounds = [song(0.0, 10.0), Sound { track: 1, pulse: Some(slow), ..song(0.0, 10.0) }];
+        let from = |beat_track| Setup { beat_track, ..plain() }.rhythm(&sounds);
+        assert_eq!(from(None), Rhythm::new(&sounds), "沒有指定就和以前一樣");
+        assert_eq!(from(Some(0)), Rhythm::new(&sounds[..1]));
+        assert_eq!(from(Some(1)), Rhythm::new(&sounds[1..]));
+        assert_eq!(from(Some(1)).unwrap().beats[..3], [0.25, 1.25, 2.25]);
+        assert_eq!(from(Some(2)), None);
+        // 指定的那一軌裡，自己關掉的仍然不算。
+        let quiet = [sounds[0].clone(), Sound { leads: false, ..sounds[1].clone() }];
+        assert_eq!(Setup { beat_track: Some(1), ..plain() }.rhythm(&quiet), None);
     }
 
     #[test]

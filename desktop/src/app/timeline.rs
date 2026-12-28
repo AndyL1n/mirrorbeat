@@ -474,7 +474,7 @@ impl App {
     fn lay_out(&mut self, body: Rect) {
         let texts = title_rows(&self.document).into_iter().max().map_or(0, |row| row + 1);
         let covers = self.document.covers.iter().map(|cover| cover.layer.track + 1).max().unwrap_or(0);
-        let songs = self.document.songs.iter().map(|song| song.sound.track + 1).max().unwrap_or(0);
+        let songs = self.document.music_tracks();
         let mut lanes: Vec<(Lane, bool, f32)> = Vec::new();
         lanes.extend((0..texts.max(1)).rev().map(|row| (Lane::Titles(row), texts == 0, 22.0)));
         lanes.push((Lane::Cover(covers), true, 22.0));
@@ -652,6 +652,32 @@ impl App {
 
     // ------------------------------------------------------------ 軌道名稱
 
+    /// 設定哪一條音樂軌是節拍來源的按鈕。只有一條時沒有得選，就不顯示。
+    fn beat_button(&mut self, ui: &Ui, head: Rect, track: u32) {
+        let source = self.document.setup.beat_track;
+        if self.document.music_tracks() < 2 && source.is_none() {
+            return;
+        }
+        let chosen = source == Some(track);
+        let used = self.document.songs.iter().any(|song| song.sound.track == track && self.document.guides(song));
+        let (label, hint, color) = match (chosen, used) {
+            (true, _) => ("改回全部音樂的節拍".to_owned(), "照片現在只跟著這一軌的節拍換", theme::YELLOW),
+            (false, true) => (format!("只用音樂 {} 的節拍", track + 1), "現在是全部音樂的節拍，重疊時聽先開始的那一首", theme::TEXT),
+            (false, false) => (format!("只用音樂 {} 的節拍", track + 1), "照片現在沒有跟著這一軌的節拍換", theme::WEAK.gamma_multiply(0.7)),
+        };
+        if chosen {
+            let bar = Rect::from_min_max(head.min, pos2(head.left() + 3.0, head.bottom()));
+            ui.painter().rect_filled(bar, 1.5, theme::YELLOW);
+            let place = head.left_bottom() + vec2(8.0, -2.0);
+            ui.painter().text(place, Align2::LEFT_BOTTOM, "節拍來源", FontId::proportional(10.0), theme::YELLOW);
+        }
+        let area = Rect::from_center_size(pos2(head.right() - 34.0, head.center().y), vec2(20.0, 20.0));
+        let button = icons::small(ui, area, ("beat-source", track), Icon::Beat, &label, color);
+        if button.on_hover_text(format!("{label}\n{hint}")).clicked() {
+            self.document.set_beat_track(if chosen { None } else { Some(track) });
+        }
+    }
+
     fn heads(&mut self, ui: &mut Ui, _frame: &eframe::Frame) {
         let rows = self.timeline.rows.clone();
         let own_sound = |media: &crate::model::Media| media.video.as_ref().is_some_and(|video| video.sound);
@@ -714,6 +740,7 @@ impl App {
                     if mute_button(ui, corner, &label, muted, &label) {
                         songs.iter_mut().for_each(|song| song.sound.mute = !muted);
                     }
+                    self.beat_button(ui, area, track);
                 }
                 _ => {}
             }

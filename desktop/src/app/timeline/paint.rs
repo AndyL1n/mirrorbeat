@@ -517,7 +517,8 @@ impl App {
                 painter.text(place, Align2::LEFT_BOTTOM, text, FontId::proportional(11.0), theme::WEAK);
             }
         }
-        if sound.leads {
+        // 只畫照片真的會跟的，一眼就看得出節拍來自哪一首。
+        if self.document.setup.guides(sound) {
             self.paint_beats(&painter, area.bottom() - 6.0..=area.bottom() - 1.0, scale, &sound.beats());
         }
         // 淡入與淡出的斜邊。加起來比整段長時會等比縮短，和播放、輸出一樣。

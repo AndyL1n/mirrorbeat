@@ -473,9 +473,8 @@ impl App {
         let sound = song.sound.clone();
         // 換成比較長的一段時，同一軌後面的音樂可能就擋住了。
         let track = self.document.free_music_track(sound.track, (sound.at, sound.end()), Some(id));
-        if let Some(song) = self.document.song_mut(id) {
-            song.sound.track = track;
-        }
+        let source = self.document.setup.beat_track;
+        self.document.place_song(id, Sound { track, ..sound.clone() }, kept.track, source);
         self.pick = Some(Pick::Sound(id));
         self.tab = Tab::Music;
         if self.document.bpm() != bpm {

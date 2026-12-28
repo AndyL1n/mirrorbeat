@@ -9,7 +9,7 @@ use crate::{
     photo::TimeSource,
     planner::Span,
     project::{Footage, Project, Setup, Shot},
-    score::{Rhythm, Score},
+    score::Score,
 };
 use chrono::NaiveDateTime;
 use rayon::prelude::*;
@@ -63,7 +63,7 @@ impl Project {
     }
 
     pub fn score(&self) -> Result<Score, String> {
-        self.setup.arrange(&self.active(), Rhythm::new(&self.sounds).as_ref())
+        self.setup.arrange(&self.active(), self.setup.rhythm(&self.sounds).as_ref())
     }
 
     /// 成品前 total 秒裡的聲音：音樂軌，加上打開原聲的影片。spans 是主畫面的時間。
@@ -107,7 +107,7 @@ impl Project {
         if !missing.is_empty() {
             return Err(format!("這些照片還沒有主體圓：\n{}", missing[..missing.len().min(10)].join("\n")));
         }
-        if self.sounds.iter().any(|sound| sound.seconds() <= 0.0 || (sound.leads && sound.pulse.is_none())) {
+        if self.sounds.iter().any(|sound| sound.seconds() <= 0.0 || (setup.guides(sound) && sound.pulse.is_none())) {
             return Err("專案裡沒有存到拍點，請先開啟專案，等拍點分析完再存檔一次".into());
         }
         let score = self.score()?;
@@ -214,6 +214,27 @@ mod tests {
         silent.setup.step = 1.5;
         let made = job(&silent).unwrap();
         assert!(made.parts.is_empty() && made.spans[1].end == 3.0);
+    }
+
+    #[test]
+    fn the_video_uses_the_beats_of_the_chosen_track() {
+        let mut project = project(3);
+        project.setup.fit = false;
+        let mut second = Sound { track: 1, ..project.sounds[0].clone() };
+        let beats = (0..5).map(|beat| f64::from(beat) * 0.75).collect();
+        second.pulse = Some(Pulse { bpm: 80.0, beats: Arc::new(beats), covers: (0.0, 4.0), version: crate::beats::VERSION });
+        project.sounds.push(second);
+        let ends = |project: &Project| job(project).unwrap().spans.iter().map(|span| span.end).collect::<Vec<_>>();
+        assert_eq!(ends(&project), [1.0, 2.0, 3.0]);
+        project.setup.beat_track = Some(1);
+        assert_eq!(ends(&project), [1.5, 3.0]);
+        let made = job(&project).unwrap();
+        assert_eq!((&made.beats[..3], made.parts.len()), (&[0.0, 0.75, 1.5][..], 2), "只換節拍，兩首都還聽得到");
+        // 用不到的那一軌還沒分析，不必等它。
+        project.sounds[0].pulse = None;
+        assert_eq!(ends(&project), [1.5, 3.0]);
+        project.setup.beat_track = None;
+        assert!(job(&project).is_err());
     }
 
     #[test]
