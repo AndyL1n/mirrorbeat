@@ -62,7 +62,7 @@ MirrorBeat 命令列工具
   --fill-audio            將最後一張延長到音樂結尾
 
 拍點分析
-  --bpm BPM                以指定速度追蹤拍點，用來修正自動估成半速或倍速的歌
+  --bpm BPM                追蹤拍點時參考的速度，用來修正自動估成半速或倍速的歌
 
 輸出專案
   --fast                   換用較快的編碼設定
@@ -263,7 +263,7 @@ fn describe(found: detect::Found) -> String {
 }
 
 fn analyse_wave(ffmpeg: &Path, input: &Path, bpm: Option<f64>) -> Result<Analysis, String> {
-    analyse(&decode(ffmpeg, input, &AtomicBool::new(false))?, bpm)
+    Ok(analyse(&decode(ffmpeg, input, &AtomicBool::new(false))?, bpm)?)
 }
 
 /// 連同素材存成新的專案，回傳有沒有找不到的素材。

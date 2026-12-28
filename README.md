@@ -202,11 +202,12 @@ BPM 旁的音波圖示會跟著拍子跳動，顯示的是播放頭這裡、照�
 
 | 模式 | 說明 | 適合 |
 |---|---|---|
-| **拍點對齊** | 切點落在偵測到的拍點上，每段長度跟著演奏微幅浮動 | 大部分的音樂 |
+| **拍點對齊** | 切點落在偵測到的拍點上，每段長度跟著演奏浮動，歌曲中途變速也會跟著變 | 大部分的音樂 |
 | **固定節奏** | 每張照片與每段影片都等長：`60 ÷ BPM × 每張幾拍`，也可以直接輸入秒數 | 想要整齊的快切，或拍點不明顯時 |
 
 - 切換到「固定節奏」時，已經調整過的長度會取消，自己輸入的秒數會留著，按「照 BPM 改成 … 秒」才會重算。之後仍可單獨調整某一段，按「全部改成等長」就會改回來；比較短的影片只能放到播完。
 - 速度抓成一半或兩倍時，用 **BPM ×2 / ÷2** 修正，或輸入「指定 BPM」，放開滑鼠或按 `Enter` 後就會自動重新分析。
+  指定的 BPM 是參考，只要大致正確就好，歌曲中途變速時仍然會跟著變。
 - 「略過前幾拍」可以避開前奏；「鋪滿整首」把拍點分配給所有照片；「最後一張撐到結尾」讓影片和音樂一起結束，最後一段是影片或自訂秒數時沒有作用。
 - 沒有音樂，或沒有任何一首打開「畫面跟著這首的節拍」時，不能選「拍點對齊」，每張照片停留固定的秒數。
 - 音樂太短、有照片用不到，或音樂比照片長時，會提示可以怎麼調整。
@@ -452,7 +453,7 @@ cargo build --workspace --release --locked
 | [`src/`](src) | 不需要視窗的核心，桌面程式與命令列共用 |
 | ├ [`photo`](src/photo/mod.rs)、[`alignment`](src/alignment.rs)、[`resample`](src/resample.rs) | 讀取照片與色彩、等比對齊與補邊、縮放 |
 | ├ [`detect`](src/detect.rs)、[`vision`](src/vision.rs) | 找出圓形主體 |
-| ├ [`audio`](src/audio.rs)、[`onset`](src/onset.rs)、[`tempo`](src/tempo.rs) | 讀取音樂、起音強度、速度與拍點 |
+| ├ [`audio`](src/audio.rs)、[`beats`](src/beats.rs)、[`onset`](src/onset.rs)、[`tempo`](src/tempo.rs) | 讀取音樂、起音強度、速度與拍點 |
 | ├ [`video`](src/video.rs)、[`mix`](src/mix.rs)、[`peaks`](src/peaks.rs) | 讀取影片、混音、畫波形用的摘要 |
 | ├ [`planner`](src/planner.rs)、[`score`](src/score.rs)、[`timeline`](src/timeline.rs)、[`job`](src/job.rs) | 每張照片的起訖時間、逐格的內容、輸出的規則 |
 | ├ [`fx`](src/fx.rs)、[`overlay`](src/overlay.rs)、[`text`](src/text.rs) | 節拍效果與轉場、標題與日期、文字排版 |

@@ -5,7 +5,6 @@ use crate::{
     mix::{Wave, CHANNELS, RATE},
     onset,
     photo::has_extension,
-    tempo,
 };
 use std::{
     io::{self, Read},
@@ -14,18 +13,13 @@ use std::{
     sync::{atomic::AtomicBool, Arc},
 };
 
+pub use crate::beats::{analyse, Analysis};
+
 /// 可匯入的副檔名，檔案對話框、拖放與專案檔檢查共用。影片只取聲音。
 pub const EXTENSIONS: [&str; 19] = [
     "mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "wma", "mp4", "mov", "webm", "mkv", "mka", "aif", "aiff",
     "m4b", "caf", "ac3", "avi",
 ];
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Analysis {
-    pub bpm: f64,
-    pub duration: f64,
-    pub beats: Vec<f64>,
-}
 
 /// 解成分析用的單聲道波形（取樣率見 [`onset::SAMPLE_RATE`]）。
 pub fn decode(program: &Path, input: &Path, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
@@ -200,23 +194,6 @@ pub fn extract(
     ffmpeg::capture(&mut command, cancel, None)
         .map(|_| ())
         .map_err(|error| if error == crate::CANCELLED { error } else { format!("擷取失敗：{error}") })
-}
-
-/// 找出速度與拍點。bpm 用來修正自動估成半速或倍速的歌。
-pub fn analyse(samples: &[f32], bpm: Option<f64>) -> Result<Analysis, String> {
-    if bpm.is_some_and(|bpm| !(1.0..=1000.0).contains(&bpm)) {
-        return Err("BPM 須介於 1 到 1000".into());
-    }
-    let duration = samples.len() as f64 / f64::from(onset::SAMPLE_RATE);
-    let envelope = onset::envelope(samples)?;
-    let rate = f64::from(onset::SAMPLE_RATE) / onset::HOP as f64;
-    let bpm = match bpm {
-        Some(bpm) => bpm,
-        None => tempo::estimate(&envelope, rate)?,
-    };
-    let frames = tempo::track(&envelope, 60.0 * rate / bpm, 100.0)?;
-    let beats = frames.into_iter().map(|beat| beat as f64 / rate).collect();
-    Ok(Analysis { bpm, duration, beats })
 }
 
 /// 淡入加淡出不能超過影片長度，超過就等比縮短。

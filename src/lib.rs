@@ -1,6 +1,7 @@
 pub mod alignment;
 #[cfg(feature = "desktop")]
 pub mod audio;
+pub mod beats;
 pub mod detect;
 #[cfg(feature = "desktop")]
 pub mod encode;
