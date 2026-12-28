@@ -6,6 +6,7 @@
 //! 更早的把音量 0 當作靜音。
 //! 第 8 版的子畫面記得原本在主畫面上的主體圓與長度；更早的沒有記，放回主畫面時就借用同一個素材的主體圓。
 //! 第 9 版的拍點記得是用哪一版的方法分析的；更早的沒有記，打開後會自動重新分析。
+//! 第 10 版可以指定只用哪一條音樂軌的節拍；更早的沒有記，就是全部的音樂。
 //!
 //! 專案檔可能是別人給的，裡面的路徑和數值都檢查過才使用。存檔時把素材原檔逐位元組複製到
 //! 旁邊的 `<專案名>_assets` 資料夾，原始檔案之後搬走或刪掉，專案仍然開得起來。
@@ -36,11 +37,13 @@ use std::{
 
 pub const EXTENSION: &str = "mbproj";
 const FORMAT: &str = "mirror-beat-edit";
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 /// 一個片段最多停幾拍。介面與讀檔用同一個上限，存下來的才不會在重新開啟時變少。
 pub const MAX_HOLD: u32 = 9999;
 /// 音量最多放大到幾倍，介面與讀檔共用。
 pub const MAX_VOLUME: f64 = 4.0;
+/// 讀檔時軌道的編號最多到多少。
+const MAX_TRACK: u32 = 99;
 /// 正常的專案檔不到 1 MB。
 pub(crate) const MAX_FILE: u64 = 64 << 20;
 
@@ -60,6 +63,8 @@ pub struct Setup {
     pub crf: u32,
     /// 固定節奏（每張等長）；否則切點落在拍點上。
     pub uniform: bool,
+    /// 只跟著第幾條音樂軌的節拍；None 是全部的音樂，依時間先後各段用各自的。
+    pub beat_track: Option<u32>,
     pub beats_per_photo: u32,
     pub offset: u32,
     pub fit: bool,
@@ -87,6 +92,7 @@ impl Default for Setup {
             fps: 30,
             crf: 18,
             uniform: false,
+            beat_track: None,
             beats_per_photo: 2,
             offset: 0,
             fit: true,
@@ -483,6 +489,7 @@ impl Setup {
             fps: whole(&output["fps"], 10, 60).unwrap_or(standard.fps),
             crf: whole(&output["crf"], 0, 51).unwrap_or(standard.crf),
             uniform: plan["mode"].as_f64() == Some(1.0),
+            beat_track: whole(&plan["beat_track"], 0, MAX_TRACK),
             beats_per_photo: whole(&plan["beats_per_image"], 1, 32).unwrap_or(standard.beats_per_photo),
             offset: whole(&plan["offset"], 0, 512).unwrap_or(standard.offset),
             fit: flag(&plan["fit"], standard.fit),
@@ -551,6 +558,7 @@ impl Setup {
     fn plan(&self) -> Value {
         json!({
             "mode": u8::from(self.uniform),
+            "beat_track": self.beat_track,
             "beats_per_image": self.beats_per_photo,
             "offset": self.offset,
             "step": self.step,
@@ -677,7 +685,7 @@ impl Layer {
             name: named(&value["name"], &path),
             footage: video::is_video(&path).then(|| Footage::read(&value["video"])),
             path,
-            track: whole(&value["track"], 0, 99).unwrap_or(0),
+            track: whole(&value["track"], 0, MAX_TRACK).unwrap_or(0),
             at: second(&value["at"]).unwrap_or(0.0),
             length,
             x: place("x"),
@@ -711,7 +719,7 @@ impl Sound {
         Self {
             length: second(&value["length"]).filter(|&length| length > 0.0),
             at: second(&value["at"]).unwrap_or(0.0),
-            track: whole(&value["track"], 0, 99).unwrap_or(0),
+            track: whole(&value["track"], 0, MAX_TRACK).unwrap_or(0),
             volume: volume(&value["volume"], 1.0),
             mute: flag(&value["mute"], false),
             // 第 5 版沒有開關，有秒數就是有淡化。
@@ -892,8 +900,11 @@ fn open(path: &Path, own: bool) -> Result<Opened, String> {
             None => missing.push(described(clip)),
         }
     }
+    let mut setup = Setup::read(&data["output"], &data["plan"]);
+    // 指定的那一軌沒有音樂（例如檔案不見了），就用其他的，不能讓照片突然都不對拍。
+    setup.beat_track = setup.beat_track.filter(|&track| sounds.iter().any(|sound| sound.track == track));
     let project = Project {
-        setup: Setup::read(&data["output"], &data["plan"]),
+        setup,
         shots,
         layers,
         sounds,
@@ -1450,6 +1461,29 @@ mod tests {
         assert_eq!((sound.range, sound.length, sound.pulse), ((0.0, 0.0), None, None));
         audio["path"] = json!("不見了.wav");
         assert_eq!(open(audio, Value::Null).missing, ["不見了.wav"]);
+    }
+
+    #[test]
+    fn the_track_of_the_beats_is_stored() {
+        let folder = Folder::new("beat_track");
+        let [first, second] = ["一.mp3", "二.mp3"].map(|name| folder.file(name, name));
+        let path = folder.0.join("x.mbproj");
+        let open = |version: u32, plan: Value| {
+            let music = [(&first, 0), (&second, 1)].map(|(song, track)| json!({ "path": song, "sel": [0.0, 9.0], "track": track }));
+            fs::write(&path, json!({ "format": FORMAT, "version": version, "plan": plan, "music": music }).to_string()).unwrap();
+            load(&path).unwrap().project
+        };
+        assert_eq!(open(9, json!({})).setup.beat_track, None, "舊專案用全部的音樂");
+        for (wrong, expected) in [(json!("x"), None), (json!(7), None), (Value::Null, None), (json!(1), Some(1))] {
+            assert_eq!(open(VERSION, json!({ "beat_track": wrong })).setup.beat_track, expected, "{wrong}");
+        }
+        let project = open(VERSION, json!({ "beat_track": 1 }));
+        Session::default().save(&project, &path).unwrap();
+        assert_eq!(load(&path).unwrap().project.setup.beat_track, Some(1));
+        // 那一軌的檔案不見了，就改用其他的音樂。
+        open(VERSION, json!({ "beat_track": 1 }));
+        fs::remove_file(&second).unwrap();
+        assert_eq!(load(&path).unwrap().project.setup.beat_track, None);
     }
 
     #[test]

@@ -64,6 +64,7 @@ def compare(path):
     assert close(want["output"], got["output"]), (want["output"], got["output"])
     effects = want["plan"]["fx"]
     effects["trans_on"] = effects["on"] and effects["trans"] != "none"                  # 轉場現在有自己的開關
+    want["plan"]["beat_track"] = None                                                   # 前一版只有一首音樂，沒有得選
     assert close(want["plan"], got["plan"]), (want["plan"], got["plan"])
     assert missing == got["missing"], (missing, got["missing"])
     assert len(want["photos"]) == len(got["photos"])
@@ -193,7 +194,7 @@ for _ in range(300):
     compare(write(broken))
 print("舊版本與 300 份異常內容，兩邊檢查後的結果相同")
 
-for text in ("[]", "{}", "", "null", '{"format":"mirror-beat-edit","version":10}', "[" * 100000, '{"format":"other"}',
+for text in ("[]", "{}", "", "null", '{"format":"mirror-beat-edit","version":11}', "[" * 100000, '{"format":"other"}',
              '{"format":"mirror-beat-edit"', "\ufeff" + json.dumps(document)):
     target.write_text(text, encoding="utf-8")
     result = run("project-info", target)

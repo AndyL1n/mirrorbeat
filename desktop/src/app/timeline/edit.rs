@@ -181,7 +181,7 @@ impl App {
     /// 同上，但不含播放頭；拉動播放頭時也用它。
     pub(super) fn cuts(&self, moving: Option<Clip>, plan: &Plan, beats: bool) -> Vec<f64> {
         let mut targets = vec![0.0];
-        let leads = matches!(moving, Some(Clip::Sound(id)) if self.document.song(id).is_some_and(|song| song.sound.leads));
+        let leads = matches!(moving, Some(Clip::Sound(id)) if self.document.song(id).is_some_and(|song| self.document.guides(song)));
         if !leads {
             // 照片跟著它換的音樂一搬動，切點和拍點就跟著動，不能拿來對齊。
             targets.extend(plan.score.spans.iter().map(|span| span.end));
@@ -399,7 +399,8 @@ impl App {
                     _ => sound.track,
                 };
                 sound.track = self.document.free_music_track(wanted, times, Some(id));
-                self.document.song_mut(id)?.sound = sound;
+                let from = gesture.before.song(id)?.sound.track;
+                self.document.place_song(id, sound, from, gesture.before.setup.beat_track);
             }
             Clip::Layer(id) => {
                 let mut layer = gesture.before.cover(id)?.layer.clone();

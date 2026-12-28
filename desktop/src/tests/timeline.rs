@@ -3,6 +3,7 @@
 use super::{drag, import, photo, press, settle, shot, title, tune, wait, window, Folder, Window};
 use crate::{
     app::{App, Pick},
+    model::Song,
     player::advance,
 };
 use eframe::egui::{vec2, Event, Key, Modifiers, Pos2, Role};
@@ -479,4 +480,67 @@ fn the_playhead_follows_clicks_and_keys() {
     advance(3.0);
     settle(&mut window);
     assert!(!window.state().is_playing() && window.state().position() == 0.0);
+}
+
+#[test]
+fn the_beats_can_come_from_one_track() {
+    let folder = Folder::new("beat_source");
+    let mut window = window(&folder);
+    fill(&mut window, &folder);
+    assert!(window.query_by_label("只用音樂 1 的節拍").is_none(), "只有一軌時沒有得選");
+    // 從頭到尾重疊的第二首，80 BPM，兩拍是 1.5 秒。
+    let mut second = sounds(&window).remove(0);
+    let beats = (0..=10).map(|beat| f64::from(beat) * 0.75).collect::<Vec<_>>();
+    second.pulse = Some(Pulse { bpm: 80.0, beats: beats.into(), covers: (0.0, 8.0), version: mirrorbeat::beats::VERSION });
+    second.track = 1;
+    window.state_mut().document_mut().songs.push(Song::new(second, None));
+    settle(&mut window);
+    let source = |window: &Window| window.state().document().setup.beat_track;
+    let bpm = |window: &Window| window.state().document().song_at(2.0).and_then(|song| song.sound.pulse.clone()).unwrap().bpm;
+    assert_eq!((source(&window), ends(&window), bpm(&window)), (None, vec![1.0, 2.0, 3.0, 4.0], 120.0), "預設聽先開始的");
+    shot(&mut window, "timeline-9-all-beats");
+
+    // 按一下就換過去；尺規、預覽與輸出都用同一份時間表。
+    window.get_by_label("只用音樂 2 的節拍").click();
+    settle(&mut window);
+    assert_eq!((source(&window), ends(&window), bpm(&window)), (Some(1), vec![1.5, 3.0, 4.5, 6.0], 80.0));
+    let document = window.state().document();
+    let job = document.job(true).unwrap();
+    assert_eq!((&job.spans, &job.beats), (&document.plan().score.spans, &document.plan().score.beats));
+    assert_eq!((job.beats[1], job.parts.len()), (0.75, 2), "兩首都還聽得到");
+    shot(&mut window, "timeline-10-one-track");
+    press(&mut window, Key::Z);
+    assert_eq!((source(&window), ends(&window)), (None, vec![1.0, 2.0, 3.0, 4.0]));
+    press(&mut window, Key::Y);
+    assert_eq!((source(&window), ends(&window)), (Some(1), vec![1.5, 3.0, 4.5, 6.0]));
+
+    // 屬性面板是同一個設定。
+    window.set_size(vec2(1440.0, 1500.0));
+    window.get_by_role_and_label(Role::Tab, "音樂").click();
+    settle(&mut window);
+    window.get_by_role_and_label(Role::ComboBox, "節拍來源").click();
+    settle(&mut window);
+    shot(&mut window, "timeline-11-choices");
+    window.get_by_role_and_label(Role::Button, "全部音樂（依時間先後）").click();
+    settle(&mut window);
+    assert_eq!(source(&window), None);
+    window.get_by_label("只用音樂 2 的節拍").click();
+    settle(&mut window);
+
+    // 編號跟著軌道走：拖到新的一軌還是同一首，刪掉上面那一軌會往前遞補。
+    let ids: Vec<u64> = window.state().document().songs.iter().map(|song| song.id).collect();
+    let place = window.state().spot("音樂", 7.0);
+    drag(&mut window, place, place);
+    assert_eq!(window.state().picked(), Some(Pick::Sound(ids[0])));
+    window.key_press(Key::Delete);
+    settle(&mut window);
+    assert_eq!((source(&window), sounds(&window).len(), ends(&window)), (Some(0), 1, vec![1.5, 3.0, 4.5, 6.0]));
+    press(&mut window, Key::Z);
+    assert_eq!((source(&window), sounds(&window).len()), (Some(1), 2));
+
+    // 刪掉來源那一首，就回到其他的音樂。
+    window.state_mut().document_mut().songs.retain(|song| song.id != ids[1]);
+    window.state_mut().document_mut().close_gaps();
+    settle(&mut window);
+    assert_eq!((source(&window), ends(&window)), (None, vec![1.0, 2.0, 3.0, 4.0]));
 }

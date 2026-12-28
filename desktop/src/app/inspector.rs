@@ -527,6 +527,10 @@ impl App {
             if !sound.leads {
                 return;
             }
+            let source = self.document.setup.beat_track.filter(|&track| track != sound.track);
+            if let Some(track) = source {
+                ui.weak(format!("現在只用「音樂 {}」的節拍，這一首暫時不影響畫面。", track + 1));
+            }
             let bpm = sound.pulse.as_ref().map(|pulse| pulse.bpm);
             ui.horizontal_wrapped(|ui| {
                 match (&sound.pulse, bpm) {
@@ -565,10 +569,15 @@ impl App {
             });
         });
         if sound.at != song.sound.at {
-            let wanted = self.history.settled().song(id).map_or(sound.track, |song| song.sound.track);
-            sound.track = self.document.free_music_track(wanted, (sound.at, sound.end()), Some(id));
-        }
-        if let Some(current) = self.document.song_mut(id).filter(|current| current.sound != sound) {
+            // 拖曳數字的途中一直從原本的那一軌算起，拖回來才會回到原位，節拍來源也一樣。
+            let before = self.history.settled();
+            let (from, source) = match before.song(id) {
+                Some(song) => (song.sound.track, before.setup.beat_track),
+                None => (sound.track, self.document.setup.beat_track),
+            };
+            sound.track = self.document.free_music_track(from, (sound.at, sound.end()), Some(id));
+            self.document.place_song(id, sound, from, source);
+        } else if let Some(current) = self.document.song_mut(id).filter(|current| current.sound != sound) {
             current.sound = sound;
         }
     }
@@ -577,9 +586,10 @@ impl App {
     fn rhythm_section(&mut self, ui: &mut Ui) {
         let plan = self.plan();
         // 還在分析的先當作有拍點，選項才不會閃一下。
-        let pending = |song: &Song| song.sound.leads && self.studio.is_analysing(&song.sound.path);
+        let pending = |song: &Song| self.document.guides(song) && self.studio.is_analysing(&song.sound.path);
         let follows = plan.score.follows || self.document.songs.iter().any(pending);
         section(ui, "節奏", |ui| {
+            self.beat_source_row(ui);
             let setup = &mut self.document.setup;
             let mut fixed = false;
             ui.horizontal_wrapped(|ui| {
@@ -630,6 +640,39 @@ impl App {
                 }
             }
         });
+    }
+
+    /// 照片跟著哪一條音樂軌。只有一條時沒有得選，就不佔位置。
+    fn beat_source_row(&mut self, ui: &mut Ui) {
+        const ALL: &str = "全部音樂（依時間先後）";
+        let (tracks, current) = (self.document.music_tracks(), self.document.setup.beat_track);
+        if tracks < 2 && current.is_none() {
+            return;
+        }
+        let name = |track: u32| {
+            let songs = self.document.songs.iter().filter(|song| song.sound.track == track);
+            let first = songs.min_by(|first, second| first.sound.at.total_cmp(&second.sound.at));
+            format!("音樂 {}　{}", track + 1, first.map_or("", |song| &song.sound.title))
+        };
+        let names: Vec<String> = (0..tracks).map(name).collect();
+        let mut chosen = current;
+        ui.horizontal_wrapped(|ui| {
+            let title = title(ui, "節拍來源", 190.0);
+            let text = current.and_then(|track| names.get(track as usize)).map_or(ALL, String::as_str);
+            let menu = egui::ComboBox::from_id_salt("beat-source").selected_text(text).width(190.0).truncate();
+            let menu = menu.show_ui(ui, |ui| {
+                ui.selectable_value(&mut chosen, None, ALL);
+                for (track, name) in (0..).zip(&names) {
+                    ui.selectable_value(&mut chosen, Some(track), name);
+                }
+            });
+            menu.response.labelled_by(title).on_hover_text(
+                "照片跟著哪一條音樂軌的拍點換，聽到的聲音不變。\n「全部音樂」是每一段用當時那首的拍點，重疊時聽先開始的那一首",
+            );
+        });
+        if chosen != current {
+            self.document.set_beat_track(chosen);
+        }
     }
 
     /// 「拍點對齊」的參數。

@@ -128,7 +128,7 @@ impl Found<'_> {
         let renewed = document.songs.iter().any(|song| song.sound.path == self.path && outdated(song));
         let kept = !asked && renewed && document.setup.uniform;
         // 自己輸入過每張秒數的，不能因為拍點更準了就被改掉。
-        let synced = document.beat_step().is_none_or(|step| (step - document.setup.step).abs() < 0.0005);
+        let synced = document.is_synced();
         let before = document.bpm();
         for song in document.songs.iter_mut().filter(|song| song.sound.path == self.path) {
             let sound = &mut song.sound;

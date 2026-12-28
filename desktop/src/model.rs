@@ -7,7 +7,7 @@ use mirrorbeat::{
     overlay::Title,
     planner::Span,
     project::{Layer, Project, Pulse, Setup, Shot, Sound, MAX_HOLD},
-    score::{Rhythm, Score},
+    score::Score,
     video::Info,
 };
 use std::{
@@ -233,7 +233,7 @@ impl Document {
     pub fn plan(&self) -> Plan {
         let order: Vec<usize> = (0..self.items.len()).filter(|&index| !self.items[index].shot.skip).collect();
         let shots: Vec<&Shot> = order.iter().map(|&index| &self.items[index].shot).collect();
-        let rhythm = Rhythm::new(self.songs.iter().map(|song| &song.sound));
+        let rhythm = self.setup.rhythm(self.songs.iter().map(|song| &song.sound));
         match self.setup.arrange(&shots, rhythm.as_ref()) {
             Ok(score) => Plan { score, error: None, order },
             Err(error) => Plan { score: self.setup.unplaced(&shots, rhythm.as_ref()), error: Some(error), order },
@@ -242,7 +242,7 @@ impl Document {
 
     /// 輸出工作。規則和命令列共用，見 [`mirrorbeat::job`]。
     pub fn job(&self, fast: bool) -> Result<Job, String> {
-        if self.songs.iter().any(|song| song.sound.leads && !song.sound.pulse.as_ref().is_some_and(Pulse::is_current)) {
+        if self.songs.iter().any(|song| self.guides(song) && !song.sound.pulse.as_ref().is_some_and(Pulse::is_current)) {
             return Err("音樂的拍點還在分析，等時間軸上的「分析拍點中…」消失之後再輸出一次".into());
         }
         let taken: HashMap<&PathBuf, Taken> =
@@ -250,16 +250,42 @@ impl Document {
         self.to_project().job(fast, &|shot| taken.get(&shot.path).copied())
     }
 
+    /// 照片是不是跟著這一段音樂換。
+    pub fn guides(&self, song: &Song) -> bool {
+        self.setup.guides(&song.sound)
+    }
+
+    /// 一共有幾條音樂軌。
+    pub fn music_tracks(&self) -> u32 {
+        self.songs.iter().map(|song| song.sound.track + 1).max().unwrap_or(0)
+    }
+
+    /// 照片改成只跟著第 track 條音樂軌的節拍；None 是全部的音樂。
+    pub fn set_beat_track(&mut self, track: Option<u32>) {
+        let before = self.bpm();
+        let synced = self.is_synced();
+        self.setup.beat_track = track;
+        if let Some(track) = track {
+            // 那一軌的音樂全都關著的話，選了也沒有拍點可以跟。
+            if !self.songs.iter().any(|song| self.guides(song)) {
+                self.songs.iter_mut().filter(|song| song.sound.track == track).for_each(|song| song.sound.leads = true);
+            }
+        }
+        if synced && self.bpm() != before {
+            self.sync_step();
+        }
+    }
+
     /// 主要的音樂：最早開始、照片跟著它換的那一首；都沒有的話就是最早的一段。
     pub fn main_song(&self) -> Option<&Song> {
         self.songs.iter().min_by(|first, second| {
-            (!first.sound.leads).cmp(&!second.sound.leads).then(first.sound.at.total_cmp(&second.sound.at))
+            (!self.guides(first)).cmp(&!self.guides(second)).then(first.sound.at.total_cmp(&second.sound.at))
         })
     }
 
     /// time 這時候照片跟著哪一首：先開始的那首還沒放完就聽它的，空檔則沿用前一首。
     pub fn song_at(&self, time: f64) -> Option<&Song> {
-        let started = || self.songs.iter().filter(|song| song.sound.leads && song.sound.at <= time + 1e-6);
+        let started = || self.songs.iter().filter(|song| self.guides(song) && song.sound.at <= time + 1e-6);
         let playing = started().filter(|song| time < song.sound.end());
         let playing = playing.min_by(|first, second| first.sound.at.total_cmp(&second.sound.at));
         let before = || started().max_by(|first, second| first.sound.end().total_cmp(&second.sound.end()));
@@ -301,6 +327,11 @@ impl Document {
     /// 由 BPM 與每張幾拍推出的每張秒數；沒有分析過的音樂就算不出來。
     pub fn beat_step(&self) -> Option<f64> {
         self.bpm().map(|bpm| self.step_for(bpm))
+    }
+
+    /// 每張的秒數還是照 BPM 算出來的，沒有自己輸入過；還不知道 BPM 也算。
+    pub fn is_synced(&self) -> bool {
+        self.beat_step().is_none_or(|step| (step - self.setup.step).abs() < 0.0005)
     }
 
     /// 每張的秒數改成照 BPM 算。
@@ -379,9 +410,21 @@ impl Document {
         free(covers.map(|cover| (cover.layer.track, cover.layer.at, cover.end())), wanted, start, end)
     }
 
+    /// 換上搬動之後的一段音樂。source 是搬動之前的節拍來源；那一軌只有這一段的話，換了軌道也還是跟著它。
+    pub fn place_song(&mut self, id: u64, sound: Sound, from: u32, source: Option<u32>) {
+        let alone = !self.songs.iter().any(|song| song.id != id && song.sound.track == from);
+        self.setup.beat_track = if source == Some(from) && alone { Some(sound.track) } else { source };
+        if let Some(song) = self.song_mut(id) {
+            song.sound = sound;
+        }
+    }
+
     /// 拿掉中間空著的軌道。
     pub fn close_gaps(&mut self) {
         let used: HashSet<u32> = self.songs.iter().map(|song| song.sound.track).collect();
+        // 節拍來源跟著換編號；那一軌的音樂都刪掉了，就回到全部的音樂。
+        let source = self.setup.beat_track.filter(|track| used.contains(track));
+        self.setup.beat_track = source.map(|source| (0..source).filter(|track| used.contains(track)).count() as u32);
         for song in &mut self.songs {
             song.sound.track = (0..song.sound.track).filter(|track| used.contains(track)).count() as u32;
         }
@@ -606,8 +649,11 @@ fn describe(before: &Document, after: &Document) -> &'static str {
     if let Some(name) = counted(old.texts.titles.len(), new.texts.titles.len(), ["加入標題", "移除標題"]) {
         return name;
     }
+    let tracks = |document: &Document| document.songs.iter().map(|song| song.sound.track).collect::<Vec<_>>();
     if before.covers != after.covers {
         "調整子畫面"
+    } else if old.beat_track != new.beat_track && tracks(before) == tracks(after) {
+        "節拍來源"
     } else if before.songs != after.songs {
         "音樂"
     } else if old.target != new.target {
@@ -622,5 +668,53 @@ fn describe(before: &Document, after: &Document) -> &'static str {
         "輸出設定"
     } else {
         "剪輯設定"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(track: u32, at: f64, bpm: f64) -> Song {
+        let beats: Vec<f64> = (0..20).map(|beat| f64::from(beat) * 60.0 / bpm).collect();
+        let pulse = Pulse { bpm, beats: beats.into(), covers: (0.0, 5.0), version: mirrorbeat::beats::VERSION };
+        let sound = Sound::new(format!("{bpm}"), "song.wav".into(), (0.0, 5.0));
+        Song::new(Sound { track, at, pulse: Some(pulse), ..sound }, None)
+    }
+
+    #[test]
+    fn the_source_of_the_beats_follows_its_only_song() {
+        let mut document = Document { songs: vec![song(0, 0.0, 120.0), song(1, 0.0, 80.0)], ..Document::default() };
+        document.set_beat_track(Some(1));
+        let id = document.songs[1].id;
+        let moved = |track| Sound { track, ..song(0, 0.0, 80.0).sound };
+        // 拖到第 3 軌又拖回來，每一步都從一開始的樣子算起。
+        for (track, expected) in [(2, 2), (0, 0), (1, 1), (2, 2)] {
+            document.place_song(id, moved(track), 1, Some(1));
+            assert_eq!(document.setup.beat_track, Some(expected));
+        }
+        document.close_gaps();
+        assert_eq!((document.setup.beat_track, document.songs[1].sound.track), (Some(1), 1));
+        // 那一軌還有別首就留在原地。
+        document.songs.push(song(1, 6.0, 80.0));
+        document.place_song(id, moved(2), 1, Some(1));
+        assert_eq!(document.setup.beat_track, Some(1));
+        document.setup.beat_track = None;
+        document.place_song(id, moved(0), 2, None);
+        assert_eq!(document.setup.beat_track, None);
+    }
+
+    #[test]
+    fn choosing_a_track_makes_its_beats_usable() {
+        let mut document = Document { songs: vec![song(0, 0.0, 120.0), song(1, 0.0, 80.0)], ..Document::default() };
+        document.sync_step();
+        document.songs[1].sound.leads = false;
+        document.set_beat_track(Some(1));
+        assert!(document.songs[1].sound.leads, "關著的話選了也沒有拍點");
+        assert_eq!((document.bpm(), document.setup.step), (Some(80.0), 1.5), "每張的秒數照新的速度");
+        // 自己輸入過的秒數要留著。
+        document.setup.step = 0.7;
+        document.set_beat_track(None);
+        assert_eq!((document.bpm(), document.setup.step), (Some(120.0), 0.7));
     }
 }
