@@ -587,7 +587,7 @@ impl App {
                 let hint = "要有音樂，而且打開了「畫面跟著這首的節拍」";
                 ui.add_enabled_ui(follows, align).inner.on_disabled_hover_text(hint);
                 let button = ui.selectable_value(&mut setup.uniform, true, "固定節奏（每張等長）");
-                fixed = button.on_hover_text("照片和影片都放一樣久，已經調整過的長度會取消。").changed();
+                fixed = button.on_hover_text("照片和影片都放一樣久，已經調整過的長度會取消。\n歌曲速度變化大時，建議用「拍點對齊」").changed();
             });
             if fixed {
                 self.document.even_out();

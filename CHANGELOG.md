@@ -36,6 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Transitions have their own switch and no longer need 「節拍動態效果」. This raises the project format to
   version 7: older projects open with their transitions as they were, but earlier versions of MirrorBeat cannot open projects
   saved by this one.
+- The hint of 「固定節奏」 recommends 「拍點對齊」 for songs that change their tempo a lot.
 - 「固定節奏」 keeps the seconds that were typed for each photo. A button recalculates them from the BPM.
 - The switches for fast output and GPU encoding moved to the settings, because they belong to the computer. 「畫面」 shows their state
   and links to them.
@@ -190,6 +191,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 時間軸上的每段音樂都有自己的淡入淡出開關，關閉時秒數會留著。專案格式因此升到第 6 版：舊專案照常開啟，
   但這一版存的專案不能用 MirrorBeat 2.0 開啟。
 - 轉場有自己的開關，不必再打開「節拍動態效果」。專案格式因此升到第 7 版：舊專案打開後，轉場和原本一樣；更早的 MirrorBeat 打不開這個版本存的專案。
+- 「固定節奏」的說明會建議速度變化大的歌改用「拍點對齊」。
 - 切換到「固定節奏」時，自己輸入的每張秒數會留著，另外有按鈕可以照 BPM 重算。
 - 「快速輸出」與「使用顯示卡編碼」移到「設定」，因為它們屬於這台電腦，不屬於專案。「畫面」分頁會顯示目前的狀態並附上連結。
 - 暫停、逐格和放開播放頭之後，預覽也會顯示那一刻的效果與轉場。前一段影片的最後一格還沒準備好時不加轉場，並在預覽上註明。
