@@ -75,16 +75,31 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
       - name: Attest where the packages were built
+        id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.zip
             dist/MirrorBeatCore.swift
+      - name: Verify the provenance bundle before publishing
+        env:
+          BUNDLE_PATH: ${{ steps.provenance.outputs.bundle-path }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          bundle="dist/MirrorBeat-$VERSION-provenance.json"
+          cp -- "$BUNDLE_PATH" "$bundle"
+          for artifact in dist/*.zip dist/MirrorBeatCore.swift; do
+            gh attestation verify "$artifact" --bundle "$bundle" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          done
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           awk -v v="$VERSION" '/^## \[/{p=index($0,"## [" v "]")==1; next} p' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 dist/MirrorBeatCore.swift --verify-tag \
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 dist/MirrorBeatCore.swift \
+            "dist/MirrorBeat-$VERSION-provenance.json" --verify-tag \
             --title "MirrorBeat $VERSION" --notes-file notes.md

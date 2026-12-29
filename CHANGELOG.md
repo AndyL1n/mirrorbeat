@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Add the opt-in `ffi` feature with a panic-safe C ABI (`src/ffi.rs`, `ffi/include/mirrorbeat_core.h`) and a Swift wrapper (`ffi/swift/MirrorBeatCore.swift`) for native mobile apps.
 - Split raw pixel buffer circle detection (`detect_bgr`, `detect_rgba`, `whole_bgr`, `candidates_bgr`, `near_bgr`) out of `desktop`-only `photo::Photo` wrappers in `src/detect.rs`, and expose `mb_detect_circle` / `mb_free_detect_result` in the C ABI and `MirrorBeatEngine.detectCircle` in the Swift wrapper.
 - Releases also contain this core for iOS: `MirrorBeatCore-<version>.xcframework.zip` and `MirrorBeatCore.swift`, built by GitHub Actions on macOS, each with its SHA-256.
+- The Release includes a signed build provenance bundle for the Windows archive, the iOS archive, and the Swift wrapper.
 - With two or more music tracks, one of them can be chosen as the source of the beats: with the metronome next to the name of the
   track, or under 「節拍來源」 on the music tab. The timeline marks that track, and the preview and the exported video use the same
   beats. The default is still every song in order of time, with the one that started first where they overlap. This raises the
@@ -181,6 +182,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - 新增選用的 `ffi` feature，提供會攔截 panic 的 C ABI（`src/ffi.rs`、`ffi/include/mirrorbeat_core.h`）與 Swift 封裝（`ffi/swift/MirrorBeatCore.swift`），供原生行動端 App 呼叫純演算法核心。
 - 在 `src/detect.rs` 拆分出不依賴 `desktop` feature 與 `photo::Photo` 的原始像素圓形偵測函式（`detect_bgr`、`detect_rgba`、`whole_bgr`、`candidates_bgr`、`near_bgr`），並於 C ABI（`mb_detect_circle`、`mb_free_detect_result`）與 Swift 封裝（`MirrorBeatEngine.detectCircle`）補上自動偵測進入點。
 - 發行頁面會一併提供 iOS 用的核心：`MirrorBeatCore-<版本>.xcframework.zip` 與 `MirrorBeatCore.swift`，由 GitHub Actions 在 macOS 上建置，各附 SHA-256。
+- 發行頁面附上簽署的建置來源證明，涵蓋 Windows 與 iOS 的壓縮檔及 Swift 封裝。
 - 有兩條以上的音樂軌時，可以指定用哪一軌的節拍來排照片：按軌道名稱旁的節拍器，或在「音樂」分頁選「節拍來源」。時間軸會標出是哪一軌，
   預覽與輸出用的是同一份拍點。預設仍然是全部的音樂依時間先後，重疊時聽先開始的那一首。專案格式因此升到第 10 版：
   舊專案打開後結果不變，但先前的 MirrorBeat 不能開啟這一版存的專案。

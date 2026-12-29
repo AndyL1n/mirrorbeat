@@ -169,6 +169,7 @@ gh workflow run tests.yml --ref <分支>
    - `MirrorBeat-<版本>-windows-x64.zip` 與它的 `.sha256`
    - `MirrorBeatCore-<版本>.xcframework.zip` 與它的 `.sha256`
    - `MirrorBeatCore.swift` 與它的 `.sha256`
+   - `MirrorBeat-<版本>-provenance.json`，三個發行檔案共用的[建置來源證明](#驗證來源證明)
 
 推送標籤後會重新跑一次同樣的步驟，全部通過才產生來源證明，並用剛剛測試過的那些檔案建立 GitHub Release。
 Windows 版與行動端核心共用同一個 `v<版本>` 標籤，其中一邊沒有通過，兩邊都不會發行。
@@ -179,6 +180,17 @@ Windows 版與行動端核心共用同一個 `v<版本>` 標籤，其中一邊�
 | 修正錯誤 | 最後一碼加一 | 2.0.0 → 2.0.1 |
 | 新增功能 | 中間一碼加一 | 2.0.1 → 2.1.0 |
 | 大改版，或和舊版不相容 | 第一碼加一 | 2.1.0 → 3.0.0 |
+
+### 驗證來源證明
+
+從同一個發行頁面下載檔案和來源證明後，可以用 [GitHub CLI](https://cli.github.com/) 驗證簽章、檔案內容和建置流程。
+下列指令以 2.1.0 為例，將檔名換成 `MirrorBeatCore-2.1.0.xcframework.zip` 或 `MirrorBeatCore.swift` 可驗證另外兩個檔案。
+
+```powershell
+gh attestation verify MirrorBeat-2.1.0-windows-x64.zip --bundle MirrorBeat-2.1.0-provenance.json `
+  --repo AndyL1n/mirrorbeat --signer-workflow AndyL1n/mirrorbeat/.github/workflows/release.yml `
+  --source-ref refs/tags/v2.1.0
+```
 
 ## 程式碼簽章
 

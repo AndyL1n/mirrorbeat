@@ -418,6 +418,8 @@ Get-FileHash MirrorBeat-<版本>-windows-x64.zip          # 與 .sha256 檔的�
 gh attestation verify MirrorBeat-<版本>-windows-x64.zip --repo AndyL1n/mirrorbeat
 ```
 
+也可以用發行頁面附上的檔案[驗證建置來源證明](docs/building.md#驗證來源證明)。
+
 有些防毒軟體會保護文件或特定的資料夾，不讓還不認識的程式寫入。輸出影片等了很久才失敗時，先看防毒軟體的通知，
 確認是它擋下剛安裝的 FFmpeg 或 MirrorBeat，再從它的設定允許，或把影片存到別的資料夾。
 
