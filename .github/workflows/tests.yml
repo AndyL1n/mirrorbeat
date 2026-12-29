@@ -27,8 +27,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install stable --profile minimal --component clippy
       - run: cargo +stable build --workspace --release --locked
+      - run: cargo +stable clippy --workspace --all-targets --locked
       # Without FFmpeg the Rust tests skip everything that writes or reads a video, so it comes before them.
       # Our own command installs it, which also checks the pinned address and checksum in every run.
       - name: Install FFmpeg the way the program does
