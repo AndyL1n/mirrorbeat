@@ -43,7 +43,6 @@ jobs:
     uses: ./.github/workflows/ios-core.yml
     with:
       version: ${{ needs.version.outputs.version }}
-      intel-host: true
 
   # Skipped when anything above failed. It builds nothing: it publishes the packages that were just tested.
   publish:

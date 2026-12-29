@@ -19,6 +19,11 @@ on:
       - "ffi/**"
       - .github/workflows/ios-core.yml
   workflow_dispatch:
+    inputs:
+      apple-silicon:
+        description: Run the native core test and build on Apple Silicon.
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       version:
@@ -26,24 +31,20 @@ on:
         type: string
         required: false
         default: ""
-      intel-host:
-        description: Use the standard Intel host for the release build.
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
-# In a called workflow, github.workflow is the name of the caller. Without the prefix, this one and
-# tests.yml would share a group during a release and cancel each other.
+# `github.workflow` 會沿用呼叫者的名稱，用前綴區分 Release 的兩個工作流程。
+# 手動檢查也要用獨立群組，才能避免取消同一個分支的自動檢查。
 concurrency:
-  group: ios-core-${{ github.workflow }}-${{ github.ref }}
+  group: ios-core-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
   xcframework:
     name: XCFramework
-    runs-on: ${{ inputs.intel-host && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ inputs.apple-silicon && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
