@@ -155,8 +155,9 @@ gh workflow run tests.yml --ref <分支>
 3. **準備版本。** 同樣經過 pull request，也可以和修正放在一起：
    - 更新 [`Cargo.toml`](../Cargo.toml) 的版本，執行 `cargo update --workspace` 讓 `Cargo.lock` 跟著更新。
    - 把 [`CHANGELOG.md`](../CHANGELOG.md) 的 `Unreleased` 內容移到新版本底下，寫上日期。那段文字會成為發行說明。
-4. **演練。** 功能變動較大時，在 Actions 頁面手動執行一次 [Release](../.github/workflows/release.yml)。它會做完發行前的所有檢查，但不會發行。
-   下載產物，在乾淨的 Windows 11 上[驗收](#在乾淨的-windows-11-驗收)。
+4. **演練。** 功能變動較大時，在 Actions 頁面手動執行一次 [Release](../.github/workflows/release.yml)。流程會比對
+   `Cargo.toml` 與更新紀錄的版本，執行 Windows 和行動端核心的測試與打包，並自檢 Windows 套件。
+   下載產物，核對兩個壓縮檔和 Swift 封裝的 SHA-256，再到乾淨的 Windows 11 上[驗收](#在乾淨的-windows-11-驗收)。
 5. **發行。** 維護者同意後，在 `main` 上建立並推送標籤：
 
    ```powershell
@@ -171,7 +172,8 @@ gh workflow run tests.yml --ref <分支>
    - `MirrorBeatCore.swift` 與它的 `.sha256`
    - `MirrorBeat-<版本>-provenance.json`，三個發行檔案共用的[建置來源證明](#驗證來源證明)
 
-推送標籤後會重新跑一次同樣的步驟，全部通過才產生來源證明，並用剛剛測試過的那些檔案建立 GitHub Release。
+正式標籤會重跑演練的步驟，並比對標籤版本。通過後，發行工作再次核對兩個壓縮檔與 Swift 封裝的 SHA-256，
+為三個檔案產生並驗證來源證明，最後用這些檔案建立 GitHub Release。這個發行工作只在推送正式標籤時執行。
 Windows 版與行動端核心共用同一個 `v<版本>` 標籤，其中一邊沒有通過，兩邊都不會發行。
 標籤、`Cargo.toml` 與更新紀錄的版本不一致時會停止。已經公開的標籤與檔案不再更動，有問題就發行新的版本。
 
