@@ -106,7 +106,10 @@ gh workflow run tests.yml --ref <分支>
 
 行動端核心由 [iOS Core 流程](../.github/workflows/ios-core.yml)在 macOS 上測試與建置，產物是 `MirrorBeatCore-ios-xcframework`，同樣保留 14 天。
 只有改到 `src/`、`ffi/`、`Cargo.toml`、`Cargo.lock` 或這個流程時才會自動執行，手動執行時把上面的 `tests.yml` 換成 `ios-core.yml`。
-裡面有：
+日常 CI 在 Apple Silicon 上執行純核心測試。[Release 流程](../.github/workflows/release.yml)用
+GitHub 的[標準 Intel macOS 執行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories)
+跑相同的測試，再交叉編譯 iOS 實機與 Apple Silicon 模擬器的 arm64 版本，並驗證 Swift 封裝可以分別連結兩者。
+行動端核心的 CI 產物包含：
 
 | 檔案 | 說明 |
 |---|---|
