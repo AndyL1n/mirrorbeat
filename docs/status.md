@@ -13,6 +13,7 @@ MirrorBeat 從 2.0.0 起全部以 Rust 寫成。要接手開發，先看 README 
 每次推送到 `main` 與 pull request，[Tests 流程](../.github/workflows/tests.yml)都會在 Windows 上：
 
 - 執行全部的 Rust 測試，包含[不開視窗的介面操作](../desktop/src/tests.rs)。
+- 對工作區的所有目標執行 Clippy，並以 `ffi` feature 單獨測試純核心。
 - 用九支[對照測試](../python/README.md#對照測試)和前一版比較，包含第 1 至 3 版的舊專案、受損的檔案、不可信任的路徑，以及兩個版本同時使用。
 - 檢查[第三方授權清單](../THIRD_PARTY_NOTICES.md)、打包，再把壓縮檔解開執行自檢。
 
@@ -94,5 +95,5 @@ macOS 桌面版自 2026-12-24 起暫緩，維護者通知之後才恢復；[行�
 | --- | --- | --- |
 | Core feature 拆分 | `Cargo.toml` 與 `src/lib.rs` 加入 `desktop`、`ffi` feature，桌面／CLI 測試標記 `required-features = ["desktop"]` | 已完成。CI 在 macOS 與 Windows 上測試純核心 |
 | C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已完成。CI 在 macOS 上建置並測試純核心，再和 Swift 封裝連結一次，沒有在模擬器或實機上執行 |
-| 自動建置與發布 | [iOS Core 流程](../.github/workflows/ios-core.yml)在 macOS 上建置 iOS 用的 `MirrorBeatCore.xcframework`，發版時由 [Release 流程](../.github/workflows/release.yml)附在 GitHub Release | 產物可以從 CI [下載](building.md#下載-ci-打包的版本)；附在 Release 的步驟要到下次發行才會第一次實際執行 |
+| 自動建置與發布 | [iOS Core 流程](../.github/workflows/ios-core.yml)在 macOS 上建置 iOS 用的 `MirrorBeatCore.xcframework` | 從 2.1.0 起由 [Release 流程](../.github/workflows/release.yml)和 Swift 封裝一起發行，兩個檔案各附 SHA-256，並共用[建置來源證明](building.md#驗證來源證明) |
 | 圓形偵測純緩衝介面 | `src/detect.rs` 提供原始像素偵測（`detect_bgr`、`detect_rgba`、`whole_bgr`、`candidates_bgr`、`near_bgr`），C ABI 暴露 `mb_detect_circle`／`mb_free_detect_result`，Swift 封裝提供 `MirrorBeatEngine.detectCircle` | 已實作 |

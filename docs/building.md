@@ -105,8 +105,12 @@ gh workflow run tests.yml --ref <分支>
 ```
 
 行動端核心由 [iOS Core 流程](../.github/workflows/ios-core.yml)在 macOS 上測試與建置，產物是 `MirrorBeatCore-ios-xcframework`，同樣保留 14 天。
-只有改到 `src/`、`ffi/`、`Cargo.toml`、`Cargo.lock` 或這個流程時才會自動執行，手動執行時把上面的 `tests.yml` 換成 `ios-core.yml`。
-裡面有：
+只有改到 `src/`、`ffi/`、`Cargo.toml`、`Cargo.lock` 或這個流程時才會自動執行。
+日常 CI 和 [Release 流程](../.github/workflows/release.yml)預設使用 GitHub 的
+[標準 Intel macOS 執行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories)。
+流程會執行純核心測試、建置 iOS 實機與 Apple Silicon 模擬器的 arm64 版本，並驗證 Swift 封裝可以分別連結兩者。
+要在 Apple Silicon 上執行相同的檢查，可至 Actions → iOS Core → Run workflow，勾選 `apple-silicon`。
+行動端核心的 CI 產物包含：
 
 | 檔案 | 說明 |
 |---|---|
@@ -155,8 +159,9 @@ gh workflow run tests.yml --ref <分支>
 3. **準備版本。** 同樣經過 pull request，也可以和修正放在一起：
    - 更新 [`Cargo.toml`](../Cargo.toml) 的版本，執行 `cargo update --workspace` 讓 `Cargo.lock` 跟著更新。
    - 把 [`CHANGELOG.md`](../CHANGELOG.md) 的 `Unreleased` 內容移到新版本底下，寫上日期。那段文字會成為發行說明。
-4. **演練。** 功能變動較大時，在 Actions 頁面手動執行一次 [Release](../.github/workflows/release.yml)。它會做完發行前的所有檢查，但不會發行。
-   下載產物，在乾淨的 Windows 11 上[驗收](#在乾淨的-windows-11-驗收)。
+4. **演練。** 功能變動較大時，在 Actions 頁面手動執行一次 [Release](../.github/workflows/release.yml)。流程會比對
+   `Cargo.toml` 與更新紀錄的版本，執行 Windows 和行動端核心的測試與打包，並自檢 Windows 套件。
+   下載產物，核對兩個壓縮檔和 Swift 封裝的 SHA-256，再到乾淨的 Windows 11 上[驗收](#在乾淨的-windows-11-驗收)。
 5. **發行。** 維護者同意後，在 `main` 上建立並推送標籤：
 
    ```powershell
@@ -169,8 +174,10 @@ gh workflow run tests.yml --ref <分支>
    - `MirrorBeat-<版本>-windows-x64.zip` 與它的 `.sha256`
    - `MirrorBeatCore-<版本>.xcframework.zip` 與它的 `.sha256`
    - `MirrorBeatCore.swift` 與它的 `.sha256`
+   - `MirrorBeat-<版本>-provenance.json`，三個發行檔案共用的[建置來源證明](#驗證來源證明)
 
-推送標籤後會重新跑一次同樣的步驟，全部通過才產生來源證明，並用剛剛測試過的那些檔案建立 GitHub Release。
+正式標籤會重跑演練的步驟，並比對標籤版本。通過後，發行工作再次核對兩個壓縮檔與 Swift 封裝的 SHA-256，
+為三個檔案產生並驗證來源證明，最後用這些檔案建立 GitHub Release。這個發行工作只在推送正式標籤時執行。
 Windows 版與行動端核心共用同一個 `v<版本>` 標籤，其中一邊沒有通過，兩邊都不會發行。
 標籤、`Cargo.toml` 與更新紀錄的版本不一致時會停止。已經公開的標籤與檔案不再更動，有問題就發行新的版本。
 
@@ -179,6 +186,17 @@ Windows 版與行動端核心共用同一個 `v<版本>` 標籤，其中一邊�
 | 修正錯誤 | 最後一碼加一 | 2.0.0 → 2.0.1 |
 | 新增功能 | 中間一碼加一 | 2.0.1 → 2.1.0 |
 | 大改版，或和舊版不相容 | 第一碼加一 | 2.1.0 → 3.0.0 |
+
+### 驗證來源證明
+
+從同一個發行頁面下載檔案和來源證明後，可以用 [GitHub CLI](https://cli.github.com/) 驗證簽章、檔案內容和建置流程。
+下列指令以 2.1.0 為例，將檔名換成 `MirrorBeatCore-2.1.0.xcframework.zip` 或 `MirrorBeatCore.swift` 可驗證另外兩個檔案。
+
+```powershell
+gh attestation verify MirrorBeat-2.1.0-windows-x64.zip --bundle MirrorBeat-2.1.0-provenance.json `
+  --repo AndyL1n/mirrorbeat --signer-workflow AndyL1n/mirrorbeat/.github/workflows/release.yml `
+  --source-ref refs/tags/v2.1.0
+```
 
 ## 程式碼簽章
 
