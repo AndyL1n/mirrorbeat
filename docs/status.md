@@ -97,3 +97,6 @@ macOS 桌面版自 2026-12-24 起暫緩，維護者通知之後才恢復；[行�
 | C ABI 與 Swift 封裝 | `src/ffi.rs`、`ffi/include/`、`ffi/swift/MirrorBeatCore.swift`（攔截 panic、零新增 crate） | 已完成。CI 在 macOS 上建置並測試純核心，再和 Swift 封裝連結一次，沒有在模擬器或實機上執行 |
 | 自動建置與發布 | [iOS Core 流程](../.github/workflows/ios-core.yml)在 macOS 上建置 iOS 用的 `MirrorBeatCore.xcframework` | 從 2.1.0 起由 [Release 流程](../.github/workflows/release.yml)和 Swift 封裝一起發行，兩個檔案各附 SHA-256，並共用[建置來源證明](building.md#驗證來源證明) |
 | 圓形偵測純緩衝介面 | `src/detect.rs` 提供原始像素偵測（`detect_bgr`、`detect_rgba`、`whole_bgr`、`candidates_bgr`、`near_bgr`），C ABI 暴露 `mb_detect_circle`／`mb_free_detect_result`，Swift 封裝提供 `MirrorBeatEngine.detectCircle` | 已實作 |
+
+2.1.1 的拍點分析版本為 4。原生應用程式可讀取 [C 標頭](../ffi/include/mirrorbeat_core.h)的 `mb_beats_version()`
+或 [Swift 封裝](../ffi/swift/MirrorBeatCore.swift)的 `MirrorBeatEngine.beatsVersion`，在版本不同時重新分析快取的拍點。
