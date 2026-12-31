@@ -8,7 +8,7 @@ use mirrorbeat::{
 };
 
 const RATE: f64 = SAMPLE_RATE as f64;
-/// 切點離真正的拍點多近才算準。
+/// 偵測拍點與切點允許的時間誤差，單位是秒。
 const CLOSE: f64 = 0.07;
 
 /// 每次都一樣的雜訊，介於 -1 與 1。
@@ -118,7 +118,7 @@ fn single(samples: &[f32], bpm: Option<f64>) -> Vec<f64> {
     frames.into_iter().map(|frame| frame as f64 / rate).collect()
 }
 
-/// 歌曲的前半與後半；切點落在真正拍點上的比例。
+/// 歌曲前半與後半的拍點精確率及召回率。
 fn halves(found: &[f64], truth: &[f64]) -> [(f64, f64); 2] {
     [(0.0, HALF), (HALF, SECONDS)].map(|part| shares(found, truth, part))
 }
@@ -283,7 +283,7 @@ fn a_given_tempo_chooses_the_octave_and_still_follows_changes() {
     assert!(analyse(&samples, Some(0.5)).is_err() && analyse(&samples, Some(f64::NAN)).is_err());
 }
 
-/// 修改前後的比較表，數字是「切點落在拍點上／找到的拍點」的百分比。
+/// 單一速度與局部速度的比較表，數字是拍點精確率及召回率的百分比。
 #[test]
 #[ignore = "手動比較單一速度與跟著變速的結果"]
 fn compare_with_a_single_tempo() {
@@ -355,6 +355,57 @@ fn short_accelerations_keep_the_photos_on_the_detected_beat() {
             assert!(shares(&cuts, &truth, part).0 >= 0.9, "{name} {part:?}：{cuts:?}");
             assert!((spacing(&cuts, part) / (2.0 * spacing(&truth, part)) - 1.0).abs() < 0.06,
                 "{name} {part:?}：每張照片應停留兩拍");
+        }
+    }
+}
+
+#[test]
+fn added_eighth_notes_keep_the_beat_but_a_real_doubling_changes_the_plan() {
+    const END: f64 = 20.0;
+    for (bpm, doubles) in [(94.0, false), (100.0, false), (106.0, false), (80.0, true), (100.0, true)] {
+        let mut samples = vec![0.0; (END * RATE) as usize];
+        let mut hit = |at: f64, amplitude: f64, pitch: f64, duration: f64| {
+            let start = (at * RATE).round() as usize;
+            let length = (duration * RATE) as usize;
+            for (i, sample) in samples.iter_mut().skip(start).take(length).enumerate() {
+                let time = i as f64 / RATE;
+                *sample += (amplitude * (std::f64::consts::TAU * pitch * time).sin()
+                    * (-5.0 * time / duration).exp()) as f32;
+            }
+        };
+        let period = 60.0 / bpm;
+        let mut time = 0.25;
+        let mut truth = Vec::new();
+        while time < END - 0.1 {
+            let amplitude = if truth.len() % 4 == 0 { 1.1 } else { 0.85 };
+            truth.push(time);
+            hit(time, amplitude, 176.0, 0.09);
+            if time > 8.0 && !doubles {
+                let subdivision = if bpm == 106.0 { 0.69 } else { 0.55 };
+                hit(time + period / 2.0, subdivision, 2500.0, 0.042);
+            }
+            time += if time > 8.0 && doubles { period / 2.0 } else { period };
+        }
+
+        for hint in [None, Some(bpm)] {
+            let found = analyse(&samples, hint).unwrap();
+            if let Some(hint) = hint {
+                assert_eq!(found.bpm, hint);
+            }
+            for part in [(1.0, 6.5), (9.5, 19.0)] {
+                assert_eq!(shares(&found.beats, &truth, part), (1.0, 1.0), "{bpm} {doubles} {hint:?} {part:?}");
+            }
+            let plan = align_to_beats(&Schedule {
+                duration: END,
+                photos: truth.len() / 2 - 1,
+                beats_per_photo: 2,
+                holds: &[],
+                fill_audio: false,
+            }, &found.beats, 0, false).unwrap();
+            let late: Vec<_> = plan.spans.iter().filter(|span| (10.0..13.5).contains(&span.start)).collect();
+            let want = if doubles { period } else { 2.0 * period };
+            assert!(late.len() >= 2);
+            assert!(late.iter().all(|span| (span.end - span.start - want).abs() <= CLOSE), "{bpm} {doubles} {hint:?} {late:?}");
         }
     }
 }

@@ -33,13 +33,23 @@ pub fn analyse(samples: &[f32], bpm: Option<f64>) -> Result<Analysis, &'static s
 
 /// 用起音後的音量區分主拍與較輕的細分拍。頻譜差分用的是對數，
 /// 輕的踩鈸和重的鼓點在原本的起音序列裡可能一樣強。
-fn accents(samples: &[f32], envelope: &[f64]) -> Vec<f64> {
-    let energy: Vec<_> = samples.chunks(onset::HOP).map(|chunk| {
-        (chunk.iter().map(|&sample| f64::from(sample).powi(2)).sum::<f64>() / chunk.len() as f64).sqrt()
+fn accents(samples: &[f32], envelope: &[f64]) -> Vec<tempo::Accent> {
+    let levels: Vec<_> = samples.chunks(onset::HOP).map(|chunk| {
+        let energy = chunk.iter().map(|&sample| f64::from(sample).powi(2)).sum::<f64>();
+        let difference = chunk.windows(2).map(|pair| (f64::from(pair[1]) - f64::from(pair[0])).powi(2)).sum::<f64>();
+        (energy / chunk.len() as f64, difference / chunk.len() as f64)
     }).collect();
     envelope.iter().enumerate().map(|(frame, onset)| {
         // 起音幀的中心可能比聲音早一格，往後看幾格才量得到敲擊的音量。
-        let after = energy.get(frame..(frame + 4).min(energy.len())).unwrap_or_default();
-        onset.powi(2) * after.iter().copied().fold(0.0, f64::max)
+        let after = levels.get(frame..(frame + 4).min(levels.len())).unwrap_or_default();
+        let energy = after.iter().map(|&(energy, _)| energy).sum::<f64>();
+        let difference = after.iter().map(|&(_, difference)| difference).sum::<f64>();
+        tempo::Accent {
+            strength: onset.powi(2) * after.iter().map(|&(energy, _)| energy).fold(0.0, f64::max).sqrt(),
+            // 比較交替的敲擊時，也要分辨短促的裝飾音和延續較久的正拍。
+            energy,
+            // 短時間內的波形變化量可粗略區分低音敲擊與較亮的裝飾音。
+            brightness: (difference / (energy + f64::EPSILON)).sqrt(),
+        }
     }).collect()
 }

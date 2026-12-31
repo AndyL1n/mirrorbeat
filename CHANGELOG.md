@@ -9,12 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Improve beat analysis around tempo changes, including short openings and faster sections previously mistaken for half tempo.
   Cuts in beat alignment use the detected beat times. Desktop projects refresh saved beat analysis while keeping manually set timing.
+- Preserve established beats when weaker subdivisions are added, using a matching BPM hint or the timbre of the earlier beats as evidence.
 - Expose the beat analysis version through `mb_beats_version()` and `MirrorBeatEngine.beatsVersion` so native apps can refresh cached beats.
 
 ### 繁體中文
 
 - 改善變速處的拍點分析，包含較短的前奏，以及先前誤判為半速的快段。「拍點對齊」依據偵測出的拍點時間切換畫面。
   桌面版會更新專案已存的拍點，保留手動設定的長度。
+- 後段加入較弱的細分拍時，以吻合的指定 BPM 或前段正拍的音色為依據，保留已辨識的正拍。
 - 原生應用程式可透過 `mb_beats_version()` 與 `MirrorBeatEngine.beatsVersion` 取得分析版本，判斷快取的拍點何時需要更新。
 
 ## [2.1.0] - 2026-12-30

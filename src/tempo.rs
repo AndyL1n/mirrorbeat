@@ -128,10 +128,33 @@ fn follow_estimate(envelope: &[f64], frames_per_second: f64, hint: Option<f64>, 
     Ok(Tempo { bpm: typical, periods: local.periods(&curve, envelope.len()) })
 }
 
+pub(crate) struct Accent {
+    pub strength: f64,
+    pub energy: f64,
+    pub brightness: f64,
+}
+
+struct Peak {
+    frame: f64,
+    weight: f64,
+    energy: f64,
+    brightness: f64,
+}
+
+/// 容許同一種敲擊因取樣位置造成的音色指標差異。
+const TIMBRE_MARGIN: f64 = 0.18;
+
+#[derive(Clone, Copy)]
+enum Subdivision {
+    Unchecked,
+    Hint,
+    NewTimbre(f64),
+}
+
 /// 用短窗裡的重拍核對長窗的自相關。速度相差近一倍時，長窗可能把兩段一起當成同一個拍距。
 pub(crate) fn follow_accented(
     envelope: &[f64],
-    accents: &[f64],
+    accents: &[Accent],
     rate: f64,
     hint: Option<f64>,
 ) -> Result<(Tempo, bool), &'static str> {
@@ -144,28 +167,71 @@ pub(crate) fn follow_accented(
 
     let local = Local::new(envelope, rate, |_| true);
     let peak_frames: Vec<_> = (0..accents.len()).filter(|&i| {
-        accents[i] > 0.0
-            && (i.saturating_sub(3)..i).all(|j| accents[j] < accents[i])
-            && (i + 1..(i + 4).min(accents.len())).all(|j| accents[j] <= accents[i])
+        let strength = accents[i].strength;
+        strength > 0.0
+            && (i.saturating_sub(3)..i).all(|j| accents[j].strength < strength)
+            && (i + 1..(i + 4).min(accents.len())).all(|j| accents[j].strength <= strength)
     }).collect();
     let half = (2.0 * rate) as usize;
-    let evidence: Vec<_> = (0..accents.len()).step_by(local.hop).map(|center| {
+    let windows: Vec<_> = (0..accents.len()).step_by(local.hop).map(|center| {
         let from = center.saturating_sub(half);
         let to = (center + half).min(accents.len());
         let start = peak_frames.partition_point(|&frame| frame < from);
         let end = peak_frames.partition_point(|&frame| frame < to);
-        let maximum = peak_frames[start..end].iter().map(|&frame| accents[frame]).fold(0.0, f64::max);
+        let maximum = peak_frames[start..end].iter().map(|&frame| accents[frame].strength).fold(0.0, f64::max);
         let peaks: Vec<_> = peak_frames[start..end].iter().copied()
-            .filter(|&frame| accents[frame] > 0.04 * maximum)
-            .map(|frame| ((frame - from) as f64, (accents[frame] / maximum).sqrt()))
+            .filter(|&frame| accents[frame].strength > 0.04 * maximum)
+            .map(|frame| Peak {
+                frame: (frame - from) as f64,
+                weight: (accents[frame].strength / maximum).sqrt(),
+                energy: accents[frame].energy,
+                brightness: accents[frame].brightness,
+            })
             .collect();
-        local.tempos.iter().map(|bpm| accent_agreement(&peaks, (to - from) as f64, local.frames_per_minute / bpm)).collect()
+        ((to - from) as f64, peaks)
+    }).collect();
+    let mut evidence: Vec<Vec<f64>> = windows.iter().map(|(length, peaks)| {
+        local.tempos.iter().map(|bpm| accent_agreement(peaks, *length, local.frames_per_minute / bpm, Subdivision::Unchecked)).collect()
     }).collect();
 
     // 指定 BPM 提供拍速的參考；只有局部證據足夠時，才越過原先限制的範圍。
     let reference = hint.unwrap_or(whole.clamp(80.0, 160.0));
     let distance = |bpm: f64| (bpm / reference).log2().abs();
-    let rough = local.path(&evidence, Some(0.36), |_, i, value| value - 0.03 * distance(local.tempos[i]));
+    let find_rough = |evidence: &[Vec<f64>]| {
+        local.path(evidence, Some(0.36), |_, i, value| value - 0.03 * distance(local.tempos[i]))
+    };
+    let mut rough = find_rough(&evidence);
+    let (mut consecutive, mut confirmed, mut adjusted) = (0, None, false);
+    for (i, ((length, peaks), scores)) in windows.iter().zip(&mut evidence).enumerate() {
+        let incumbent = local.frames_per_minute / original.periods[i * local.hop];
+        let anchor = hint.unwrap_or(incumbent);
+        // 指定速度曾得到前段的起音支持，或前段能辨認出穩定的正拍音色，才檢查倍速候選。
+        if let Some((_, subdivision)) = confirmed.filter(|(bpm, _)| {
+            (incumbent / bpm).log2().abs() <= 0.12 && ((rough[i] / incumbent).log2() - 1.0).abs() <= 0.16
+        }) {
+            for (&bpm, score) in local.tempos.iter().zip(scores) {
+                if ((bpm / incumbent).log2() - 1.0).abs() <= 0.12 {
+                    *score = accent_agreement(peaks, *length, local.frames_per_minute / bpm, subdivision);
+                    adjusted = true;
+                }
+            }
+        }
+        if (rough[i] / anchor).log2().abs() <= 0.10 {
+            consecutive += 1;
+            if consecutive >= 3 {
+                if hint.is_some() {
+                    confirmed = Some((anchor, Subdivision::Hint));
+                } else if let Some(timbre) = beat_timbre(peaks, local.frames_per_minute / incumbent) {
+                    confirmed = Some((incumbent, Subdivision::NewTimbre(timbre)));
+                }
+            }
+        } else {
+            consecutive = 0;
+        }
+    }
+    if adjusted {
+        rough = find_rough(&evidence);
+    }
     let curve = local.path(&evidence, Some(0.36), |time, i, value| {
         if (local.tempos[i] / rough[time]).log2().abs() <= 0.16 {
             value + 0.12 * local.details[time][i]
@@ -208,26 +274,75 @@ pub(crate) fn follow_accented(
     Ok((Tempo { bpm, periods: local.periods(&curve, envelope.len()) }, true))
 }
 
+/// 同一拍速上已有一組音色相近的正拍，才能比對後來加進的音色。
+fn beat_timbre(peaks: &[Peak], period: f64) -> Option<f64> {
+    let anchor = peaks.iter().max_by(|a, b| a.weight.total_cmp(&b.weight))?;
+    let on_beat = peaks.iter().filter(|peak| {
+        let pulse = (peak.frame - anchor.frame) / period;
+        (pulse - pulse.round()).abs() <= 0.18 && peak.weight >= 0.30
+    });
+    let (low, high, count) = on_beat.fold((f64::INFINITY, 0.0_f64, 0), |(low, high, count), peak| {
+        (low.min(peak.brightness), high.max(peak.brightness), count + 1)
+    });
+    (count >= 3 && high - low <= TIMBRE_MARGIN).then_some((low + high) / 2.0)
+}
+
 /// 試每個起音當拍點，找出同時對得上重拍、且空拍最少的速度。
-fn accent_agreement(peaks: &[(f64, f64)], length: f64, period: f64) -> f64 {
+fn accent_agreement(peaks: &[Peak], length: f64, period: f64, subdivision: Subdivision) -> f64 {
     if peaks.len() < 3 {
         return 0.0;
     }
     let pulses = length / period;
-    let total = peaks.iter().map(|(_, weight)| weight).sum::<f64>();
+    let total = peaks.iter().map(|peak| peak.weight).sum::<f64>();
     let mut occupied = vec![0.0_f64; pulses.ceil() as usize + 2];
-    peaks.iter().map(|(anchor, _)| {
+    let check_subdivision = !matches!(subdivision, Subdivision::Unchecked);
+    let mut attacks = if check_subdivision { vec![(0.0_f64, 0.0_f64); occupied.len()] } else { Vec::new() };
+    peaks.iter().map(|anchor| {
         occupied.fill(0.0);
-        let phase = (anchor / period).fract();
-        for (frame, weight) in peaks {
-            let pulse = frame / period + 1.0 - phase;
+        attacks.fill((0.0, 0.0));
+        let phase = (anchor.frame / period).fract();
+        for peak in peaks {
+            let pulse = peak.frame / period + 1.0 - phase;
             let index = pulse.round();
             let close = (1.0 - (pulse - index).abs() / 0.18).max(0.0);
-            occupied[index as usize] = occupied[index as usize].max(weight * close);
+            occupied[index as usize] = occupied[index as usize].max(peak.weight * close);
+            if check_subdivision {
+                let attack = &mut attacks[index as usize];
+                let energy = peak.energy * close;
+                if energy > attack.0 {
+                    *attack = (energy, energy * peak.brightness);
+                }
+            }
         }
         let matched: f64 = occupied.iter().sum();
-        0.58 * matched / total + 0.42 * (matched / pulses).min(1.0)
+        // 去掉窗邊可能被裁到的拍，再比較交替的兩組。固定出現在同一組的弱起音較像細分拍。
+        let imbalance = subdivision_imbalance(&attacks, subdivision);
+        0.58 * matched / total + 0.42 * (matched / pulses).min(1.0) - 0.35 * imbalance
     }).fold(0.0, f64::max)
+}
+
+fn subdivision_imbalance(attacks: &[(f64, f64)], subdivision: Subdivision) -> f64 {
+    if matches!(subdivision, Subdivision::Unchecked) {
+        return 0.0;
+    }
+    let (pairs, _) = attacks[1..attacks.len() - 1].as_chunks::<2>();
+    let ([even, odd], [even_timbre, odd_timbre]) = pairs.iter().fold(
+        ([0.0, 0.0], [0.0, 0.0]),
+        |([even, odd], [even_timbre, odd_timbre]), [first, second]| {
+            ([even + first.0, odd + second.0], [even_timbre + first.1, odd_timbre + second.1])
+        },
+    );
+    if let Subdivision::NewTimbre(earlier) = subdivision {
+        let (strong, fresh) = if even >= odd {
+            (even_timbre / (even + f64::EPSILON), odd_timbre / (odd + f64::EPSILON))
+        } else {
+            (odd_timbre / (odd + f64::EPSILON), even_timbre / (even + f64::EPSILON))
+        };
+        if (strong - earlier).abs() > TIMBRE_MARGIN || (fresh - earlier).abs() <= TIMBRE_MARGIN {
+            return 0.0;
+        }
+    }
+    (even - odd).abs() / (even + odd + f64::EPSILON)
 }
 
 fn is_steady(curve: &[f64]) -> bool {
