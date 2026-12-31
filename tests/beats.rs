@@ -362,27 +362,25 @@ fn short_accelerations_keep_the_photos_on_the_detected_beat() {
 #[test]
 fn added_eighth_notes_keep_the_beat_but_a_real_doubling_changes_the_plan() {
     const END: f64 = 20.0;
-    for (bpm, doubles) in [(94.0, false), (100.0, false), (106.0, false), (80.0, true), (100.0, true)] {
+    for (bpm, doubles, pitch, subdivision) in [
+        (94.0, false, 2500.0, 0.55),
+        (100.0, false, 2500.0, 0.55),
+        (100.0, false, 2500.0, 0.60),
+        (100.0, false, 176.0, 0.60),
+        (106.0, false, 2500.0, 0.69),
+        (80.0, true, 2500.0, 0.55),
+        (100.0, true, 2500.0, 0.55),
+    ] {
         let mut samples = vec![0.0; (END * RATE) as usize];
-        let mut hit = |at: f64, amplitude: f64, pitch: f64, duration: f64| {
-            let start = (at * RATE).round() as usize;
-            let length = (duration * RATE) as usize;
-            for (i, sample) in samples.iter_mut().skip(start).take(length).enumerate() {
-                let time = i as f64 / RATE;
-                *sample += (amplitude * (std::f64::consts::TAU * pitch * time).sin()
-                    * (-5.0 * time / duration).exp()) as f32;
-            }
-        };
         let period = 60.0 / bpm;
         let mut time = 0.25;
         let mut truth = Vec::new();
         while time < END - 0.1 {
             let amplitude = if truth.len() % 4 == 0 { 1.1 } else { 0.85 };
             truth.push(time);
-            hit(time, amplitude, 176.0, 0.09);
+            decaying_tone(&mut samples, time, amplitude, 176.0, 0.09);
             if time > 8.0 && !doubles {
-                let subdivision = if bpm == 106.0 { 0.69 } else { 0.55 };
-                hit(time + period / 2.0, subdivision, 2500.0, 0.042);
+                decaying_tone(&mut samples, time + period / 2.0, subdivision, pitch, 0.042);
             }
             time += if time > 8.0 && doubles { period / 2.0 } else { period };
         }
@@ -406,6 +404,68 @@ fn added_eighth_notes_keep_the_beat_but_a_real_doubling_changes_the_plan() {
             let want = if doubles { period } else { 2.0 * period };
             assert!(late.len() >= 2);
             assert!(late.iter().all(|span| (span.end - span.start - want).abs() <= CLOSE), "{bpm} {doubles} {hint:?} {late:?}");
+        }
+    }
+}
+
+fn decaying_tone(samples: &mut [f32], at: f64, amplitude: f64, pitch: f64, duration: f64) {
+    let start = (at * RATE).round() as usize;
+    let length = (duration * RATE) as usize;
+    for (i, sample) in samples.iter_mut().skip(start).take(length).enumerate() {
+        let time = i as f64 / RATE;
+        *sample += (amplitude * (std::f64::consts::TAU * pitch * time).sin()
+            * (-5.0 * time / duration).exp()) as f32;
+    }
+}
+
+#[test]
+fn a_displaced_or_drifting_fast_beat_is_not_a_subdivision_of_the_opening() {
+    for (bpm, end, change, offset, ratio, pitch, gain, length) in [
+        (100.0, 24.0, 9.0, 0.080, (2.0, 2.0), 2500.0, 0.60, 0.042),
+        (100.0, 24.0, 9.0, 0.126, (2.0, 2.0), 2500.0, 0.60, 0.042),
+        (100.0, 24.0, 9.0, 0.180, (2.0, 2.0), 2500.0, 0.60, 0.042),
+        (100.0, 24.0, 9.0, 0.0, (1.91, 2.07), 2500.0, 0.60, 0.042),
+        (93.0, 23.0, 7.4, 0.097, (2.0, 2.0), 850.0, 0.66, 0.053),
+        (107.0, 35.0, 14.8, -0.111, (2.0, 2.0), 3850.0, 0.71, 0.035),
+    ] {
+        let period = 60.0 / bpm;
+        let mut samples = vec![0.0; (end * RATE) as usize];
+        let mut truth = Vec::new();
+        let mut time = 0.25;
+        while time < change {
+            let gain = if truth.len() % 4 == 0 { 1.10 } else { 0.85 };
+            decaying_tone(&mut samples, time, gain, 176.0, 0.09);
+            truth.push(time);
+            time += period;
+        }
+        time += offset;
+        let mut beat = 0;
+        while time < end - 0.10 {
+            match beat % 4 {
+                0 => decaying_tone(&mut samples, time, 1.10, 176.0, 0.09),
+                2 => decaying_tone(&mut samples, time, 0.85, 176.0, 0.09),
+                _ => decaying_tone(&mut samples, time, gain, pitch, length),
+            }
+            truth.push(time);
+            let speed = ratio.0 + (ratio.1 - ratio.0) * (time - change) / (end - change);
+            time += period / speed;
+            beat += 1;
+        }
+        let check = (change + 2.5, end - 1.5);
+        for hint in [None, Some(bpm)] {
+            let found = analyse(&samples, hint).unwrap();
+            let (precision, recall) = shares(&found.beats, &truth, check);
+            assert!(precision >= 0.9 && recall >= 0.9, "{bpm} {offset} {ratio:?} {hint:?}：{precision:.2}/{recall:.2}");
+            let plan = align_to_beats(&Schedule {
+                duration: end,
+                photos: truth.len() / 2 - 1,
+                beats_per_photo: 2,
+                holds: &[],
+                fill_audio: false,
+            }, &found.beats, 0, false).unwrap();
+            let cuts: Vec<_> = plan.spans.iter().map(|span| span.end).collect();
+            assert!(shares(&cuts, &truth, check).0 >= 0.9, "{bpm} {offset} {ratio:?} {hint:?}");
+            assert!((spacing(&cuts, check) - 2.0 * spacing(&truth, check)).abs() <= CLOSE);
         }
     }
 }

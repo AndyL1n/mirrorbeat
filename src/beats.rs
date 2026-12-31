@@ -22,10 +22,10 @@ pub fn analyse(samples: &[f32], bpm: Option<f64>) -> Result<Analysis, &'static s
         return Err("BPM 須介於 1 到 1000");
     }
     let duration = samples.len() as f64 / f64::from(onset::SAMPLE_RATE);
-    let envelope = onset::envelope(samples)?;
+    let mut envelope = onset::envelope(samples)?;
     let rate = f64::from(onset::SAMPLE_RATE) / onset::HOP as f64;
     let accents = accents(samples, &envelope);
-    let (tempo::Tempo { bpm, periods }, abrupt) = tempo::follow_accented(&envelope, &accents, rate, bpm)?;
+    let (tempo::Tempo { bpm, periods }, abrupt) = tempo::follow_accented(&mut envelope, &accents, rate, bpm)?;
     let frames = tempo::track_periods(&envelope, &periods, TIGHTNESS, abrupt)?;
     let beats = frames.into_iter().map(|beat| beat as f64 / rate).collect();
     Ok(Analysis { bpm, duration, beats })
