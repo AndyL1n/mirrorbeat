@@ -190,12 +190,12 @@ Windows 版與行動端核心共用同一個 `v<版本>` 標籤，其中一邊�
 ### 驗證來源證明
 
 從同一個發行頁面下載檔案和來源證明後，可以用 [GitHub CLI](https://cli.github.com/) 驗證簽章、檔案內容和建置流程。
-下列指令以 2.1.0 為例，將檔名換成 `MirrorBeatCore-2.1.0.xcframework.zip` 或 `MirrorBeatCore.swift` 可驗證另外兩個檔案。
+下列指令以 2.1.1 為例，將檔名換成 `MirrorBeatCore-2.1.1.xcframework.zip` 或 `MirrorBeatCore.swift` 可驗證另外兩個檔案。
 
 ```powershell
-gh attestation verify MirrorBeat-2.1.0-windows-x64.zip --bundle MirrorBeat-2.1.0-provenance.json `
+gh attestation verify MirrorBeat-2.1.1-windows-x64.zip --bundle MirrorBeat-2.1.1-provenance.json `
   --repo AndyL1n/mirrorbeat --signer-workflow AndyL1n/mirrorbeat/.github/workflows/release.yml `
-  --source-ref refs/tags/v2.1.0
+  --source-ref refs/tags/v2.1.1
 ```
 
 ## 程式碼簽章
