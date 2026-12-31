@@ -425,6 +425,7 @@ fn a_displaced_or_drifting_fast_beat_is_not_a_subdivision_of_the_opening() {
         (100.0, 24.0, 9.0, 0.126, (2.0, 2.0), 2500.0, 0.60, 0.042),
         (100.0, 24.0, 9.0, 0.180, (2.0, 2.0), 2500.0, 0.60, 0.042),
         (100.0, 24.0, 9.0, 0.0, (1.91, 2.07), 2500.0, 0.60, 0.042),
+        (100.0, 24.0, 9.0, 0.040, (2.0, 2.04), 176.0, 0.60, 0.090),
         (93.0, 23.0, 7.4, 0.097, (2.0, 2.0), 850.0, 0.66, 0.053),
         (107.0, 35.0, 14.8, -0.111, (2.0, 2.0), 3850.0, 0.71, 0.035),
     ] {
@@ -467,5 +468,34 @@ fn a_displaced_or_drifting_fast_beat_is_not_a_subdivision_of_the_opening() {
             assert!(shares(&cuts, &truth, check).0 >= 0.9, "{bpm} {offset} {ratio:?} {hint:?}");
             assert!((spacing(&cuts, check) - 2.0 * spacing(&truth, check)).abs() <= CLOSE);
         }
+    }
+}
+
+#[test]
+fn a_brief_dip_in_the_main_beat_does_not_double_the_rest_of_the_song() {
+    const END: f64 = 28.0;
+    let mut samples = vec![0.0; (END * RATE) as usize];
+    let mut truth = Vec::new();
+    let mut time = 0.25;
+    while time < END - 0.10 {
+        let gain = if truth.len() % 4 == 0 { 1.10 } else { 0.85 };
+        let duck = if (10.5..12.9).contains(&time) { 0.15 } else { 1.0 };
+        decaying_tone(&mut samples, time, gain * duck, 176.0, 0.090);
+        if time > 8.0 {
+            decaying_tone(&mut samples, time + 0.30, 0.60, 176.0, 0.042);
+        }
+        truth.push(time);
+        time += 0.60;
+    }
+    for hint in [None, Some(100.0)] {
+        let found = analyse(&samples, hint).unwrap();
+        assert_eq!(shares(&found.beats, &truth, (15.4, 27.0)), (1.0, 1.0), "{hint:?}");
+        let plan = align_to_beats(&Schedule {
+            duration: END, photos: 22, beats_per_photo: 2, holds: &[], fill_audio: false,
+        }, &found.beats, 0, false).unwrap();
+        assert!(plan.notice.is_none());
+        let mut restored = plan.spans.iter().filter(|span| (15.5..18.5).contains(&span.start)).peekable();
+        assert!(restored.peek().is_some());
+        assert!(restored.all(|span| (span.end - span.start - 1.2).abs() <= CLOSE), "{hint:?}");
     }
 }

@@ -223,46 +223,68 @@ pub(crate) fn follow_accented(
     let mut rough = find_rough(&evidence);
     let (mut consecutive, mut confirmed, mut adjusted) = (0, None::<BeatGrid>, false);
     let mut preserved = vec![None; windows.len()];
-    let (mut broken, mut lost_phase) = (None, vec![false; windows.len()]);
-    for (i, ((from, length, peaks), scores)) in windows.iter().zip(&mut evidence).enumerate() {
+    let mut lost_phase = vec![false; windows.len()];
+    let incumbent_at = |i| local.frames_per_minute / original.periods[i * local.hop];
+    let competes_with = |i: usize, grid: BeatGrid| {
+        let incumbent = incumbent_at(i);
+        (incumbent * grid.period / local.frames_per_minute).log2().abs() <= 0.12
+            && ((rough[i] / incumbent).log2() - 1.0).abs() <= 0.16
+    };
+    let mut i = 0;
+    while i < windows.len() {
         let center = i * local.hop;
-        let incumbent = local.frames_per_minute / original.periods[center];
+        let incumbent = incumbent_at(i);
         let anchor = hint.unwrap_or(incumbent);
-        let octave_proposed = ((rough[i] / incumbent).log2() - 1.0).abs() <= 0.16;
-        if let Some(grid) = confirmed.as_ref().filter(|grid| {
-            octave_proposed && (incumbent * grid.period / local.frames_per_minute).log2().abs() <= 0.12
-        }) {
-            // 只有原來的正拍相位仍在，交替的弱起音才提供細分拍的證據。
-            // 一旦正拍已移相或偏離，不再用同一個格子判斷後面的快段。
-            if !grid.is_supported_by(peaks) {
-                broken = Some(incumbent);
-                confirmed = None;
+        if let Some(grid) = confirmed.filter(|grid| competes_with(i, *grid)) {
+            let end = (i + 1..windows.len()).find(|&j| !competes_with(j, grid)).unwrap_or(windows.len());
+            // 比較同一段的正拍相位。單一窗變弱時，後面的起音仍能證明原拍延續；
+            // 相位持續偏離時，也能從變速段開頭起重新比較候選拍距。
+            let mut supported = 0;
+            let mut measured = 0;
+            for (_, _, peaks) in &windows[i..end] {
+                if peaks.len() >= 3 {
+                    measured += 1;
+                    supported += usize::from(grid.is_supported_by(peaks));
+                }
+            }
+            if supported * 2 <= measured || grid.phase_moves(&windows[i..end]) {
+                lost_phase[i..end].fill(measured > 0);
             } else if let Some(subdivision) = hint.map(|_| Subdivision::Hint)
                 .or_else(|| grid.timbre.map(Subdivision::FamiliarTimbre))
             {
-                preserved[i] = Some(*grid);
-                for (&bpm, score) in local.tempos.iter().zip(scores.iter_mut()) {
-                    if ((bpm / incumbent).log2() - 1.0).abs() <= 0.12 {
-                        *score = accent_agreement(peaks, *from, *length, local.frames_per_minute / bpm, subdivision);
-                        adjusted = true;
+                preserved[i..end].fill(Some(grid));
+                for (offset, ((from, length, peaks), scores)) in
+                    windows[i..end].iter().zip(&mut evidence[i..end]).enumerate()
+                {
+                    let old = incumbent_at(i + offset);
+                    for (&bpm, score) in local.tempos.iter().zip(scores) {
+                        if ((bpm / old).log2() - 1.0).abs() <= 0.12 {
+                            *score = accent_agreement(peaks, *from, *length, local.frames_per_minute / bpm, subdivision);
+                            adjusted = true;
+                        }
                     }
                 }
             }
+            consecutive = 0;
+            i = end;
+            continue;
         }
-        lost_phase[i] = octave_proposed && broken.is_some_and(|bpm| (incumbent / bpm).log2().abs() <= 0.12);
         if (rough[i] / anchor).log2().abs() <= 0.10 {
             consecutive += 1;
             // 短窗開始比較支持倍速時就停止更新原拍格，混合窗中的新起音會讓原相位漂移。
-            if consecutive >= 3 && score_at(scores, 2.0 * incumbent) < score_at(scores, incumbent) {
+            if consecutive >= 3 && score_at(&evidence[i], 2.0 * incumbent) < score_at(&evidence[i], incumbent) {
                 let previous = peaks_between(center.saturating_sub(6 * local.hop), center);
-                if let Some(grid) = BeatGrid::fit(&previous, local.frames_per_minute / incumbent, confirmed.as_ref()) {
+                let earlier = confirmed.as_ref().filter(|grid| {
+                    (incumbent * grid.period / local.frames_per_minute).log2().abs() <= 0.12
+                });
+                if let Some(grid) = BeatGrid::fit(&previous, local.frames_per_minute / incumbent, earlier) {
                     confirmed = Some(grid);
-                    broken = None;
                 }
             }
         } else {
             consecutive = 0;
         }
+        i += 1;
     }
     if adjusted {
         rough = find_rough(&evidence);
@@ -362,6 +384,57 @@ impl BeatGrid {
             (on_beat + if matches { peak.energy } else { 0.0 }, total + peak.energy)
         });
         peaks.len() >= 3 && on_beat > 0.60 * total
+    }
+
+    /// 用半拍的相位比較。正拍變弱會改變兩組起音的音量，相位卻一樣；
+    /// 移相或變速時，兩組起音會一起偏離原拍格。
+    fn phase_moves(&self, windows: &[(f64, f64, Vec<Peak>)]) -> bool {
+        let half = self.period / 2.0;
+        let mut phases: Vec<(f64, f64)> = Vec::with_capacity(windows.len());
+        for (i, (_, _, peaks)) in windows.iter().enumerate() {
+            let (sine, cosine, energy) = peaks.iter().fold((0.0_f64, 0.0_f64, 0.0), |(sine, cosine, energy), peak| {
+                let cycles = ((peak.frame - self.origin) / half).fract();
+                let (s, c) = (cycles * std::f64::consts::TAU).sin_cos();
+                (sine + peak.energy * s, cosine + peak.energy * c, energy + peak.energy)
+            });
+            if peaks.len() >= 3 && sine.hypot(cosine) > 0.60 * energy {
+                let cycle = sine.atan2(cosine) / std::f64::consts::TAU;
+                let unwrapped = phases.last().map_or(cycle, |&(_, last)| cycle + (last - cycle).round());
+                phases.push((i as f64, unwrapped));
+            }
+        }
+        if phases.len() < 4 {
+            return false;
+        }
+        let count = phases.len() as f64;
+        let mean_time = phases.iter().map(|(time, _)| time).sum::<f64>() / count;
+        let mean_phase = phases.iter().map(|(_, phase)| phase).sum::<f64>() / count;
+        let time_variance = phases.iter().map(|(time, _)| (time - mean_time).powi(2)).sum::<f64>();
+        let mean_square = time_variance / count;
+        let skew = phases.iter().map(|(time, _)| (time - mean_time).powi(3)).sum::<f64>() / time_variance;
+        // 速度逐步變快時，相位的偏離也會逐步變大。先把二次項對齊，
+        // 才不會把平滑的加速曲線當成起音抖動。
+        let square = |time: f64| {
+            let x = time - mean_time;
+            x * x - mean_square - skew * x
+        };
+        let slope = phases.iter().map(|(time, phase)| (time - mean_time) * (phase - mean_phase)).sum::<f64>()
+            / time_variance;
+        let bend = phases.iter().map(|(time, phase)| square(*time) * (phase - mean_phase)).sum::<f64>()
+            / phases.iter().map(|(time, _)| square(*time).powi(2)).sum::<f64>();
+        let predict = |time| mean_phase + slope * (time - mean_time) + bend * square(time);
+        let noise = (phases.iter().map(|(time, phase)| {
+            (phase - predict(*time)).powi(2)
+        }).sum::<f64>() / count).sqrt();
+        let (low, high) = phases.iter().map(|(time, _)| predict(*time)).fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(low, high), phase| (low.min(phase), high.max(phase)),
+        );
+        // 多窗的相位可以比單一起音看得更準。超過一格取樣誤差和曲線殘差，
+        // 才把整段一致的位移或隨時間變大的偏移當成拍格改變。
+        let uncertainty = 1.0 + 2.0 * noise * half;
+        let offset = (mean_phase - mean_phase.round()).abs() * half;
+        (high - low) * half > uncertainty || offset > uncertainty
     }
 }
 
