@@ -203,6 +203,12 @@ pub extern "C" fn mb_core_version() -> *const c_char {
     VERSION.as_ptr().cast()
 }
 
+/// 回傳拍點分析方法的版本，供呼叫端判斷已儲存的拍點是否需要重算。
+#[no_mangle]
+pub extern "C" fn mb_beats_version() -> u32 {
+    beats::VERSION
+}
+
 /// 分析 22,050 Hz 單聲道 f32 波形的速度與拍點時間（秒）。拍點會跟著歌曲中途的變速走，
 /// `bpm_override` 是速度的參考，用來避免抓成半速或倍速。
 ///
@@ -565,6 +571,45 @@ mod tests {
     fn exposes_package_version() {
         let version = unsafe { CStr::from_ptr(mb_core_version()) }.to_str().unwrap();
         assert_eq!(version, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn exposes_beats_version_for_saved_analysis() {
+        assert_eq!(mb_beats_version(), beats::VERSION);
+    }
+
+    #[test]
+    fn analysed_tempo_change_reaches_the_beat_plan() {
+        let rate = f64::from(onset::SAMPLE_RATE);
+        let mut samples = vec![0.0; (32.0 * rate) as usize];
+        let mut time = 0.3;
+        while time < 31.9 {
+            let start = (time * rate) as usize;
+            for (i, sample) in samples[start..].iter_mut().take(512).enumerate() {
+                let t = i as f32 / 512.0;
+                *sample = (std::f32::consts::TAU * 32.0 * t).sin() * (-5.0 * t).exp();
+            }
+            time += if time < 10.0 { 0.75 } else { 0.375 };
+        }
+        let mut beats = MbBeatsResult::default();
+        let mut plan = MbPlanResult::default();
+        // SAFETY: 輸入陣列和輸出結構在兩次呼叫期間有效，用完才釋放。
+        let cuts = unsafe {
+            assert_eq!(mb_analyze_beats(samples.as_ptr(), samples.len(), true, 80.0, &mut beats), MB_OK);
+            assert_eq!(mb_plan_beats(
+                32.0, 33, 2, ptr::null(), 0, false, beats.beats, beats.len, 0, false, &mut plan,
+            ), MB_OK);
+            let cuts = std::slice::from_raw_parts(plan.spans, plan.len).to_vec();
+            mb_free_plan_result(&mut plan);
+            mb_free_beats_result(&mut beats);
+            cuts
+        };
+        assert_eq!(cuts.len(), 33);
+        for (window, length) in [(2.0..8.0, 1.5), (13.0..28.0, 0.75)] {
+            let inside: Vec<_> = cuts.iter().filter(|span| window.contains(&span.start)).collect();
+            assert!(!inside.is_empty());
+            assert!(inside.iter().all(|span| (span.end - span.start - length).abs() < 0.07));
+        }
     }
 
     #[test]

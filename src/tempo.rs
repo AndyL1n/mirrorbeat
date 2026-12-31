@@ -85,6 +85,10 @@ const STEADY: f64 = 1.05;
 /// 確定有變速時，整首的估計是好幾種速度混在一起算的，連八度都不可靠，所以改用各段自己的證據重找一次。
 pub fn follow(envelope: &[f64], frames_per_second: f64, hint: Option<f64>) -> Result<Tempo, &'static str> {
     let whole = estimate(envelope, frames_per_second)?;
+    follow_estimate(envelope, frames_per_second, hint, whole)
+}
+
+fn follow_estimate(envelope: &[f64], frames_per_second: f64, hint: Option<f64>, whole: f64) -> Result<Tempo, &'static str> {
     let bpm = hint.unwrap_or(whole);
     if !bpm.is_finite() || bpm <= 0.0 {
         return Err("指定的速度須為有限正數");
@@ -122,6 +126,108 @@ pub fn follow(envelope: &[f64], frames_per_second: f64, hint: Option<f64>) -> Re
         }
     }
     Ok(Tempo { bpm: typical, periods: local.periods(&curve, envelope.len()) })
+}
+
+/// 用短窗裡的重拍核對長窗的自相關。速度相差近一倍時，長窗可能把兩段一起當成同一個拍距。
+pub(crate) fn follow_accented(
+    envelope: &[f64],
+    accents: &[f64],
+    rate: f64,
+    hint: Option<f64>,
+) -> Result<(Tempo, bool), &'static str> {
+    debug_assert_eq!(envelope.len(), accents.len());
+    let whole = estimate(envelope, rate)?;
+    let original = follow_estimate(envelope, rate, hint, whole)?;
+    if envelope.len() < (4.0 * rate) as usize || hint.is_some_and(|bpm| !(SLOWEST..=FASTEST).contains(&bpm)) {
+        return Ok((original, false));
+    }
+
+    let local = Local::new(envelope, rate, |_| true);
+    let peak_frames: Vec<_> = (0..accents.len()).filter(|&i| {
+        accents[i] > 0.0
+            && (i.saturating_sub(3)..i).all(|j| accents[j] < accents[i])
+            && (i + 1..(i + 4).min(accents.len())).all(|j| accents[j] <= accents[i])
+    }).collect();
+    let half = (2.0 * rate) as usize;
+    let evidence: Vec<_> = (0..accents.len()).step_by(local.hop).map(|center| {
+        let from = center.saturating_sub(half);
+        let to = (center + half).min(accents.len());
+        let start = peak_frames.partition_point(|&frame| frame < from);
+        let end = peak_frames.partition_point(|&frame| frame < to);
+        let maximum = peak_frames[start..end].iter().map(|&frame| accents[frame]).fold(0.0, f64::max);
+        let peaks: Vec<_> = peak_frames[start..end].iter().copied()
+            .filter(|&frame| accents[frame] > 0.04 * maximum)
+            .map(|frame| ((frame - from) as f64, (accents[frame] / maximum).sqrt()))
+            .collect();
+        local.tempos.iter().map(|bpm| accent_agreement(&peaks, (to - from) as f64, local.frames_per_minute / bpm)).collect()
+    }).collect();
+
+    // 指定 BPM 提供拍速的參考；只有局部證據足夠時，才越過原先限制的範圍。
+    let reference = hint.unwrap_or(whole.clamp(80.0, 160.0));
+    let distance = |bpm: f64| (bpm / reference).log2().abs();
+    let rough = local.path(&evidence, Some(0.36), |_, i, value| value - 0.03 * distance(local.tempos[i]));
+    let curve = local.path(&evidence, Some(0.36), |time, i, value| {
+        if (local.tempos[i] / rough[time]).log2().abs() <= 0.16 {
+            value + 0.12 * local.details[time][i]
+        } else {
+            -1.0
+        }
+    });
+    let mut ranked = curve.clone();
+    ranked.sort_unstable_by(f64::total_cmp);
+    let last = ranked.len() - 1;
+    // 不因歌頭、歌尾或零星幾個弱音，就改掉全曲原本的速度或手動設定。
+    if ranked[last * 9 / 10] <= 1.1 * ranked[last / 10] {
+        return Ok((original, false));
+    }
+
+    let original_curve: Vec<_> = (0..envelope.len()).step_by(local.hop)
+        .map(|frame| local.frames_per_minute / original.periods[frame]).collect();
+    let mut ratios: Vec<_> = curve.iter().zip(&original_curve).map(|(new, old)| new / old).collect();
+    ratios.sort_unstable_by(f64::total_cmp);
+    // 兩條曲線按同一個比例變速時，短窗只是重新解讀整首歌的拍速。
+    if ratios[last * 9 / 10] <= 1.1 * ratios[last / 10] {
+        return Ok((original, false));
+    }
+    let index = |bpm| local.tempos.partition_point(|v| *v < bpm).min(local.tempos.len() - 1);
+    let gain: f64 = evidence.iter().zip(&curve).zip(&original_curve).map(|((scores, &new), &old)| {
+        let j = index(old);
+        let old_score = scores[j].max(scores[j.saturating_sub(1)]);
+        scores[index(new)] - old_score + 0.095 * (distance(old) - distance(new))
+    }).sum();
+    // 反覆換速常是弱音或切分音造成的錯鎖，需要比一次明確的變速更多證據。
+    let reversal = |curve: &[f64]| {
+        let movement = curve.windows(2).map(|pair| (pair[1] / pair[0]).log2().abs()).sum::<f64>();
+        movement - (curve[curve.len() - 1] / curve[0]).log2().abs()
+    };
+    let reversal_cost = (reversal(&curve) - reversal(&original_curve)).max(0.0);
+    if gain <= 0.019 * curve.len() as f64 + reversal_cost {
+        return Ok((original, false));
+    }
+    let bpm = hint.unwrap_or(ranked[ranked.len() / 2]);
+    Ok((Tempo { bpm, periods: local.periods(&curve, envelope.len()) }, true))
+}
+
+/// 試每個起音當拍點，找出同時對得上重拍、且空拍最少的速度。
+fn accent_agreement(peaks: &[(f64, f64)], length: f64, period: f64) -> f64 {
+    if peaks.len() < 3 {
+        return 0.0;
+    }
+    let pulses = length / period;
+    let total = peaks.iter().map(|(_, weight)| weight).sum::<f64>();
+    let mut occupied = vec![0.0_f64; pulses.ceil() as usize + 2];
+    peaks.iter().map(|(anchor, _)| {
+        occupied.fill(0.0);
+        let phase = (anchor / period).fract();
+        for (frame, weight) in peaks {
+            let pulse = frame / period + 1.0 - phase;
+            let index = pulse.round();
+            let close = (1.0 - (pulse - index).abs() / 0.18).max(0.0);
+            occupied[index as usize] = occupied[index as usize].max(weight * close);
+        }
+        let matched: f64 = occupied.iter().sum();
+        0.58 * matched / total + 0.42 * (matched / pulses).min(1.0)
+    }).fold(0.0, f64::max)
 }
 
 fn is_steady(curve: &[f64]) -> bool {
@@ -201,20 +307,20 @@ impl Local {
     /// 零星幾秒的雜訊或切分音因此不會讓速度跳來跳去。prior 是各種速度的倍率與扣分。
     fn curve(&self, prior: impl Fn(f64) -> (f64, f64)) -> Vec<f64> {
         let priors: Vec<_> = self.tempos.iter().map(|bpm| prior(*bpm)).collect();
-        self.path(&self.matches, |_, i, value| value * priors[i].0 - priors[i].1)
+        self.path(&self.matches, None, |_, i, value| value * priors[i].0 - priors[i].1)
     }
 
     /// 在 rough 附近重新找一次，八度維持不變。
     fn refine(&self, rough: &[f64]) -> Vec<f64> {
         /// 最多離 rough 幾個八度，遠小於會誤認成別種節奏的 1.5 倍。
         const REACH: f64 = 0.25;
-        self.path(&self.details, |time, i, value| {
+        self.path(&self.details, None, |time, i, value| {
             if (self.tempos[i] / rough[time]).log2().abs() <= REACH { value } else { -1.0 }
         })
     }
 
     /// 分數總和最高的一條曲線。score 由時刻、第幾種速度與吻合程度算出分數。
-    fn path(&self, matches: &[Vec<f64>], score: impl Fn(usize, usize, f64) -> f64) -> Vec<f64> {
+    fn path(&self, matches: &[Vec<f64>], jump_cost: Option<f64>, score: impl Fn(usize, usize, f64) -> f64) -> Vec<f64> {
         /// 速度改變一個八度扣的分數；每個時刻完全吻合是 1 分。
         const CHANGE: f64 = 2.5;
         let cost = CHANGE / Self::STEPS;
@@ -222,9 +328,14 @@ impl Local {
         if count == 0 {
             return Vec::new();
         }
-        let mut totals = vec![0.0; count];
+        let mut totals = vec![0.0_f64; count];
         let mut origins: Vec<Vec<usize>> = Vec::with_capacity(matches.len());
         for (time, matches) in matches.iter().enumerate() {
+            // 短窗有重拍佐證時，可以直接換速，代價不必比逐步加速還高。
+            let jump = jump_cost.and_then(|cost| {
+                totals.iter().copied().enumerate().max_by(|(_, a), (_, b)| a.total_cmp(b))
+                    .map(|(index, score)| (index, score - cost))
+            });
             // 扣分和距離成正比，往兩個方向各掃一次就能找出每種速度最好的來源。
             let mut from: Vec<usize> = (0..count).collect();
             let mut pass = |to: usize, other: usize| {
@@ -235,6 +346,9 @@ impl Local {
             (1..count).for_each(|i| pass(i, i - 1));
             (1..count).rev().for_each(|i| pass(i - 1, i));
             for (i, (total, value)) in totals.iter_mut().zip(matches).enumerate() {
+                if let Some((index, score)) = jump.filter(|(_, score)| score > total) {
+                    (*total, from[i]) = (score, index);
+                }
                 *total += score(time, i, *value);
             }
             origins.push(from);
@@ -285,6 +399,15 @@ pub fn track(envelope: &[f64], period: f64, tightness: f64) -> Result<Vec<usize>
 
 /// 同 [`track`]，但每一格用自己的拍距（見 [`follow`]）。
 pub fn track_varying(envelope: &[f64], periods: &[f64], tightness: f64) -> Result<Vec<usize>, &'static str> {
+    track_periods(envelope, periods, tightness, false)
+}
+
+pub(crate) fn track_periods(
+    envelope: &[f64],
+    periods: &[f64],
+    tightness: f64,
+    abrupt: bool,
+) -> Result<Vec<usize>, &'static str> {
     let valid = |period: &f64| period.is_finite() && *period >= 2.0;
     if periods.len() != envelope.len() || !periods.iter().all(valid) || !tightness.is_finite() || tightness < 0.0 {
         return Err("拍點追蹤需要有效的拍距與緊密度");
@@ -303,7 +426,7 @@ pub fn track_varying(envelope: &[f64], periods: &[f64], tightness: f64) -> Resul
         .sum::<f64>()
         / (envelope.len() - 1) as f64;
     let divisor = variance.sqrt() + 1e-9 / peak;
-    let mut known = 0.0;
+    let mut known = (0.0, 0.0);
     let (mut nearest, mut farthest, mut penalties) = (0, 0, Vec::new());
 
     let mut scores = Vec::with_capacity(envelope.len());
@@ -312,14 +435,26 @@ pub fn track_varying(envelope: &[f64], periods: &[f64], tightness: f64) -> Resul
         let local = (value / peak) / divisor;
         let mut best = f64::NEG_INFINITY;
         let period = periods[i];
-        if period != known {
+        // 換速前跨過來的一拍可能還在舊速度上。只在拍距於一拍內變動很大時，
+        // 才讓追蹤器同時接受新舊拍距，避免過渡處加拍或漏拍。
+        let incoming = if abrupt {
+            let earlier = periods[i.saturating_sub(period.round() as usize)];
+            if period.max(earlier) > 1.15 * period.min(earlier) { earlier } else { period }
+        } else {
+            period
+        };
+        if (period, incoming) != known {
             // 速度沒變就沿用上一格算好的扣分。
-            known = period;
-            nearest = (period / 2.0).round_ties_even() as usize;
-            farthest = (2.0 * period).round_ties_even() as usize;
+            known = (period, incoming);
+            nearest = (period.min(incoming) / 2.0).round_ties_even() as usize;
+            farthest = (2.0 * period.max(incoming)).round_ties_even() as usize;
             penalties.clear();
             let lags = nearest..=farthest.min(envelope.len() - 1);
-            penalties.extend(lags.map(|lag| -tightness * (lag as f64 / period).ln().powi(2)));
+            penalties.extend(lags.map(|lag| {
+                let current = (lag as f64 / period).ln().powi(2);
+                let error = if incoming == period { current } else { current.min((lag as f64 / incoming).ln().powi(2)) };
+                -tightness * error
+            }));
         }
         if i >= farthest {
             // 與原版相同，分數相同時優先保留較遠的前一拍。

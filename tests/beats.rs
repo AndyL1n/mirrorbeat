@@ -3,6 +3,7 @@
 use mirrorbeat::{
     beats::analyse,
     onset::{self, HOP, SAMPLE_RATE},
+    planner::{align_to_beats, Schedule},
     tempo,
 };
 
@@ -317,4 +318,43 @@ fn benchmark_five_minutes() {
     };
     println!("single tempo {:.0} ms", time(&|| drop(single(&samples, None))));
     println!("following {:.0} ms", time(&|| drop(analyse(&samples, None))));
+}
+
+#[test]
+fn short_accelerations_keep_the_photos_on_the_detected_beat() {
+    let jump_at = |switch: f64, slow: f64, fast: f64| -> Curve {
+        Box::new(move |time| if time < switch { slow } else { fast })
+    };
+    let cases = [
+        ("短前奏", 20.0, Kind::Click, jump_at(5.0, 76.0, 143.0), None, None, (1.0, 4.5), (7.0, 17.0)),
+        ("漸快", 24.0, Kind::Hats, Box::new(|time| 73.0 + 82.0 * time / 24.0), None, None, (2.0, 8.0), (16.0, 22.0)),
+        ("弱前奏", 30.0, Kind::Hats, jump_at(15.0, 90.0, 150.0), None, Some(15.0), (3.0, 12.0), (17.0, 28.0)),
+        ("快段誤判為半速", 32.0, Kind::Hats, jump_at(10.0, 84.0, 165.0), None, None, (2.0, 8.0), (12.0, 29.0)),
+        ("指定慢段速度", 32.0, Kind::Click, jump_at(10.0, 80.0, 160.0), Some(80.0), None, (2.0, 8.0), (12.0, 29.0)),
+    ];
+    for (name, seconds, kind, bpm, hint, soft_until, early, late) in cases {
+        let truth = beat_times(seconds, bpm);
+        let mut samples = render(kind, &truth, seconds);
+        if let Some(soft_until) = soft_until {
+            // 較輕的前奏仍有主拍，鼓組進來時不該把前奏帶成倍速。
+            samples[..(soft_until * RATE) as usize].iter_mut().for_each(|sample| *sample *= 0.04);
+        }
+        let found = analyse(&samples, hint).unwrap();
+        let plan = align_to_beats(&Schedule {
+            duration: seconds,
+            photos: truth.len() / 2 - 1,
+            beats_per_photo: 2,
+            holds: &[],
+            fill_audio: false,
+        }, &found.beats, 0, false).unwrap();
+        assert!(plan.notice.is_none(), "{name}：{plan:?}");
+        let cuts: Vec<_> = plan.spans.iter().map(|span| span.end).collect();
+        for part in [early, late] {
+            let (precision, recall) = shares(&found.beats, &truth, part);
+            assert!(precision >= 0.9 && recall >= 0.9, "{name} {part:?}：{precision:.2}/{recall:.2}");
+            assert!(shares(&cuts, &truth, part).0 >= 0.9, "{name} {part:?}：{cuts:?}");
+            assert!((spacing(&cuts, part) / (2.0 * spacing(&truth, part)) - 1.0).abs() < 0.06,
+                "{name} {part:?}：每張照片應停留兩拍");
+        }
+    }
 }
