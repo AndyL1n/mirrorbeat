@@ -499,3 +499,127 @@ fn a_brief_dip_in_the_main_beat_does_not_double_the_rest_of_the_song() {
         assert!(restored.all(|span| (span.end - span.start - 1.2).abs() <= CLOSE), "{hint:?}");
     }
 }
+
+#[test]
+fn a_later_acceleration_does_not_promote_earlier_subdivisions() {
+    const END: f64 = 31.0;
+    let add_slow = |samples: &mut [f32], truth: &mut Vec<f64>, mut time, until| {
+        while time < until {
+            let gain = if truth.len() % 4 == 0 { 1.10 } else { 0.85 };
+            decaying_tone(samples, time, gain, 176.0, 0.090);
+            if time > 8.0 {
+                decaying_tone(samples, time + 0.30, 0.60, 2500.0, 0.042);
+            }
+            truth.push(time);
+            time += 0.60;
+        }
+        time
+    };
+    for change in [16.0, 22.0] {
+        let mut opening = vec![0.0; (END * RATE) as usize];
+        let mut opening_beats = Vec::new();
+        let next = add_slow(&mut opening, &mut opening_beats, 0.25, change);
+        for fast_until in [None, Some(END - 0.10), Some(change + 6.5)] {
+            let mut samples = opening.clone();
+            let mut truth = opening_beats.clone();
+            let returning = fast_until.is_some_and(|until| until < END - 0.10);
+            let end = if returning { 37.0 } else { END };
+            samples.resize((end * RATE) as usize, 0.0);
+            let mut sections = vec![((9.8, change - 1.5), 1.20)];
+            if let Some(until) = fast_until {
+                let mut time = next + 0.126;
+                let mut beat = 0;
+                while time < until {
+                    match beat % 4 {
+                        0 => decaying_tone(&mut samples, time, 1.10, 176.0, 0.090),
+                        2 => decaying_tone(&mut samples, time, 0.85, 176.0, 0.090),
+                        _ => decaying_tone(&mut samples, time, 0.60, 2500.0, 0.042),
+                    }
+                    truth.push(time);
+                    time += 0.30;
+                    beat += 1;
+                }
+                sections.push(((change + 1.5, until.min(end - 0.5) - 0.5), 0.60));
+                if returning {
+                    let resume = next + ((time - next) / 0.60).ceil() * 0.60;
+                    add_slow(&mut samples, &mut truth, resume, end - 0.10);
+                    sections.push(((resume + 1.5, end - 0.8), 1.20));
+                }
+            } else {
+                add_slow(&mut samples, &mut truth, next, end - 0.10);
+                sections.push(((change + 1.5, end - 1.0), 1.20));
+            }
+            for hint in [None, Some(100.0)] {
+                let found = analyse(&samples, hint).unwrap();
+                let schedule = Schedule {
+                    duration: end, photos: truth.len() / 2 - 1, beats_per_photo: 2, holds: &[], fill_audio: false,
+                };
+                let expected = align_to_beats(&schedule, &truth, 0, false).unwrap();
+                let actual = align_to_beats(&schedule, &found.beats, 0, false).unwrap();
+                let cuts: Vec<_> = actual.spans.iter().map(|span| span.end).collect();
+                let label = (change, fast_until, hint);
+                assert!(actual.notice.is_none(), "{label:?}");
+                for &(part, hold) in &sections {
+                    let (precision, recall) = shares(&found.beats, &truth, part);
+                    assert!(precision >= 0.9 && recall >= 0.9, "{label:?} {part:?}：{precision:.2}/{recall:.2}");
+                    assert!((spacing(&cuts, part) - hold).abs() <= CLOSE, "{label:?} {part:?}：{cuts:?}");
+                }
+                let expected_end = expected.spans.last().unwrap().end;
+                let actual_end = actual.spans.last().unwrap().end;
+                let (early_margin, late_margin) = match (fast_until, returning) {
+                    (Some(_), false) => (0.30 + CLOSE, 0.60 + CLOSE),
+                    _ => (1.20 + CLOSE, 1.20 + CLOSE),
+                };
+                assert!((expected_end - early_margin..=expected_end + late_margin).contains(&actual_end),
+                    "{label:?} end {actual_end:.3}/{expected_end:.3}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_returning_beat_grid_keeps_its_phase_after_a_long_passage() {
+    const BPM: f64 = 108.0;
+    const PERIOD: f64 = 60.0 / BPM;
+    const END: f64 = 51.2;
+    let mut samples = vec![0.0; (END * RATE) as usize];
+    let mut truth = Vec::new();
+    let mut time = PERIOD / 3.0;
+    let add_slow = |samples: &mut [f32], truth: &mut Vec<f64>, time| {
+        let gain = if truth.len() % 4 == 0 { 1.13 } else { 0.85 };
+        decaying_tone(samples, time, gain, 188.0, 0.085);
+        if time > 7.1 {
+            decaying_tone(samples, time + PERIOD * 0.5, 0.65, 3600.0, 0.044);
+        }
+        truth.push(time);
+    };
+    while time < 29.1 {
+        add_slow(&mut samples, &mut truth, time);
+        time += PERIOD;
+    }
+    let next = time;
+    time -= 0.105;
+    let mut beat = 0;
+    while time < 39.4 {
+        match beat % 4 {
+            0 => decaying_tone(&mut samples, time, 1.13, 188.0, 0.085),
+            2 => decaying_tone(&mut samples, time, 0.85, 188.0, 0.085),
+            _ => decaying_tone(&mut samples, time, 0.65, 3600.0, 0.044),
+        }
+        truth.push(time);
+        time += PERIOD * 0.5;
+        beat += 1;
+    }
+    time = next + ((time - next) / PERIOD).ceil() * PERIOD;
+    while time < END - 0.1 {
+        add_slow(&mut samples, &mut truth, time);
+        time += PERIOD;
+    }
+    for hint in [None, Some(BPM)] {
+        let found = analyse(&samples, hint).unwrap();
+        for part in [(9.0, 27.5), (30.7, 38.4), (41.5, 50.2)] {
+            let (precision, recall) = shares(&found.beats, &truth, part);
+            assert!(precision >= 0.9 && recall >= 0.9, "{hint:?} {part:?}：{precision:.2}/{recall:.2}");
+        }
+    }
+}
