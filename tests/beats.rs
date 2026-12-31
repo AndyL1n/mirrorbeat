@@ -3,11 +3,12 @@
 use mirrorbeat::{
     beats::analyse,
     onset::{self, HOP, SAMPLE_RATE},
+    planner::{align_to_beats, Schedule},
     tempo,
 };
 
 const RATE: f64 = SAMPLE_RATE as f64;
-/// 切點離真正的拍點多近才算準。
+/// 偵測拍點與切點允許的時間誤差，單位是秒。
 const CLOSE: f64 = 0.07;
 
 /// 每次都一樣的雜訊，介於 -1 與 1。
@@ -117,7 +118,7 @@ fn single(samples: &[f32], bpm: Option<f64>) -> Vec<f64> {
     frames.into_iter().map(|frame| frame as f64 / rate).collect()
 }
 
-/// 歌曲的前半與後半；切點落在真正拍點上的比例。
+/// 歌曲前半與後半的拍點精確率及召回率。
 fn halves(found: &[f64], truth: &[f64]) -> [(f64, f64); 2] {
     [(0.0, HALF), (HALF, SECONDS)].map(|part| shares(found, truth, part))
 }
@@ -282,7 +283,7 @@ fn a_given_tempo_chooses_the_octave_and_still_follows_changes() {
     assert!(analyse(&samples, Some(0.5)).is_err() && analyse(&samples, Some(f64::NAN)).is_err());
 }
 
-/// 修改前後的比較表，數字是「切點落在拍點上／找到的拍點」的百分比。
+/// 單一速度與局部速度的比較表，數字是拍點精確率及召回率的百分比。
 #[test]
 #[ignore = "手動比較單一速度與跟著變速的結果"]
 fn compare_with_a_single_tempo() {
@@ -317,4 +318,308 @@ fn benchmark_five_minutes() {
     };
     println!("single tempo {:.0} ms", time(&|| drop(single(&samples, None))));
     println!("following {:.0} ms", time(&|| drop(analyse(&samples, None))));
+}
+
+#[test]
+fn short_accelerations_keep_the_photos_on_the_detected_beat() {
+    let jump_at = |switch: f64, slow: f64, fast: f64| -> Curve {
+        Box::new(move |time| if time < switch { slow } else { fast })
+    };
+    let cases = [
+        ("短前奏", 20.0, Kind::Click, jump_at(5.0, 76.0, 143.0), None, None, (1.0, 4.5), (7.0, 17.0)),
+        ("漸快", 24.0, Kind::Hats, Box::new(|time| 73.0 + 82.0 * time / 24.0), None, None, (2.0, 8.0), (16.0, 22.0)),
+        ("弱前奏", 30.0, Kind::Hats, jump_at(15.0, 90.0, 150.0), None, Some(15.0), (3.0, 12.0), (17.0, 28.0)),
+        ("快段誤判為半速", 32.0, Kind::Hats, jump_at(10.0, 84.0, 165.0), None, None, (2.0, 8.0), (12.0, 29.0)),
+        ("指定慢段速度", 32.0, Kind::Click, jump_at(10.0, 80.0, 160.0), Some(80.0), None, (2.0, 8.0), (12.0, 29.0)),
+    ];
+    for (name, seconds, kind, bpm, hint, soft_until, early, late) in cases {
+        let truth = beat_times(seconds, bpm);
+        let mut samples = render(kind, &truth, seconds);
+        if let Some(soft_until) = soft_until {
+            // 較輕的前奏仍有主拍，鼓組進來時不該把前奏帶成倍速。
+            samples[..(soft_until * RATE) as usize].iter_mut().for_each(|sample| *sample *= 0.04);
+        }
+        let found = analyse(&samples, hint).unwrap();
+        let plan = align_to_beats(&Schedule {
+            duration: seconds,
+            photos: truth.len() / 2 - 1,
+            beats_per_photo: 2,
+            holds: &[],
+            fill_audio: false,
+        }, &found.beats, 0, false).unwrap();
+        assert!(plan.notice.is_none(), "{name}：{plan:?}");
+        let cuts: Vec<_> = plan.spans.iter().map(|span| span.end).collect();
+        for part in [early, late] {
+            let (precision, recall) = shares(&found.beats, &truth, part);
+            assert!(precision >= 0.9 && recall >= 0.9, "{name} {part:?}：{precision:.2}/{recall:.2}");
+            assert!(shares(&cuts, &truth, part).0 >= 0.9, "{name} {part:?}：{cuts:?}");
+            assert!((spacing(&cuts, part) / (2.0 * spacing(&truth, part)) - 1.0).abs() < 0.06,
+                "{name} {part:?}：每張照片應停留兩拍");
+        }
+    }
+}
+
+#[test]
+fn added_eighth_notes_keep_the_beat_but_a_real_doubling_changes_the_plan() {
+    const END: f64 = 20.0;
+    for (bpm, doubles, pitch, subdivision) in [
+        (94.0, false, 2500.0, 0.55),
+        (100.0, false, 2500.0, 0.55),
+        (100.0, false, 2500.0, 0.60),
+        (100.0, false, 176.0, 0.60),
+        (106.0, false, 2500.0, 0.69),
+        (80.0, true, 2500.0, 0.55),
+        (100.0, true, 2500.0, 0.55),
+    ] {
+        let mut samples = vec![0.0; (END * RATE) as usize];
+        let period = 60.0 / bpm;
+        let mut time = 0.25;
+        let mut truth = Vec::new();
+        while time < END - 0.1 {
+            let amplitude = if truth.len() % 4 == 0 { 1.1 } else { 0.85 };
+            truth.push(time);
+            decaying_tone(&mut samples, time, amplitude, 176.0, 0.09);
+            if time > 8.0 && !doubles {
+                decaying_tone(&mut samples, time + period / 2.0, subdivision, pitch, 0.042);
+            }
+            time += if time > 8.0 && doubles { period / 2.0 } else { period };
+        }
+
+        for hint in [None, Some(bpm)] {
+            let found = analyse(&samples, hint).unwrap();
+            if let Some(hint) = hint {
+                assert_eq!(found.bpm, hint);
+            }
+            for part in [(1.0, 6.5), (9.5, 19.0)] {
+                assert_eq!(shares(&found.beats, &truth, part), (1.0, 1.0), "{bpm} {doubles} {hint:?} {part:?}");
+            }
+            let plan = align_to_beats(&Schedule {
+                duration: END,
+                photos: truth.len() / 2 - 1,
+                beats_per_photo: 2,
+                holds: &[],
+                fill_audio: false,
+            }, &found.beats, 0, false).unwrap();
+            let late: Vec<_> = plan.spans.iter().filter(|span| (10.0..13.5).contains(&span.start)).collect();
+            let want = if doubles { period } else { 2.0 * period };
+            assert!(late.len() >= 2);
+            assert!(late.iter().all(|span| (span.end - span.start - want).abs() <= CLOSE), "{bpm} {doubles} {hint:?} {late:?}");
+        }
+    }
+}
+
+fn decaying_tone(samples: &mut [f32], at: f64, amplitude: f64, pitch: f64, duration: f64) {
+    let start = (at * RATE).round() as usize;
+    let length = (duration * RATE) as usize;
+    for (i, sample) in samples.iter_mut().skip(start).take(length).enumerate() {
+        let time = i as f64 / RATE;
+        *sample += (amplitude * (std::f64::consts::TAU * pitch * time).sin()
+            * (-5.0 * time / duration).exp()) as f32;
+    }
+}
+
+#[test]
+fn a_displaced_or_drifting_fast_beat_is_not_a_subdivision_of_the_opening() {
+    for (bpm, end, change, offset, ratio, pitch, gain, length) in [
+        (100.0, 24.0, 9.0, 0.080, (2.0, 2.0), 2500.0, 0.60, 0.042),
+        (100.0, 24.0, 9.0, 0.126, (2.0, 2.0), 2500.0, 0.60, 0.042),
+        (100.0, 24.0, 9.0, 0.180, (2.0, 2.0), 2500.0, 0.60, 0.042),
+        (100.0, 24.0, 9.0, 0.0, (1.91, 2.07), 2500.0, 0.60, 0.042),
+        (100.0, 24.0, 9.0, 0.040, (2.0, 2.04), 176.0, 0.60, 0.090),
+        (93.0, 23.0, 7.4, 0.097, (2.0, 2.0), 850.0, 0.66, 0.053),
+        (107.0, 35.0, 14.8, -0.111, (2.0, 2.0), 3850.0, 0.71, 0.035),
+    ] {
+        let period = 60.0 / bpm;
+        let mut samples = vec![0.0; (end * RATE) as usize];
+        let mut truth = Vec::new();
+        let mut time = 0.25;
+        while time < change {
+            let gain = if truth.len() % 4 == 0 { 1.10 } else { 0.85 };
+            decaying_tone(&mut samples, time, gain, 176.0, 0.09);
+            truth.push(time);
+            time += period;
+        }
+        time += offset;
+        let mut beat = 0;
+        while time < end - 0.10 {
+            match beat % 4 {
+                0 => decaying_tone(&mut samples, time, 1.10, 176.0, 0.09),
+                2 => decaying_tone(&mut samples, time, 0.85, 176.0, 0.09),
+                _ => decaying_tone(&mut samples, time, gain, pitch, length),
+            }
+            truth.push(time);
+            let speed = ratio.0 + (ratio.1 - ratio.0) * (time - change) / (end - change);
+            time += period / speed;
+            beat += 1;
+        }
+        let check = (change + 2.5, end - 1.5);
+        for hint in [None, Some(bpm)] {
+            let found = analyse(&samples, hint).unwrap();
+            let (precision, recall) = shares(&found.beats, &truth, check);
+            assert!(precision >= 0.9 && recall >= 0.9, "{bpm} {offset} {ratio:?} {hint:?}：{precision:.2}/{recall:.2}");
+            let plan = align_to_beats(&Schedule {
+                duration: end,
+                photos: truth.len() / 2 - 1,
+                beats_per_photo: 2,
+                holds: &[],
+                fill_audio: false,
+            }, &found.beats, 0, false).unwrap();
+            let cuts: Vec<_> = plan.spans.iter().map(|span| span.end).collect();
+            assert!(shares(&cuts, &truth, check).0 >= 0.9, "{bpm} {offset} {ratio:?} {hint:?}");
+            assert!((spacing(&cuts, check) - 2.0 * spacing(&truth, check)).abs() <= CLOSE);
+        }
+    }
+}
+
+#[test]
+fn a_brief_dip_in_the_main_beat_does_not_double_the_rest_of_the_song() {
+    const END: f64 = 28.0;
+    let mut samples = vec![0.0; (END * RATE) as usize];
+    let mut truth = Vec::new();
+    let mut time = 0.25;
+    while time < END - 0.10 {
+        let gain = if truth.len() % 4 == 0 { 1.10 } else { 0.85 };
+        let duck = if (10.5..12.9).contains(&time) { 0.15 } else { 1.0 };
+        decaying_tone(&mut samples, time, gain * duck, 176.0, 0.090);
+        if time > 8.0 {
+            decaying_tone(&mut samples, time + 0.30, 0.60, 176.0, 0.042);
+        }
+        truth.push(time);
+        time += 0.60;
+    }
+    for hint in [None, Some(100.0)] {
+        let found = analyse(&samples, hint).unwrap();
+        assert_eq!(shares(&found.beats, &truth, (15.4, 27.0)), (1.0, 1.0), "{hint:?}");
+        let plan = align_to_beats(&Schedule {
+            duration: END, photos: 22, beats_per_photo: 2, holds: &[], fill_audio: false,
+        }, &found.beats, 0, false).unwrap();
+        assert!(plan.notice.is_none());
+        let mut restored = plan.spans.iter().filter(|span| (15.5..18.5).contains(&span.start)).peekable();
+        assert!(restored.peek().is_some());
+        assert!(restored.all(|span| (span.end - span.start - 1.2).abs() <= CLOSE), "{hint:?}");
+    }
+}
+
+#[test]
+fn a_later_acceleration_does_not_promote_earlier_subdivisions() {
+    const END: f64 = 31.0;
+    let add_slow = |samples: &mut [f32], truth: &mut Vec<f64>, mut time, until| {
+        while time < until {
+            let gain = if truth.len() % 4 == 0 { 1.10 } else { 0.85 };
+            decaying_tone(samples, time, gain, 176.0, 0.090);
+            if time > 8.0 {
+                decaying_tone(samples, time + 0.30, 0.60, 2500.0, 0.042);
+            }
+            truth.push(time);
+            time += 0.60;
+        }
+        time
+    };
+    for change in [16.0, 22.0] {
+        let mut opening = vec![0.0; (END * RATE) as usize];
+        let mut opening_beats = Vec::new();
+        let next = add_slow(&mut opening, &mut opening_beats, 0.25, change);
+        for fast_until in [None, Some(END - 0.10), Some(change + 6.5)] {
+            let mut samples = opening.clone();
+            let mut truth = opening_beats.clone();
+            let returning = fast_until.is_some_and(|until| until < END - 0.10);
+            let end = if returning { 37.0 } else { END };
+            samples.resize((end * RATE) as usize, 0.0);
+            let mut sections = vec![((9.8, change - 1.5), 1.20)];
+            if let Some(until) = fast_until {
+                let mut time = next + 0.126;
+                let mut beat = 0;
+                while time < until {
+                    match beat % 4 {
+                        0 => decaying_tone(&mut samples, time, 1.10, 176.0, 0.090),
+                        2 => decaying_tone(&mut samples, time, 0.85, 176.0, 0.090),
+                        _ => decaying_tone(&mut samples, time, 0.60, 2500.0, 0.042),
+                    }
+                    truth.push(time);
+                    time += 0.30;
+                    beat += 1;
+                }
+                sections.push(((change + 1.5, until.min(end - 0.5) - 0.5), 0.60));
+                if returning {
+                    let resume = next + ((time - next) / 0.60).ceil() * 0.60;
+                    add_slow(&mut samples, &mut truth, resume, end - 0.10);
+                    sections.push(((resume + 1.5, end - 0.8), 1.20));
+                }
+            } else {
+                add_slow(&mut samples, &mut truth, next, end - 0.10);
+                sections.push(((change + 1.5, end - 1.0), 1.20));
+            }
+            for hint in [None, Some(100.0)] {
+                let found = analyse(&samples, hint).unwrap();
+                let schedule = Schedule {
+                    duration: end, photos: truth.len() / 2 - 1, beats_per_photo: 2, holds: &[], fill_audio: false,
+                };
+                let expected = align_to_beats(&schedule, &truth, 0, false).unwrap();
+                let actual = align_to_beats(&schedule, &found.beats, 0, false).unwrap();
+                let cuts: Vec<_> = actual.spans.iter().map(|span| span.end).collect();
+                let label = (change, fast_until, hint);
+                assert!(actual.notice.is_none(), "{label:?}");
+                for &(part, hold) in &sections {
+                    let (precision, recall) = shares(&found.beats, &truth, part);
+                    assert!(precision >= 0.9 && recall >= 0.9, "{label:?} {part:?}：{precision:.2}/{recall:.2}");
+                    assert!((spacing(&cuts, part) - hold).abs() <= CLOSE, "{label:?} {part:?}：{cuts:?}");
+                }
+                let expected_end = expected.spans.last().unwrap().end;
+                let actual_end = actual.spans.last().unwrap().end;
+                let (early_margin, late_margin) = match (fast_until, returning) {
+                    (Some(_), false) => (0.30 + CLOSE, 0.60 + CLOSE),
+                    _ => (1.20 + CLOSE, 1.20 + CLOSE),
+                };
+                assert!((expected_end - early_margin..=expected_end + late_margin).contains(&actual_end),
+                    "{label:?} end {actual_end:.3}/{expected_end:.3}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_returning_beat_grid_keeps_its_phase_after_a_long_passage() {
+    const BPM: f64 = 108.0;
+    const PERIOD: f64 = 60.0 / BPM;
+    const END: f64 = 51.2;
+    let mut samples = vec![0.0; (END * RATE) as usize];
+    let mut truth = Vec::new();
+    let mut time = PERIOD / 3.0;
+    let add_slow = |samples: &mut [f32], truth: &mut Vec<f64>, time| {
+        let gain = if truth.len() % 4 == 0 { 1.13 } else { 0.85 };
+        decaying_tone(samples, time, gain, 188.0, 0.085);
+        if time > 7.1 {
+            decaying_tone(samples, time + PERIOD * 0.5, 0.65, 3600.0, 0.044);
+        }
+        truth.push(time);
+    };
+    while time < 29.1 {
+        add_slow(&mut samples, &mut truth, time);
+        time += PERIOD;
+    }
+    let next = time;
+    time -= 0.105;
+    let mut beat = 0;
+    while time < 39.4 {
+        match beat % 4 {
+            0 => decaying_tone(&mut samples, time, 1.13, 188.0, 0.085),
+            2 => decaying_tone(&mut samples, time, 0.85, 188.0, 0.085),
+            _ => decaying_tone(&mut samples, time, 0.65, 3600.0, 0.044),
+        }
+        truth.push(time);
+        time += PERIOD * 0.5;
+        beat += 1;
+    }
+    time = next + ((time - next) / PERIOD).ceil() * PERIOD;
+    while time < END - 0.1 {
+        add_slow(&mut samples, &mut truth, time);
+        time += PERIOD;
+    }
+    for hint in [None, Some(BPM)] {
+        let found = analyse(&samples, hint).unwrap();
+        for part in [(9.0, 27.5), (30.7, 38.4), (41.5, 50.2)] {
+            let (precision, recall) = shares(&found.beats, &truth, part);
+            assert!(precision >= 0.9 && recall >= 0.9, "{hint:?} {part:?}：{precision:.2}/{recall:.2}");
+        }
+    }
 }

@@ -57,6 +57,9 @@ typedef struct MbDetectResult {
  */
 const char *mb_core_version(void);
 
+/** 回傳拍點分析方法的版本，可和已儲存的拍點一起記錄。 */
+uint32_t mb_beats_version(void);
+
 /**
  * 分析單聲道 float 波形的速度（BPM）與拍點時間（秒）。
  *

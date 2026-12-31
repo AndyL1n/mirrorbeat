@@ -79,6 +79,9 @@ public enum MirrorBeatEngine {
         return String(cString: pointer)
     }
 
+    /// 分析方法的版本與儲存時不同，就應重新分析拍點。
+    public static var beatsVersion: UInt32 { mb_beats_version() }
+
     public static func analyzeBeats(
         samples: [Float],
         bpmOverride: Double? = nil
