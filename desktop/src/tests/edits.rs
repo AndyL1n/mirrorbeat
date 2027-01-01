@@ -102,7 +102,10 @@ fn the_menu_acts_on_every_selected_photo() {
     let open = |window: &mut Window| {
         window.get_by_label("2. 照片 1.png").click();
         window.run_steps(3);
-        window.get_by_label("4. 照片 3.png").click_modifiers(Modifiers::SHIFT);
+        let fourth = window.get_by_label("4. 照片 3.png");
+        let actions = window.get_by_label("加入照片與影片…").rect();
+        assert!(fourth.rect().bottom() <= actions.top(), "部分可見的素材節點不能涵蓋底部按鈕：{:?} / {actions:?}", fourth.rect());
+        fourth.click_modifiers(Modifiers::SHIFT);
         window.run_steps(3);
         window.get_by_label("4. 照片 3.png").click_secondary();
         window.run_steps(3);

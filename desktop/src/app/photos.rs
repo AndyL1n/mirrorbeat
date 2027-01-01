@@ -636,7 +636,8 @@ impl App {
 
     fn photo_cell(&mut self, ui: &Ui, rect: Rect, index: usize, view: &View, moving: bool) {
         let id = ui.scope_id().with(self.document.items[index].id);
-        let response = ui.interact(rect, id, Sense::click_and_drag());
+        // 捲動區邊緣可能只露出半列；無障礙節點與滑鼠都只能操作可見的部分，不能落到下方按鈕。
+        let response = ui.interact(rect.intersect(ui.clip_rect()), id, Sense::click_and_drag());
         let (modifiers, pressed) = ui.input(|input| (input.modifiers, input.pointer.any_pressed()));
         if pressed && response.is_pointer_button_down_on() {
             self.press_item(index, modifiers);
