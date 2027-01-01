@@ -1079,6 +1079,14 @@ fn drop_position(ui: &Ui) -> Option<Pos2> {
 
 #[cfg(test)]
 impl App {
+    /// 把完成結果排入真正的收件佇列，讓測試能確定在套用前取消。
+    pub fn queue_detection(&mut self, results: Vec<(u64, Option<mirrorbeat::detect::Found>)>) -> Arc<AtomicBool> {
+        self.history.commit(&self.document);
+        let cancel = self.start("偵測圓鏡");
+        self.outbox.send(Message::Detected(results, cancel.clone()));
+        cancel
+    }
+
     pub fn document(&self) -> &Document {
         &self.document
     }

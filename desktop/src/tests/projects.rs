@@ -303,10 +303,17 @@ fn opening_says_everything_at_once() {
     let path = stored(&folder, "作品", 1, false);
     let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     data["photos"][0]["conf"] = 0.1.into();
+    // 新匯入預設未對齊；明確建立舊專案已啟用且信心偏低的圓，才應提醒檢查。
+    data["photos"][0]["whole"] = false.into();
+    data["photos"][0]["cx"] = 380.0.into();
+    data["photos"][0]["cy"] = 300.0.into();
+    data["photos"][0]["r"] = 164.0.into();
     fs::write(&path, data.to_string()).unwrap();
     let mut window = window(&folder);
     window.state_mut().open_files(vec![path]);
     idle(&mut window);
+    let shot = &window.state().document().items[0].shot;
+    assert!(!shot.whole && shot.found.is_some_and(|found| found.confidence == 0.1));
     let status = window.state().status();
     for part in ["已開啟專案：作品.mbproj", "1 個素材不在專案旁邊", "主體需要檢查"] {
         assert!(status.contains(part), "{part}：{status}");

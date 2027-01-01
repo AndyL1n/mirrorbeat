@@ -99,7 +99,6 @@ fn the_menu_acts_on_every_selected_photo() {
     fill(&mut window, &folder, 0);
     window.state_mut().document_mut().items[1].shot.skip = true;
     doubt(&mut window, &[0, 2, 3]);
-    let left = |node: &egui_kittest::Node<'_>| node.rect().left();
     let open = |window: &mut Window| {
         window.get_by_label("2. 照片 1.png").click();
         window.run_steps(3);
@@ -107,6 +106,7 @@ fn the_menu_acts_on_every_selected_photo() {
         window.run_steps(3);
         window.get_by_label("4. 照片 3.png").click_secondary();
         window.run_steps(3);
+        assert_eq!(window.state().chosen().1, [1, 2, 3]);
     };
     let sure = |window: &Window| -> Vec<bool> {
         window.state().document().items.iter().map(|item| item.shot.found.unwrap().confidence == 1.0).collect()
@@ -119,8 +119,8 @@ fn the_menu_acts_on_every_selected_photo() {
     // 只有一張不輸出時沒有打勾，按一下就全部不輸出，再按一下全部恢復。
     for skip in [true, false] {
         open(&mut window);
-        // 右側的面板也有一個同名的，選單在它左邊。
-        window.get_all_by_label("不輸出").min_by(|a, b| left(a).total_cmp(&left(b))).unwrap().click();
+        // 彈出選單最後加入；以語義順序選它，不靠可能和底部按鈕重疊的座標排序。
+        window.get_all_by_label("不輸出").last().unwrap().click();
         window.run_steps(3);
         let skips: Vec<bool> = window.state().document().items.iter().map(|item| item.shot.skip).collect();
         assert_eq!(skips, [false, skip, skip, skip]);

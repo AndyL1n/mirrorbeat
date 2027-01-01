@@ -1,17 +1,19 @@
 //! 未對齊的初始取景、明確偵測與舊專案；全部使用合成素材。
 
-use super::{decode, photo, press, settle, wait, window, window_with, Folder, Window};
+use super::{decode, drag, photo, press, settle, wait, window, window_with, Folder, Window};
 use crate::{frames::View, model::Cover};
 use eframe::egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 use mirrorbeat::{
     alignment::{whole, Circle, Fill, Size},
     detect::{Found, Method},
+    encode::{encode_frames, Quality, VideoFormat},
     fx::Trigger,
     photo::open_photo,
     project::{self, Layer},
 };
 use std::fs;
+use std::sync::atomic::Ordering;
 
 fn idle(window: &mut Window) {
     wait(window, "工作", |app| !app.is_busy());
@@ -83,6 +85,30 @@ fn canvas_fit_preserves_full_framing_and_ignores_target_circle() {
 }
 
 #[test]
+fn cancelling_already_queued_results_preserves_mixed_manual_states() {
+    let folder = Folder::new("queued_detection");
+    let mut window = window(&folder);
+    window.state_mut().open_files((0..2).map(|index| photo(&folder.0, index)).collect());
+    idle(&mut window);
+    let circle = Circle { x: 340.0, y: 280.0, radius: 90.0 };
+    let found = Found { circle, method: Method::Manual, confidence: 1.0 };
+    let document = window.state_mut().document_mut();
+    for (index, item) in document.items.iter_mut().enumerate() {
+        item.shot.found = Some(found);
+        item.shot.whole = index == 0;
+    }
+    document.setup.target = Circle { x: 0.3, y: 0.7, radius: 0.2 };
+    let before = document.to_project();
+    let changed = Found { circle: Circle { radius: 60.0, ..circle }, ..found };
+    let results = document.items.iter().map(|item| (item.id, Some(changed))).collect();
+    let cancel = window.state_mut().queue_detection(results);
+    cancel.store(true, Ordering::Relaxed);
+    idle(&mut window);
+    assert_eq!(window.state().document().to_project(), before);
+    assert!(window.state().status().contains("已取消"));
+}
+
+#[test]
 fn old_saved_alignment_and_missing_circles_are_not_redetected_on_open_or_restore() {
     let folder = Folder::new("saved_alignment");
     let mut window = window(&folder);
@@ -143,10 +169,14 @@ fn photo_and_video_preview_and_export_ignore_target_until_detection_succeeds() {
     let folder = Folder::new("unaligned_output");
     let picture = photo(&folder.0, 0);
     let video = folder.0.join("幾何.mp4");
-    let mut command = mirrorbeat::ffmpeg::command(&program);
-    command.args(["-v", "error", "-loop", "1"]).args(mirrorbeat::ffmpeg::media_input(&picture).unwrap());
-    command.args(["-t", "0.4", "-vf", "scale=450:320", "-an", "-pix_fmt", "yuv420p"]).arg(&video);
-    mirrorbeat::ffmpeg::capture(&mut command, &Default::default(), None).unwrap();
+    let frame = open_photo(&picture).unwrap().shrink(450).unwrap();
+    let format = VideoFormat { width: frame.size.width, height: frame.size.height, fps: 10 };
+    encode_frames(&program, &video, false, &format, Quality::default(), None, &Default::default(), |writer| {
+        for _ in 0..4 {
+            writer.write_all(&frame.bgr).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }).unwrap();
     let mut window = window(&folder);
     window.state_mut().open_files(vec![picture.clone(), video]);
     idle(&mut window);
@@ -163,6 +193,11 @@ fn photo_and_video_preview_and_export_ignore_target_until_detection_succeeds() {
     for effects in [false, true] {
         window.state_mut().document_mut().setup.effects.on = effects;
         settle(&mut window);
+        let point = window.state().spot("新的音樂", 0.45);
+        drag(&mut window, point, point);
+        if effects {
+            assert!(window.state().output_zoom() > 1.0, "預覽必須位於節拍放大正在發生的時刻");
+        }
         let preview = window.state().output_pixels();
         assert!(!preview.0.is_empty());
         let render = |window: &mut Window, name: &str| {

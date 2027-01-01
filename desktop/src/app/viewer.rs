@@ -1113,6 +1113,10 @@ fn dashed(painter: &Painter, area: Rect, color: Color32) {
 
 #[cfg(test)]
 impl App {
+    pub fn output_zoom(&self) -> f64 {
+        self.viewer.zoom
+    }
+
     pub fn output_pixels(&self) -> (Vec<u8>, Size) {
         self.viewer.painted.clone()
     }
