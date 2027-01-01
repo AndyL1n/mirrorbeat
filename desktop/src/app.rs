@@ -329,7 +329,15 @@ impl App {
                         self.say(text);
                     }
                 }
-                Message::Detected(results) => self.use_detected(results),
+                Message::Detected(results, cancel) => {
+                    // 偵測已送回但還沒套用時按取消，也不能留下變換。
+                    if cancel.load(Ordering::Relaxed) {
+                        self.busy = None;
+                        self.say("已取消：偵測圓鏡");
+                    } else {
+                        self.use_detected(results);
+                    }
+                }
                 Message::Encoders(report) => {
                     self.probing = false;
                     if self.settings.gpu {
@@ -390,12 +398,10 @@ impl App {
         let first = self.document.items.is_empty();
         self.keep_selection(|app| {
             for loaded in media {
-                let found = loaded.found;
                 let media = app.media(loaded);
-                // 影片裡不一定有主體，沒把握就整張放進畫面，之後還可以改。
-                let whole = media.video.is_some() && found.is_none_or(|found| found.confidence < 0.5);
+                // 新素材保留完整取景，只有使用者要求偵測成功後才對齊。
                 let footage = media.video.as_ref().map(|video| Footage::new(video.seconds));
-                let shot = Shot { name: media.name.clone(), found, whole, footage, ..Shot::new(media.path.to_path_buf()) };
+                let shot = Shot { name: media.name.clone(), whole: true, footage, ..Shot::new(media.path.to_path_buf()) };
                 app.document.items.push(Item::new(media, shot));
             }
             if app.autosort {
@@ -1073,6 +1079,14 @@ fn drop_position(ui: &Ui) -> Option<Pos2> {
 
 #[cfg(test)]
 impl App {
+    /// 把完成結果排入真正的收件佇列，讓測試能確定在套用前取消。
+    pub fn queue_detection(&mut self, results: Vec<(u64, Option<mirrorbeat::detect::Found>)>) -> Arc<AtomicBool> {
+        self.history.commit(&self.document);
+        let cancel = self.start("偵測圓鏡");
+        self.outbox.send(Message::Detected(results, cancel.clone()));
+        cancel
+    }
+
     pub fn document(&self) -> &Document {
         &self.document
     }

@@ -7,6 +7,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      media:
+        description: Regenerate the documentation using synthesized media.
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -23,6 +28,7 @@ jobs:
     timeout-minutes: 30
     env:
       PYTHONUTF8: "1"
+      RUST_BACKTRACE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,9 +48,11 @@ jobs:
       # Compare the program with the previous version, which was written in Python. Each script is a
       # separate step, so one failure does not hide the others. A new script only needs the same two lines.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: "!cancelled()"
         with:
           python-version: "3.13"
       - name: Install what the previous version needs
+        if: "!cancelled()"
         run: >-
           python -m pip install numpy==2.5.5 pillow==13.0.0 opencv-python-headless==5.1.0.95 pillow_heif==1.9.0
           PySide6_Essentials==6.12.1 shiboken6==6.12.1
@@ -69,6 +77,17 @@ jobs:
       - name: Check that the license list is complete
         if: "!cancelled()"
         run: python scripts/licenses.py --check
+      - name: Record documentation with synthesized media
+        if: github.event_name == 'workflow_dispatch' && inputs.media
+        run: python scripts/make_media.py
+      - name: Upload recorded documentation
+        if: github.event_name == 'workflow_dispatch' && inputs.media
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MirrorBeat-documentation
+          path: docs/media/
+          retention-days: 14
+          if-no-files-found: error
       # Everything below runs only after all of the above passed, so a package that can be downloaded is a tested one.
       - name: Package the program
         run: python scripts/build.py

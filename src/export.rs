@@ -493,7 +493,15 @@ fn compose<'scope, 'env>(
         let drawn: Vec<Option<Frame>> = recipes
             .par_iter()
             .zip(&fresh)
-            .map(|(recipe, &fresh)| fresh.then(|| recipe.draw(motion, job.canvas, center)).transpose())
+            .map(|(recipe, &fresh)| {
+                let center = if job.clips[recipe.moment.photo].subject.is_some() {
+                    center
+                } else {
+                    // 未對齊的取景與目標圓無關，節拍放大也以畫布中心為準。
+                    (f64::from(job.canvas.width) / 2.0, f64::from(job.canvas.height) / 2.0)
+                };
+                fresh.then(|| recipe.draw(motion, job.canvas, center)).transpose()
+            })
             .collect::<Result<_, String>>()?;
         let mut shown = last.map(|(_, frame)| frame);
         for frame in drawn {

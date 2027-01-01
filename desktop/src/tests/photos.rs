@@ -36,6 +36,7 @@ fn fill(window: &mut Window, folder: &Path, count: usize) {
     for item in &mut window.state_mut().document_mut().items {
         let circle = Circle { x: 120.0, y: 90.0, radius: 60.0 };
         item.shot.found = Some(Found { circle, method: Method::Manual, confidence: 1.0 });
+        item.shot.whole = false;
     }
     settle(window);
     assert_eq!(order(window), (0..count).collect::<Vec<_>>());
@@ -472,6 +473,40 @@ fn hundreds_of_photos_stay_smooth() {
 }
 
 #[test]
+fn clipped_material_nodes_have_positive_bounds_in_every_view() {
+    let folder = Folder::new("clipped_nodes");
+    let mut window = window(&folder);
+    fill(&mut window, &folder.0, 20);
+    for ((key, code), height) in VIEWS.into_iter().zip([92.0, 42.0, 106.0, 180.0]) {
+        window.set_size(vec2(1440.0, 900.0));
+        press(&mut window, key);
+        window.key_press(Key::Home);
+        settle(&mut window);
+        let check = |window: &Window| {
+            let top = window.get_by_label("檢視方式").rect().bottom();
+            let bottom = window.get_by_label("加入照片與影片…").rect().top();
+            let cells: Vec<_> = (0..20).filter_map(|index| seen(window, index)).collect();
+            assert!(!cells.is_empty());
+            for rect in &cells {
+                assert!(rect.is_positive() && rect.top() >= top && rect.bottom() <= bottom, "{code}：{rect:?}，可見區 {top}～{bottom}");
+            }
+            cells
+        };
+        let cells = check(&window);
+        let partial = cells.last().unwrap().height();
+        // 讓下緣落在一整列的交界；下一列即使被虛擬清單列出，也不能建立零高節點。
+        if partial < height {
+            window.set_size(vec2(1440.0, 900.0 - partial));
+            settle(&mut window);
+            check(&window);
+        }
+        window.key_press(Key::End);
+        settle(&mut window);
+        check(&window);
+    }
+}
+
+#[test]
 fn subjects_are_edited_on_the_previews() {
     let folder = Folder::new("previews");
     let mut window = window(&folder);
@@ -535,8 +570,13 @@ fn escape_cancels_work_and_closes_messages() {
     assert!(window.query_by_label("知道了").is_none());
 
     fill(&mut window, &folder.0, 60);
+    for item in &mut window.state_mut().document_mut().items {
+        item.shot.whole = true;
+        item.shot.found = None;
+    }
+    settle(&mut window);
     let before = window.state().document().to_project().shots;
-    window.get_by_label("全部重新偵測").click();
+    window.get_by_label("全部偵測圓鏡").click();
     window.run_steps(2);
     assert!(window.state().is_busy());
     window.key_press(Key::Escape);

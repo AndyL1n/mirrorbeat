@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### English
+
+- Import desktop photos and videos without circle detection or alignment. Keep the complete image fitted to the existing canvas, independent of the target circle.
+- Add explicit circle detection for selected clips and for all clips. Enable alignment only for successful results; preserve previous settings on failure or cancellation, with one undo/redo step per batch.
+- Preserve saved alignment and manual settings when opening projects, restoring drafts, or returning overlays to the main track, without automatically detecting missing circles. Unaligned clips show no target ring or missing-circle warning, and their beat zoom uses the canvas center.
+- Limit partially visible material rows to the scroll area for mouse and accessibility actions, keeping their click positions clear of the buttons below.
+
+### 繁體中文
+
+- 桌面匯入照片與影片時不偵測圓、不啟用對齊，完整原圖依既有畫布等比適配，不受目標圓影響。
+- 素材面板新增「偵測圓鏡」與「全部偵測圓鏡」。成功的片段才啟用對齊，失敗或取消保留原設定；每批結果可一步復原／重做。
+- 開專案、還原草稿、子畫面放回主畫面時不自動補偵測，保留已存的對齊與手動設定。未對齊片段不畫目標圈、不警告缺圓，節拍放大使用畫布中心。
+- 素材列只露出一部分時，滑鼠與無障礙操作限於捲動區內的可見範圍，避免點擊位置落在底下的按鈕。
+
 ## [2.1.1] - 2026-12-31
 
 ### English

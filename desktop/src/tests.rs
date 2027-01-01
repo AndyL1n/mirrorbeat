@@ -2,6 +2,7 @@
 //!
 //! 設定 MIRRORBEAT_SHOTS 資料夾時會把畫面存成 PNG，方便檢查版面。
 
+mod alignment;
 mod edits;
 mod focus;
 mod inspector;
@@ -29,7 +30,8 @@ use crate::{
 use eframe::egui::{vec2, Key, Modifiers, Pos2, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::{kittest::Queryable, Harness};
 use mirrorbeat::{
-    alignment::Size,
+    alignment::{Circle, Size},
+    detect::{Found, Method},
     overlay::Title,
     project::{self, Sound},
 };
@@ -171,10 +173,12 @@ fn import(window: &mut Window, folder: &Path) {
     window.state_mut().open_files(photos);
     wait(window, "照片", |app| !app.is_busy());
     assert_eq!(window.state().document().items.len(), 4);
-    // 偵測準不準由 test_rust_detect.py 對照；這裡只確認每張都有結果，再換成已知的圓。
+    // 操作對齊的測試明確建立已知圓；新素材本身不應自動偵測。
     for (index, item) in window.state_mut().document_mut().items.iter_mut().enumerate() {
-        let circle = &mut item.shot.found.as_mut().expect("每張都找得到主體").circle;
-        (circle.x, circle.y, circle.radius) = (380.0 + 40.0 * index as f64, 300.0 + 10.0 * index as f64, 164.0);
+        assert!(item.shot.whole && item.shot.found.is_none());
+        let circle = Circle { x: 380.0 + 40.0 * index as f64, y: 300.0 + 10.0 * index as f64, radius: 164.0 };
+        item.shot.found = Some(Found { circle, method: Method::Manual, confidence: 1.0 });
+        item.shot.whole = false;
     }
     let music = song(folder, 8);
     window.state_mut().open_files(vec![music]);

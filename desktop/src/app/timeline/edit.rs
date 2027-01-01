@@ -586,7 +586,7 @@ impl App {
         let same = self.document.items.iter().find(|item| Arc::ptr_eq(&item.media, &cover.media)).map(|item| &item.shot);
         let Layer { path, name, footage, length, origin, .. } = cover.layer;
         let known = origin.map(|origin| (origin.found, origin.whole));
-        let (found, whole) = known.or(same.map(|shot| (shot.found, shot.whole))).unwrap_or_default();
+        let (found, whole) = known.or(same.map(|shot| (shot.found, shot.whole))).unwrap_or((None, true));
         let (hold, seconds) = origin.map_or((0, None), |origin| (origin.hold, origin.seconds));
         let mut shot = Shot { name, footage, found, whole, hold, seconds, ..Shot::new(path) };
         // 影片裁成多長就放多長。照片在子畫面放幾秒和主畫面的節奏無關，仍然照原本的拍數。
@@ -597,9 +597,6 @@ impl App {
         self.document.items.insert(slot, Item::new(cover.media, shot));
         self.document.close_gaps();
         self.select(slot);
-        if found.is_none() && !whole {
-            self.detect_again(&std::collections::BTreeSet::from([slot]));
-        }
     }
 
     fn drop_music(&mut self, music: &Dragged, at: f64, track: u32) {

@@ -507,7 +507,7 @@ impl App {
             }
         }
         if item.shot.whole {
-            caption(&ui.painter_at(area), shown.min, "整張放進畫面，不對齊主體", theme::WEAK);
+            caption(&ui.painter_at(area), shown.min, "原圖／未對齊：整張放進畫面", theme::WEAK);
             return;
         }
         let Some(found) = item.shot.found else {
@@ -764,7 +764,12 @@ impl App {
                 let blended = motion.map(|(motion, moment, previous)| {
                     let small = f64::from(size.width) / f64::from(canvas.width);
                     let previous = previous.as_ref().map(|previous| &previous.pixels[..]);
-                    motion.compose(&moment, &pixels, previous, size, (target.x * small, target.y * small))
+                    let center = if item.subject().is_some() {
+                        (target.x * small, target.y * small)
+                    } else {
+                        (f64::from(size.width) / 2.0, f64::from(size.height) / 2.0)
+                    };
+                    motion.compose(&moment, &pixels, previous, size, center)
                 });
                 let pixels = blended.as_deref().unwrap_or(&pixels);
                 #[cfg(test)]
@@ -1108,6 +1113,14 @@ fn dashed(painter: &Painter, area: Rect, color: Color32) {
 
 #[cfg(test)]
 impl App {
+    pub fn output_zoom(&self) -> f64 {
+        self.viewer.zoom
+    }
+
+    pub fn output_pixels(&self) -> (Vec<u8>, Size) {
+        self.viewer.painted.clone()
+    }
+
     /// 成品預覽裡主體圓心的螢幕位置。
     pub fn output_center(&self) -> Pos2 {
         self.viewer.center

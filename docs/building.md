@@ -97,6 +97,10 @@ cargo test --release --locked -p mirrorbeat-desktop -- --ignored --nocapture off
 [Tests 流程](../.github/workflows/tests.yml)通過所有測試後，會用 MSVC 打包、自檢，再上傳 `MirrorBeat-windows-x64`，保留 14 天。
 在 GitHub 的 Actions 頁面打開那次執行，從最下方的 Artifacts 下載，需要登入 GitHub。
 
+本機沒有建置工具時，可在手動執行 Tests 時勾選 `media`，或執行 `gh workflow run tests.yml --ref <分支> -f media=true`。
+流程會執行 [`scripts/make_media.py`](../scripts/make_media.py)，以同一份原始碼、不開視窗的介面操作與合成素材重錄說明圖，
+上傳 `MirrorBeat-documentation`。下載後將圖片加入同一個修改，仍須通過最後一個 commit 的全部檢查。
+
 推送到 `main` 或開 pull request 時會自動執行。其他分支要手動執行：在 Actions 選 Tests → Run workflow，再選好分支；
 或是用 [GitHub CLI](https://cli.github.com/)：
 
