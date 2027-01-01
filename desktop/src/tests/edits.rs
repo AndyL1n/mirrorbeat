@@ -102,14 +102,14 @@ fn the_menu_acts_on_every_selected_photo() {
     let mut attempt = 0;
     let mut open = |window: &mut Window| {
         attempt += 1;
-        eprintln!("開選單第 {attempt} 次前：選取 {:?}、修飾鍵 {:?}", window.state().chosen(), window.input().modifiers);
+        eprintln!("開選單第 {attempt} 次前：選取 {:?}、修飾鍵 {:?}", window.state().chosen(), window.ctx.input(|input| input.modifiers));
         eprintln!("第二列 {:?}", window.get_by_label("2. 照片 1.png").rect());
         window.get_by_label("2. 照片 1.png").click();
         window.run_steps(3);
         assert_eq!(window.state().chosen(), (1, vec![1]), "第 {attempt} 次：普通點擊應先只選第二列");
         let fourth = window.get_by_label("4. 照片 3.png");
         let actions = window.get_by_label("加入照片與影片…").rect();
-        eprintln!("第四列 {:?}、底部按鈕 {actions:?}、修飾鍵 {:?}", fourth.rect(), window.input().modifiers);
+        eprintln!("第四列 {:?}、底部按鈕 {actions:?}、修飾鍵 {:?}", fourth.rect(), window.ctx.input(|input| input.modifiers));
         assert!(fourth.rect().bottom() <= actions.top(), "部分可見的素材節點不能涵蓋底部按鈕：{:?} / {actions:?}", fourth.rect());
         fourth.click_modifiers(Modifiers::SHIFT);
         window.run_steps(3);
