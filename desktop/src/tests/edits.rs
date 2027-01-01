@@ -103,7 +103,13 @@ fn the_menu_acts_on_every_selected_photo() {
     let mut open = |window: &mut Window| {
         attempt += 1;
         eprintln!("開選單第 {attempt} 次前：選取 {:?}、修飾鍵 {:?}", window.state().chosen(), window.ctx.input(|input| input.modifiers));
-        eprintln!("第二列 {:?}", window.get_by_label("2. 照片 1.png").rect());
+        let before = window.get_by_label("2. 照片 1.png").rect();
+        // 不輸出會縮短排程並換回可播放片段，接著才揭示選取列；不能點上一格留下的座標。
+        settle(window);
+        let stable = window.get_by_label("2. 照片 1.png").rect();
+        window.step();
+        assert_eq!(window.get_by_label("2. 照片 1.png").rect(), stable, "第 {attempt} 次：點擊前素材列應已停止捲動");
+        eprintln!("第二列穩定前 {before:?}、穩定後 {stable:?}");
         window.get_by_label("2. 照片 1.png").click();
         window.run_steps(3);
         assert_eq!(window.state().chosen(), (1, vec![1]), "第 {attempt} 次：普通點擊應先只選第二列");
