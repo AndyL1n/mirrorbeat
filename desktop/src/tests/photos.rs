@@ -473,6 +473,40 @@ fn hundreds_of_photos_stay_smooth() {
 }
 
 #[test]
+fn clipped_material_nodes_have_positive_bounds_in_every_view() {
+    let folder = Folder::new("clipped_nodes");
+    let mut window = window(&folder);
+    fill(&mut window, &folder.0, 20);
+    for ((key, code), height) in VIEWS.into_iter().zip([92.0, 42.0, 106.0, 180.0]) {
+        window.set_size(vec2(1440.0, 900.0));
+        press(&mut window, key);
+        window.key_press(Key::Home);
+        settle(&mut window);
+        let check = |window: &Window| {
+            let top = window.get_by_label("檢視方式").rect().bottom();
+            let bottom = window.get_by_label("加入照片與影片…").rect().top();
+            let cells: Vec<_> = (0..20).filter_map(|index| seen(window, index)).collect();
+            assert!(!cells.is_empty());
+            for rect in &cells {
+                assert!(rect.is_positive() && rect.top() >= top && rect.bottom() <= bottom, "{code}：{rect:?}，可見區 {top}～{bottom}");
+            }
+            cells
+        };
+        let cells = check(&window);
+        let partial = cells.last().unwrap().height();
+        // 讓下緣落在一整列的交界；下一列即使被虛擬清單列出，也不能建立零高節點。
+        if partial < height {
+            window.set_size(vec2(1440.0, 900.0 - partial));
+            settle(&mut window);
+            check(&window);
+        }
+        window.key_press(Key::End);
+        settle(&mut window);
+        check(&window);
+    }
+}
+
+#[test]
 fn subjects_are_edited_on_the_previews() {
     let folder = Folder::new("previews");
     let mut window = window(&folder);
