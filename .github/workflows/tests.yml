@@ -7,6 +7,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      media:
+        description: Regenerate the documentation using synthesized media.
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -69,6 +74,17 @@ jobs:
       - name: Check that the license list is complete
         if: "!cancelled()"
         run: python scripts/licenses.py --check
+      - name: Record documentation with synthesized media
+        if: github.event_name == 'workflow_dispatch' && inputs.media
+        run: python scripts/make_media.py
+      - name: Upload recorded documentation
+        if: github.event_name == 'workflow_dispatch' && inputs.media
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MirrorBeat-documentation
+          path: docs/media/
+          retention-days: 14
+          if-no-files-found: error
       # Everything below runs only after all of the above passed, so a package that can be downloaded is a tested one.
       - name: Package the program
         run: python scripts/build.py
