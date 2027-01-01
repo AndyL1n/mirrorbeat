@@ -239,6 +239,7 @@ fn nothing_that_is_dropped_disappears_silently() {
     settle(&mut window);
     drop_at(&mut window, middle, &[&fresh, &path, &another, &text]);
     assert_eq!((window.state().project_path(), window.state().document().items.len()), (Some(&*path), 3));
+    assert!(window.state().document().items.iter().all(|item| item.shot.whole && item.shot.found.is_none()));
     window.get_by_label("有專案沒有開啟");
     assert!(window.state().status().contains("有 1 個檔案不支援：筆記.txt"), "{}", window.state().status());
 

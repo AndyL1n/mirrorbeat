@@ -36,6 +36,7 @@ fn fill(window: &mut Window, folder: &Path, count: usize) {
     for item in &mut window.state_mut().document_mut().items {
         let circle = Circle { x: 120.0, y: 90.0, radius: 60.0 };
         item.shot.found = Some(Found { circle, method: Method::Manual, confidence: 1.0 });
+        item.shot.whole = false;
     }
     settle(window);
     assert_eq!(order(window), (0..count).collect::<Vec<_>>());
@@ -535,8 +536,13 @@ fn escape_cancels_work_and_closes_messages() {
     assert!(window.query_by_label("知道了").is_none());
 
     fill(&mut window, &folder.0, 60);
+    for item in &mut window.state_mut().document_mut().items {
+        item.shot.whole = true;
+        item.shot.found = None;
+    }
+    settle(&mut window);
     let before = window.state().document().to_project().shots;
-    window.get_by_label("全部重新偵測").click();
+    window.get_by_label("全部偵測圓鏡").click();
     window.run_steps(2);
     assert!(window.state().is_busy());
     window.key_press(Key::Escape);

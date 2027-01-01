@@ -50,8 +50,6 @@ pub struct Loaded {
     pub thumbnail: egui::ColorImage,
     /// 影片才有。
     pub video: Option<Info>,
-    /// 偵測到的主體；沒有要偵測或找不到就是 None。
-    pub found: Option<Found>,
 }
 
 /// 讀好的專案。全部讀完才交給介面，所以取消或失敗都會停在原本的作品。
@@ -153,7 +151,7 @@ pub enum Message {
     /// 在點選的位置找到的主體，第一個是片段的代號。
     Found(u64, Found),
     /// 重新偵測的結果；None 是找不到。
-    Detected(Vec<(u64, Option<Found>)>),
+    Detected(Vec<(u64, Option<Found>)>, Arc<AtomicBool>),
     Encoders(Report),
     Exported(PathBuf),
     /// 進行中的工作失敗或取消。
@@ -210,8 +208,6 @@ fn agree(outbox: &Outbox, candidates: &[Vec<detect::Candidate>]) -> Vec<Option<F
 struct Request {
     path: PathBuf,
     name: String,
-    /// 要不要偵測主體。
-    detect: bool,
 }
 
 /// 影片的第一格，和照片一樣處理。
@@ -225,7 +221,7 @@ fn open_picture(path: &Path, program: Option<&Path>, cancel: &AtomicBool) -> Res
     Ok((Photo { size: info.size, bgr }, Some(info)))
 }
 
-/// 讀取照片與影片並做縮圖，需要的話順便偵測主體。第二個是讀不出來的檔案與原因。
+/// 讀取照片與影片並做縮圖；偵測只由使用者另外要求。第二個是讀不出來的檔案與原因。
 fn read_media(
     outbox: &Outbox,
     requests: Vec<Request>,
@@ -238,56 +234,46 @@ fn read_media(
         if cancel.load(Ordering::Relaxed) {
             return Err(mirrorbeat::CANCELLED.to_owned());
         }
-        let Request { path, name, detect } = request;
+        let Request { path, name } = request;
         let result = open_picture(&path, program, cancel).and_then(|(picture, video)| {
-            let candidates = detect.then(|| detect::whole_photo(&picture));
             let size = picture.size;
             let small = picture.shrink(256)?;
-            Ok((candidates, size, crate::frames::image(&small.bgr, small.size), video))
+            Ok((size, crate::frames::image(&small.bgr, small.size), video))
         });
         let count = done.fetch_add(1, Ordering::Relaxed) + 1;
         outbox.send(Message::Stage(format!("讀取素材 {count} / {total}：{name}")));
         outbox.send(Message::Progress(count as f32 / total as f32));
-        let (candidates, size, thumbnail, video) = result.map_err(|error| format!("{name}：{error}"))?;
+        let (size, thumbnail, video) = result.map_err(|error| format!("{name}：{error}"))?;
         let taken = match &video {
             None => capture_time(&path).ok(),
             Some(info) => info.taken.map(|time| (time, TimeSource::Taken)).or_else(|| file_time(&path).ok()),
         };
-        Ok((candidates, Loaded { path, name, size, taken, thumbnail, video, found: None }))
+        Ok(Loaded { path, name, size, taken, thumbnail, video })
     };
     let results: Vec<_> = photo_pool()?.install(|| requests.into_par_iter().map(load).collect());
     if cancel.load(Ordering::Relaxed) {
         return Err(mirrorbeat::CANCELLED.into());
     }
-    let (mut media, mut unknown, mut candidates, mut failed) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut media, mut failed) = (Vec::new(), Vec::new());
     for result in results {
         match result {
-            Ok((found, loaded)) => {
-                if let Some(found) = found {
-                    unknown.push(media.len());
-                    candidates.push(found);
-                }
-                media.push(loaded);
-            }
+            Ok(loaded) => media.push(loaded),
             Err(error) => failed.push(error),
         }
-    }
-    for (index, found) in unknown.into_iter().zip(agree(outbox, &candidates)) {
-        media[index].found = found;
     }
     Ok((media, failed))
 }
 
 pub fn load_media(outbox: Outbox, paths: Vec<PathBuf>, program: Option<PathBuf>, cancel: Arc<AtomicBool>) {
     spawn(outbox, move |outbox| {
-        let request = |path: PathBuf| Request { name: name(&path), path, detect: true };
+        let request = |path: PathBuf| Request { name: name(&path), path };
         let requests = paths.into_iter().map(request).collect();
         let (media, failed) = read_media(outbox, requests, program.as_deref(), &cancel)?;
         Ok(Message::Media(media, failed))
     });
 }
 
-/// 開啟專案。主體圓和拍點都直接沿用存檔的結果，只補上缺少的。
+/// 開啟專案。主體圓直接沿用存檔的結果，不因讀檔重新偵測。
 pub fn open_project(outbox: Outbox, path: PathBuf, program: Option<PathBuf>, cancel: Arc<AtomicBool>) {
     spawn(outbox, move |outbox| {
         outbox.send(Message::Stage(format!("讀取 {}", name(&path))));
@@ -324,13 +310,12 @@ fn read_project(
     // 同一個檔案用了好幾次也只讀一次。
     let mut requests: Vec<Request> = Vec::new();
     let mut known: HashMap<PathBuf, usize> = HashMap::new();
-    let shots = project.shots.iter().map(|shot| (&shot.path, &shot.name, shot.found.is_none() && !shot.whole));
-    for (path, name, detect) in shots.chain(project.layers.iter().map(|layer| (&layer.path, &layer.name, false))) {
-        let place = *known.entry(path.clone()).or_insert_with(|| {
-            requests.push(Request { path: path.clone(), name: name.clone(), detect: false });
+    let shots = project.shots.iter().map(|shot| (&shot.path, &shot.name));
+    for (path, name) in shots.chain(project.layers.iter().map(|layer| (&layer.path, &layer.name))) {
+        known.entry(path.clone()).or_insert_with(|| {
+            requests.push(Request { path: path.clone(), name: name.clone() });
             requests.len() - 1
         });
-        requests[place].detect |= detect;
     }
     let (media, failed) = read_media(outbox, requests, program.as_deref(), cancel)?;
     missing.extend(failed);
@@ -339,7 +324,6 @@ fn read_project(
         let Some(loaded) = found.get(&shot.path) else {
             return false;
         };
-        shot.found = shot.found.or(loaded.found);
         measured(&mut shot.footage, loaded);
         true
     });
@@ -413,13 +397,13 @@ pub fn save_project(outbox: Outbox, job: SaveJob, cancel: Arc<AtomicBool>) {
 }
 
 /// 影片裡第幾秒的畫面；照片就是整張。
-fn picture_at(path: &Path, time: f64, program: Option<&Path>) -> Result<Photo, String> {
+fn picture_at(path: &Path, time: f64, program: Option<&Path>, cancel: &AtomicBool) -> Result<Photo, String> {
     if !video::is_video(path) {
         return open_photo(path);
     }
-    let (program, cancel) = (program.ok_or("找不到 FFmpeg")?, AtomicBool::new(false));
-    let info = video::probe(program, path, &cancel)?;
-    Ok(Photo { size: info.size, bgr: video::frame(program, path, &info, time, info.size, &cancel)? })
+    let program = program.ok_or("找不到 FFmpeg")?;
+    let info = video::probe(program, path, cancel)?;
+    Ok(Photo { size: info.size, bgr: video::frame(program, path, &info, time, info.size, cancel)? })
 }
 
 /// 在點選的位置附近找主體。id 是片段的代號，time 是影片正在看的時刻，
@@ -432,7 +416,7 @@ pub fn detect_near(
     usual: Option<f64>,
 ) {
     thread::spawn(move || {
-        outbox.send(match picture_at(&path, time, program.as_deref()) {
+        outbox.send(match picture_at(&path, time, program.as_deref(), &AtomicBool::new(false)) {
             Ok(photo) => {
                 let hint = usual.map(|usual| usual * f64::from(photo.size.width.min(photo.size.height)));
                 let mut found = detect::near(&photo, point.0, point.1, hint);
@@ -462,7 +446,7 @@ pub fn detect_again(outbox: Outbox, program: Option<PathBuf>, searches: Vec<Sear
             if cancel.load(Ordering::Relaxed) {
                 return Vec::new();
             }
-            let candidates = picture_at(path, *time, program.as_deref()).map(|photo| detect::whole_photo(&photo));
+            let candidates = picture_at(path, *time, program.as_deref(), &cancel).map(|photo| detect::whole_photo(&photo));
             let count = done.fetch_add(1, Ordering::Relaxed) + 1;
             outbox.send(Message::Stage(format!("偵測 {count} / {total}：{name}")));
             outbox.send(Message::Progress(count as f32 / total as f32));
@@ -476,7 +460,7 @@ pub fn detect_again(outbox: Outbox, program: Option<PathBuf>, searches: Vec<Sear
             return Err(mirrorbeat::CANCELLED.into());
         }
         let found = agree(outbox, &candidates);
-        Ok(Message::Detected(searches.into_iter().map(|search| search.id).zip(found).collect()))
+        Ok(Message::Detected(searches.into_iter().map(|search| search.id).zip(found).collect(), cancel))
     });
 }
 

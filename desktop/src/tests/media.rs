@@ -38,6 +38,7 @@ impl Reel {
         settle(&mut reel.window);
         if filled {
             reel.import_photos();
+            reel.detect_photos();
             reel.import_music();
         }
         reel
@@ -58,6 +59,12 @@ impl Reel {
         let song = self.media.join("demo-song.wav");
         self.app().open_files(vec![song]);
         wait(&mut self.window, "波形", App::is_trimming);
+        settle(&mut self.window);
+    }
+
+    fn detect_photos(&mut self) {
+        self.window.get_by_label("全部偵測圓鏡").click();
+        wait(&mut self.window, "偵測圓鏡", |app| !app.is_busy());
         settle(&mut self.window);
     }
 
@@ -153,7 +160,7 @@ fn add_photos() {
     let place = reel.window.get_by_label("選擇照片與影片…").rect().center();
     reel.go(place);
     reel.import_photos();
-    reel.say("② 依拍攝時間排好，自動找出每張的圓形主體");
+    reel.say("② 依拍攝時間排好，保留原圖取景，不自動偵測或對齊");
     reel.shot(10);
     reel.text = "③ 在時間軸上拖曳就能換順序";
     let (from, to) = (reel.spot("主畫面", 0.4), reel.spot("主畫面", 2.6));
@@ -162,7 +169,14 @@ fn add_photos() {
 }
 
 fn align() {
-    let mut reel = Reel::new("02-align", true);
+    let mut reel = Reel::new("02-align", false);
+    reel.import_photos();
+    reel.say("① 新素材是原圖／未對齊，等比完整放進畫布");
+    let button = reel.window.get_by_label("全部偵測圓鏡").rect().center();
+    reel.go(button);
+    reel.detect_photos();
+    reel.import_music();
+    reel.say("② 主動按「偵測圓鏡」，成功的片段才啟用對齊");
     let center = reel.window.state().output_center();
     reel.say("右邊是成品：拖曳青色的圓，所有照片都會對齊到這裡");
     reel.move_by(center, vec2(26.0, 40.0));

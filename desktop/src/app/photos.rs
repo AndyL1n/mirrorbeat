@@ -147,7 +147,7 @@ fn extra(item: &Item) -> String {
 /// 偵測結果：短記號與完整的說明。
 fn state(item: &Item) -> (&'static str, String) {
     match item.shot.found {
-        _ if item.shot.whole => ("✓", "✓ 整張放進畫面".into()),
+        _ if item.shot.whole => ("✓", "✓ 原圖／未對齊".into()),
         None => ("⚠", "⚠ 找不到主體，請手動指定".into()),
         Some(_) if !item.is_sure() => ("⚠", "⚠ 請檢查".into()),
         Some(found) => ("✓", format!("✓ 半徑 {:.0}px", found.circle.radius)),
@@ -432,28 +432,32 @@ impl App {
             }
         }
         if !searches.is_empty() {
-            let cancel = self.start("重新偵測主體");
+            self.history.commit(&self.document);
+            let cancel = self.start("偵測圓鏡");
             tasks::detect_again(self.outbox.clone(), self.ffmpeg.clone(), searches, cancel);
         }
     }
 
     pub(super) fn use_detected(&mut self, results: Vec<(u64, Option<Found>)>) {
         self.busy = None;
+        self.history.commit(&self.document);
         let (mut done, mut missed) = (0, 0);
         for (id, found) in results {
             match (self.document.item_mut(id), found) {
                 (Some(item), Some(found)) => {
                     item.shot.found = Some(found);
+                    item.shot.whole = false;
                     done += 1;
                 }
                 (Some(_), None) => missed += 1, // 找不到就留著原本的圓。
                 (None, _) => {}
             }
         }
-        self.say(format!("重新偵測了 {done} 個片段"));
+        self.history.commit(&self.document);
+        self.say(format!("偵測圓鏡：{done} 個片段已對齊"));
         self.mention_doubtful();
         if missed > 0 {
-            self.say_more(format!("有 {missed} 個找不到主體，維持原樣；請用「點選主體位置」指定"));
+            self.say_more(format!("有 {missed} 個找不到主體，維持原樣；可重試偵測，影片可先換到有主體的畫格"));
         }
     }
 
@@ -812,10 +816,13 @@ impl App {
             if wide(left, true, "加入照片與影片…", "也可以把檔案或整個資料夾拖進視窗") {
                 self.pick_photos(frame);
             }
-            if wide(right, some, "全部重新偵測", "重新找每個片段的主體；手動調過的也會換成新的結果，可以復原") {
-                self.detect_again(&(0..self.document.items.len()).collect());
+            if wide(right, !self.selected.is_empty(), "偵測圓鏡", "只偵測選取的片段；成功才啟用對齊，找不到或取消維持原樣，可以復原") {
+                self.detect_again(&self.selected.clone());
             }
         });
+        if wide(ui, some, "全部偵測圓鏡", "偵測全部片段；手動調過的也會換成新的結果，找不到或取消維持原樣，可以復原") {
+            self.detect_again(&(0..self.document.items.len()).collect());
+        }
         ui.add_space(4.0);
     }
 }

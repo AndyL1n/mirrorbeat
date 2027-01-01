@@ -267,9 +267,14 @@ impl App {
                     self.edit_selected(|item| item.shot.skip = skip);
                 }
                 let mut whole = first.shot.whole;
-                let hint = "不對齊主體，整張放進畫面，空出來的地方依「補邊」處理";
-                if ui.checkbox(&mut whole, "整張放進畫面").on_hover_text(hint).changed() {
-                    self.edit_selected(|item| item.shot.whole = whole);
+                let hint = "原圖／未對齊：等比完整適配畫布，不套目標圓的位置與縮放。先按素材面板的「偵測圓鏡」，成功後才對齊";
+                let switch = ui.add_enabled(!whole || first.shot.found.is_some(), egui::Checkbox::new(&mut whole, "整張放進畫面"));
+                if switch.on_hover_text(hint).on_disabled_hover_text(hint).changed() {
+                    self.edit_selected(|item| {
+                        if whole || item.shot.found.is_some() {
+                            item.shot.whole = whole;
+                        }
+                    });
                 }
             });
             if let Some(mut footage) = first.shot.footage.filter(|_| count == 1) {
